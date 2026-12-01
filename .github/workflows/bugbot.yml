@@ -201,6 +201,8 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allowed_non_write_users: "*"
+          # The action refuses runs whose actor is a bot; these are the Cursor and Claude agents that push PR branches.
+          allowed_bots: "cursor,claude"
           settings: '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}'
           claude_args: |
             --model opus
