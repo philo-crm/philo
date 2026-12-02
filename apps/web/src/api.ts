@@ -122,6 +122,8 @@ const MESSAGES: Record<string, string> = {
   invalid_details: 'Those details could not be saved — a name may be too long, or the lead holds too much already.',
   invalid_attachment: 'That file is empty or its name cannot be used.',
   attachment_too_large: `A file can be at most ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB.`,
+  attachment_quota_exceeded: 'There is no room left for that file. Remove files from this lead, or ask an admin to raise the limit.',
+  attachment_upload_busy: 'Other uploads are in progress. Try again in a moment.',
   attachment_not_found: 'That file has already been removed. Reload to see the current list.',
   invalid_request: 'The server could not read that request.',
   unauthorized: 'Your session has expired. Sign in again.',
