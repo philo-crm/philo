@@ -120,7 +120,9 @@ Full rationale for the generality decision:
 - **`lead_attachments`** / **`lead_attachment_blobs`** — files on a lead:
   metadata (`id`, `lead_id`, `filename`, `content_type`, `size`, `sha256`,
   `created_at`, `actor`) apart from the bytes, both in SQLite. 10 MB per
-  file; downloads always served as attachments. Not accepted at intake.
+  file, with operator-set totals per lead and per instance, and two upload
+  bodies buffered at a time; downloads always served as attachments. Not
+  accepted at intake.
 - **`lead_events`** — append-only unified timeline: `id`, `lead_id`, `type`
   (`created` | `stage_changed` | `note_added` | `email_sent` |
   `details_changed` | `attachment_added` | `attachment_removed`), `payload`

@@ -97,6 +97,8 @@ stages, email templates) lives in the database and is edited in the app.
 | `PHILO_WEB_HOST_CONFIG` | `{}` | A JSON object handed to the host script as `ctx.config`. Public, since anyone can read it, so no secrets. Anything but a JSON object is a startup error. |
 | `PHILO_WEB_HOST_TOKEN_RESOURCES` | empty | Comma-separated resource indicators (absolute URLs) the host script may ask the external IdP for a token for. Empty means it gets none. Philo's own audience is a startup error, and so is a non-empty list without `PHILO_OIDC_AUDIENCE`: with no audience Philo's API checks none, so any token the host got could act there. |
 | `PHILO_WEB_ASSET_ORIGINS` | empty | Comma-separated sources the host script's own code, styles, fonts and images load from. Each is an `https://` origin, optionally with a path prefix ending in `/` (`http://` only for `localhost` and `127.0.0.1`). A query, wildcard or CSP keyword is a startup error. See [Host script](#host-script). |
+| `PHILO_ATTACHMENT_LEAD_LIMIT_MB` | `20` | Megabytes of files one lead may hold, whatever uploaded them. Each file is also capped at 10 MB. A whole number from 1 up; anything else is a startup error. |
+| `PHILO_ATTACHMENT_TOTAL_LIMIT_MB` | `30` | Megabytes of files the whole instance may hold. Files live in the same SQLite database as everything else, so keep this well under the free space on the data dir's disk: a full disk stops intake too. Uploads past either limit are refused with `413 attachment_quota_exceeded`. |
 
 ### `PHILO_PUBLIC_BASE_URL` earns its keep
 

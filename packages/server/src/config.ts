@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { DEFAULT_ATTACHMENT_QUOTA, type AttachmentQuota } from './leads/attachments.ts'
 
 export interface Config {
   /** Port the HTTP server listens on. */
@@ -38,6 +39,11 @@ export interface Config {
    * prefix ending in `/`. Empty by default.
    */
   webAssetOrigins: string[]
+  /**
+   * `PHILO_ATTACHMENT_LEAD_LIMIT_MB` and `PHILO_ATTACHMENT_TOTAL_LIMIT_MB`:
+   * how many file bytes one lead, and the whole instance, may hold.
+   */
+  attachmentQuota: AttachmentQuota
 }
 
 /** ADR-0013. Environment only: a script URL is code execution in every person's browser. */
@@ -569,6 +575,27 @@ function parseTrustProxy(raw: string | undefined): boolean {
   throw new ConfigError(`PHILO_TRUSTED_PROXY must be true or false, got ${JSON.stringify(raw)}`)
 }
 
+const MIB = 1024 * 1024
+/** 1 TiB, far past any disk this runs on, and still a safe integer in bytes. */
+const MAX_ATTACHMENT_LIMIT_MB = 1024 * 1024
+
+function parseMegabytes(name: string, raw: string | undefined, fallbackBytes: number): number {
+  if (raw === undefined || raw.trim() === '') return fallbackBytes
+  const value = raw.trim()
+  const mb = Number(value)
+  if (!/^\d+$/.test(value) || mb < 1 || mb > MAX_ATTACHMENT_LIMIT_MB) {
+    throw new ConfigError(`${name} must be a whole number of megabytes from 1 to ${MAX_ATTACHMENT_LIMIT_MB}, got ${JSON.stringify(raw)}`)
+  }
+  return mb * MIB
+}
+
+function parseAttachmentQuota(env: NodeJS.ProcessEnv): AttachmentQuota {
+  return {
+    leadBytes: parseMegabytes('PHILO_ATTACHMENT_LEAD_LIMIT_MB', env['PHILO_ATTACHMENT_LEAD_LIMIT_MB'], DEFAULT_ATTACHMENT_QUOTA.leadBytes),
+    totalBytes: parseMegabytes('PHILO_ATTACHMENT_TOTAL_LIMIT_MB', env['PHILO_ATTACHMENT_TOTAL_LIMIT_MB'], DEFAULT_ATTACHMENT_QUOTA.totalBytes),
+  }
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = parsePort(env['PHILO_PORT'])
   // An empty value counts as unset — `-e PHILO_DATA_DIR=` or an unexpanded
@@ -588,6 +615,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webConnectOrigins: parseOriginList('PHILO_WEB_CONNECT_ORIGINS', env['PHILO_WEB_CONNECT_ORIGINS']),
     webHost: parseWebHost(env, { publicBaseUrl, mcpUrl }, externalIdp),
     webAssetOrigins: parseAssetOrigins(env['PHILO_WEB_ASSET_ORIGINS']),
+    attachmentQuota: parseAttachmentQuota(env),
   }
 }
 
