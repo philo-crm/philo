@@ -4,6 +4,9 @@
  * stream (push/live.ts) and the change stream (events/routes.ts).
  */
 
+import type { Context } from 'hono'
+import { currentUser, type AuthEnv } from './auth/middleware.ts'
+
 export interface LiveTuning {
   /** A comment line this often, so an idle proxy does not drop the connection. */
   heartbeatMs?: number
@@ -18,7 +21,56 @@ export interface LiveTuning {
 const HEARTBEAT_MS = 25_000
 const MAX_DURATION_MS = 15 * 60 * 1000
 
-function noop(): void {}
+/**
+ * Open streams, both kinds together, per user and in total. Each holds a
+ * socket for up to `MAX_DURATION_MS`. One account needs a handful of tabs and
+ * an agent; the process total stays far below a container's descriptor limit,
+ * so the listening socket and public intake always have room.
+ */
+export const MAX_STREAMS_PER_USER = 16
+export const MAX_STREAMS_PER_PROCESS = 64
+
+const HEADERS = {
+  'Content-Type': 'text/event-stream; charset=utf-8',
+  // nginx buffers proxied responses by default, which would hold every event.
+  'X-Accel-Buffering': 'no',
+} as const
+
+/**
+ * Who holds which open stream. Keyed on the user, not the credential, so every
+ * session, API key and OAuth grant of an account draws on the same allowance.
+ * One per app, and one app per process.
+ */
+export class StreamSlots {
+  readonly #perUser = new Map<number, number>()
+  #total = 0
+
+  constructor(
+    readonly maxPerUser = MAX_STREAMS_PER_USER,
+    readonly maxTotal = MAX_STREAMS_PER_PROCESS,
+  ) {}
+
+  /**
+   * Takes a slot for `userId`, or returns undefined when either ceiling is
+   * reached. The check and the take are one synchronous step, so concurrent
+   * requests cannot both pass it. The release is safe to call more than once.
+   */
+  acquire(userId: number): (() => void) | undefined {
+    const held = this.#perUser.get(userId) ?? 0
+    if (held >= this.maxPerUser || this.#total >= this.maxTotal) return undefined
+    this.#perUser.set(userId, held + 1)
+    this.#total += 1
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.#total -= 1
+      const remaining = (this.#perUser.get(userId) ?? 1) - 1
+      if (remaining > 0) this.#perUser.set(userId, remaining)
+      else this.#perUser.delete(userId)
+    }
+  }
+}
 
 /** Writes one event: its name and a JSON body. */
 export type SendEvent = (name: string, data: unknown) => void
@@ -26,48 +78,69 @@ export type SendEvent = (name: string, data: unknown) => void
 /** Wires `send` to a source; returns what stops it. */
 export type Subscribe = (send: SendEvent) => () => void
 
-export function eventStream(subscribe: Subscribe, tuning: LiveTuning = {}): Response {
+/**
+ * The stream for an authenticated request, charged to its user. HEAD gets the
+ * headers and nothing is subscribed; past a ceiling the answer is 429.
+ */
+export function openEventStream(
+  c: Context<AuthEnv>,
+  slots: StreamSlots,
+  subscribe: Subscribe,
+  tuning: LiveTuning = {},
+): Response {
+  if (c.req.method === 'HEAD') return new Response(null, { headers: HEADERS })
+  const release = slots.acquire(currentUser(c).id)
+  if (release === undefined) return c.json({ error: 'too_many_requests' }, 429)
+  return eventStream(subscribe, tuning, release)
+}
+
+/** `onClose` runs once, whichever way the stream ends. */
+function eventStream(subscribe: Subscribe, tuning: LiveTuning, onClose: () => void): Response {
   const encoder = new TextEncoder()
-  let cleanup: () => void = noop
+  let cleanup: () => void = onClose
 
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      const send = (text: string): void => {
-        try {
-          controller.enqueue(encoder.encode(text))
-        } catch {
+  let body: ReadableStream<Uint8Array>
+  try {
+    body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (text: string): void => {
+          try {
+            controller.enqueue(encoder.encode(text))
+          } catch {
+            cleanup()
+          }
+        }
+        const unlisten = subscribe((name, data) => send(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`))
+        const heartbeat = setInterval(() => send(': keep-alive\n\n'), tuning.heartbeatMs ?? HEARTBEAT_MS)
+        const deadline = setTimeout(() => {
           cleanup()
+          try {
+            controller.close()
+          } catch {
+            // Already cancelled by the client.
+          }
+        }, tuning.maxDurationMs ?? MAX_DURATION_MS)
+        let closed = false
+        cleanup = () => {
+          if (closed) return
+          closed = true
+          unlisten()
+          clearInterval(heartbeat)
+          clearTimeout(deadline)
+          onClose()
         }
-      }
-      const unlisten = subscribe((name, data) => send(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`))
-      const heartbeat = setInterval(() => send(': keep-alive\n\n'), tuning.heartbeatMs ?? HEARTBEAT_MS)
-      const deadline = setTimeout(() => {
+        // Something on the wire at once, so the headers make it through any proxy
+        // that waits for a first byte.
+        send(': connected\n\n')
+      },
+      cancel() {
         cleanup()
-        try {
-          controller.close()
-        } catch {
-          // Already cancelled by the client.
-        }
-      }, tuning.maxDurationMs ?? MAX_DURATION_MS)
-      cleanup = () => {
-        unlisten()
-        clearInterval(heartbeat)
-        clearTimeout(deadline)
-      }
-      // Something on the wire at once, so the headers make it through any proxy
-      // that waits for a first byte.
-      send(': connected\n\n')
-    },
-    cancel() {
-      cleanup()
-    },
-  })
+      },
+    })
+  } catch (error: unknown) {
+    cleanup()
+    throw error
+  }
 
-  return new Response(body, {
-    headers: {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      // nginx buffers proxied responses by default, which would hold every event.
-      'X-Accel-Buffering': 'no',
-    },
-  })
+  return new Response(body, { headers: HEADERS })
 }

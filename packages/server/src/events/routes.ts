@@ -1,11 +1,13 @@
 import { Hono } from 'hono'
 import type { AuthEnv } from '../auth/middleware.ts'
 import { parseFunnelParam } from '../funnels/service.ts'
-import { eventStream, type LiveTuning } from '../sse.ts'
+import { openEventStream, type LiveTuning, type StreamSlots } from '../sse.ts'
 import { touchesFunnel, type ChangeFeed } from './feed.ts'
 
 export interface EventRoutesDeps {
   changes: ChangeFeed
+  /** Shared with the notification stream — sse.ts. */
+  streams: StreamSlots
   liveTuning?: LiveTuning | undefined
 }
 
@@ -19,7 +21,9 @@ export function createEventRoutes(deps: EventRoutesDeps): Hono<AuthEnv> {
   routes.get('/', (c) => {
     const funnelId = parseFunnelParam(c.req.query('funnel'))
     if (funnelId === null) return c.json({ error: 'invalid_request' }, 400)
-    return eventStream(
+    return openEventStream(
+      c,
+      deps.streams,
       (send) =>
         deps.changes.listen((event) => {
           if (funnelId === undefined || touchesFunnel(event, funnelId)) send(event.type, event)

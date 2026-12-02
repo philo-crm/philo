@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { currentUser, type AuthEnv } from '../auth/middleware.ts'
 import type { Db } from '../db/index.ts'
 import { readJsonBody } from '../json-body.ts'
+import type { StreamSlots } from '../sse.ts'
 import { liveStream, type LiveFeed, type LiveTuning } from './live.ts'
 import { deleteSubscription, saveSubscription, validateSubscription } from './subscriptions.ts'
 
@@ -13,6 +14,8 @@ export interface PushRoutesDeps {
    */
   vapidPublicKey: string
   liveFeed: LiveFeed
+  /** Shared with the change stream — sse.ts. */
+  streams: StreamSlots
   liveTuning?: LiveTuning | undefined
 }
 
@@ -35,7 +38,7 @@ export function createPushRoutes(deps: PushRoutesDeps): Hono<AuthEnv> {
    * — see live.ts. Read with `fetch` rather than `EventSource`, which cannot
    * send the bearer token.
    */
-  routes.get('/live', () => liveStream(deps.liveFeed, deps.liveTuning))
+  routes.get('/live', (c) => liveStream(c, deps.streams, deps.liveFeed, deps.liveTuning))
 
   routes.post('/subscriptions', async (c) => {
     const body = await readJsonBody(c)

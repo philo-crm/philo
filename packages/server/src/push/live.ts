@@ -13,7 +13,9 @@
 import type { Db } from '../db/index.ts'
 import { getLead } from '../leads/service.ts'
 import type { LeadCreatedHook } from '../notify.ts'
-import { eventStream, type LiveTuning } from '../sse.ts'
+import type { Context } from 'hono'
+import type { AuthEnv } from '../auth/middleware.ts'
+import { openEventStream, type LiveTuning, type StreamSlots } from '../sse.ts'
 import { buildLeadNotification, type DeclarativeNotification } from './service.ts'
 
 export type { LiveTuning } from '../sse.ts'
@@ -67,6 +69,6 @@ export function createLiveLeadHook(deps: LiveHookDeps): LeadCreatedHook {
   }
 }
 
-export function liveStream(feed: LiveFeed, tuning: LiveTuning = {}): Response {
-  return eventStream((send) => feed.listen((notification) => send('lead', notification)), tuning)
+export function liveStream(c: Context<AuthEnv>, slots: StreamSlots, feed: LiveFeed, tuning: LiveTuning = {}): Response {
+  return openEventStream(c, slots, (send) => feed.listen((notification) => send('lead', notification)), tuning)
 }

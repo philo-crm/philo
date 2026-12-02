@@ -24,6 +24,7 @@ import { MCP_SCOPE, OPENID_SCOPE, OPERATOR_SCOPE } from './oauth/tokens.ts'
 import { LiveFeed, type LiveTuning } from './push/live.ts'
 import { createPushRoutes } from './push/routes.ts'
 import { createSettingsRoutes } from './settings/routes.ts'
+import { StreamSlots } from './sse.ts'
 import { createStageRoutes } from './stages/routes.ts'
 import { VERSION } from './version.ts'
 import type { DeliveryTuning } from './webhooks/deliver.ts'
@@ -223,6 +224,7 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
   const requireAdmin = createRequireAdmin(options.externalIdp)
   const app = new Hono<AuthEnv>()
   const changes = options.changeFeed ?? new ChangeFeed()
+  const streams = new StreamSlots()
 
   app.get('/version', (c) => c.json({ name: 'philo', version: VERSION }))
 
@@ -284,7 +286,7 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
     `${API_PREFIX}/funnels`,
     createFunnelRoutes({ db: options.db, publicBaseUrl: options.publicBaseUrl, changes }),
   )
-  app.route(`${API_PREFIX}/events`, createEventRoutes({ changes, liveTuning: options.liveTuning }))
+  app.route(`${API_PREFIX}/events`, createEventRoutes({ changes, streams, liveTuning: options.liveTuning }))
   app.route(
     `${API_PREFIX}/webhooks`,
     createWebhookRoutes({ db: options.db, deliveryTuning: options.webhookTuning }),
@@ -297,6 +299,7 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
       db: options.db,
       vapidPublicKey: options.vapidPublicKey,
       liveFeed: options.liveFeed ?? new LiveFeed(),
+      streams,
       liveTuning: options.liveTuning,
     }),
   )
