@@ -115,8 +115,12 @@ export class ConcurrencyGate {
     this.#limit = limit
   }
 
+  get full(): boolean {
+    return this.#inFlight >= this.#limit
+  }
+
   tryAcquire(): boolean {
-    if (this.#inFlight >= this.#limit) return false
+    if (this.full) return false
     this.#inFlight += 1
     return true
   }

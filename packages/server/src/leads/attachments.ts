@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { leadAttachmentBlobs, leadAttachments, leadEvents, leads } from '../db/schema.ts'
 import { err, ok, type Result } from '../result.ts'
@@ -9,11 +9,60 @@ import { getLead, type LeadDetail } from './service.ts'
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 export const MAX_ATTACHMENT_FILENAME_LENGTH = 255
 
+/**
+ * Totals of stored file bytes, on one lead and on the whole instance. Every
+ * file lives in the one SQLite database the rest of the CRM writes to, so
+ * without them any signed-in caller could fill the disk under intake.
+ */
+export interface AttachmentQuota {
+  leadBytes: number
+  totalBytes: number
+}
+
+export const DEFAULT_ATTACHMENT_QUOTA: AttachmentQuota = {
+  leadBytes: 20 * 1024 * 1024,
+  totalBytes: 30 * 1024 * 1024,
+}
+
+/** Upload bodies buffered at once, each up to `MAX_ATTACHMENT_BYTES`. */
+export const MAX_CONCURRENT_ATTACHMENT_UPLOADS = 2
+
 const FALLBACK_CONTENT_TYPE = 'application/octet-stream'
 const TOKEN = "[a-z0-9!#$&^_.+-]+"
 const CONTENT_TYPE = new RegExp(`^${TOKEN}/${TOKEN}$`)
 
-export type AttachmentError = 'not_found' | 'attachment_not_found' | 'invalid_attachment' | 'attachment_too_large'
+export type AttachmentError =
+  | 'not_found'
+  | 'attachment_not_found'
+  | 'invalid_attachment'
+  | 'attachment_too_large'
+  | 'attachment_quota_exceeded'
+
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
+
+/** Bytes stored on the lead and on the instance, from the metadata rows. */
+function storedBytes(db: Db | Tx, leadId: number): { lead: number; total: number } {
+  const [row] = db
+    .select({
+      lead: sql<number>`coalesce(sum(case when ${leadAttachments.leadId} = ${leadId} then ${leadAttachments.size} end), 0)`,
+      total: sql<number>`coalesce(sum(${leadAttachments.size}), 0)`,
+    })
+    .from(leadAttachments)
+    .all()
+  return { lead: row?.lead ?? 0, total: row?.total ?? 0 }
+}
+
+/**
+ * How many more bytes the lead may take right now, or undefined when there is
+ * no such lead. For refusing before a body is read; `addAttachment` decides
+ * again inside the transaction that stores the file.
+ */
+export function attachmentRoom(db: Db, leadId: number, quota: AttachmentQuota): number | undefined {
+  const [lead] = db.select({ id: leads.id }).from(leads).where(eq(leads.id, leadId)).limit(1).all()
+  if (lead === undefined) return undefined
+  const stored = storedBytes(db, leadId)
+  return Math.max(0, Math.min(quota.leadBytes - stored.lead, quota.totalBytes - stored.total))
+}
 
 export interface NewAttachment {
   filename: unknown
@@ -61,6 +110,7 @@ export function addAttachment(
   leadId: number,
   file: NewAttachment,
   actor: string,
+  quota: AttachmentQuota,
 ): Result<LeadDetail, AttachmentError> {
   const filename = cleanFilename(file.filename)
   if (filename === undefined || file.data.byteLength === 0) return err('invalid_attachment')
@@ -69,9 +119,15 @@ export function addAttachment(
   const data = Buffer.from(file.data.buffer, file.data.byteOffset, file.data.byteLength)
   const sha256 = createHash('sha256').update(data).digest('hex')
 
-  const found = db.transaction((tx) => {
+  // Immediate, so the totals read here cannot change before the insert: two
+  // uploads that each fit alone must not both commit.
+  const outcome = db.transaction((tx) => {
     const [lead] = tx.select({ id: leads.id }).from(leads).where(eq(leads.id, leadId)).limit(1).all()
-    if (lead === undefined) return false
+    if (lead === undefined) return 'not_found' as const
+    const stored = storedBytes(tx, leadId)
+    if (stored.lead + data.byteLength > quota.leadBytes || stored.total + data.byteLength > quota.totalBytes) {
+      return 'attachment_quota_exceeded' as const
+    }
     const [row] = tx
       .insert(leadAttachments)
       .values({ leadId, filename, contentType, size: data.byteLength, sha256, actor })
@@ -87,10 +143,10 @@ export function addAttachment(
         actor,
       })
       .run()
-    return true
-  })
+    return 'added' as const
+  }, { behavior: 'immediate' })
 
-  return found ? answer(db, leadId) : err('not_found')
+  return outcome === 'added' ? answer(db, leadId) : err(outcome)
 }
 
 export function getAttachmentFile(

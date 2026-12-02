@@ -1,17 +1,20 @@
 import { Hono, type Context } from 'hono'
-import { bodyLimit } from 'hono/body-limit'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { actorOf, type AuthEnv } from '../auth/middleware.ts'
+import type { ConcurrencyGate } from '../auth/rate-limit.ts'
 import type { Db } from '../db/index.ts'
 import type { ChangeFeed } from '../events/feed.ts'
 import { readJsonBody } from '../json-body.ts'
 import { notifyLeadCreated, type LeadCreatedHook } from '../notify.ts'
+import { declaredLength, discardUnreadBody, readCapped } from '../request-body.ts'
 import {
   addAttachment,
+  attachmentRoom,
   getAttachmentFile,
   removeAttachment,
   MAX_ATTACHMENT_BYTES,
   type AttachmentError,
+  type AttachmentQuota,
 } from './attachments.ts'
 import {
   addLeadNote,
@@ -37,6 +40,9 @@ export interface LeadRoutesDeps {
   onLeadCreated?: LeadCreatedHook | undefined
   /** Told about every committed change — ADR-0010. */
   changes: ChangeFeed
+  attachmentQuota: AttachmentQuota
+  /** One slot per upload body being buffered. app.ts refuses early when it is full. */
+  attachmentUploads: ConcurrencyGate
 }
 
 /**
@@ -63,6 +69,7 @@ const ATTACHMENT_STATUS: Record<AttachmentError, ContentfulStatusCode> = {
   attachment_not_found: 404,
   invalid_attachment: 400,
   attachment_too_large: 413,
+  attachment_quota_exceeded: 413,
 }
 
 function fail(c: Context, error: LeadError) {
@@ -259,31 +266,49 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
 
   /**
    * The file is the raw request body, typed by its own Content-Type, named by
-   * `?filename=` — no multipart parsing. The limit here replaces the API-wide
-   * one, which app.ts skips for this path; it runs after authentication, so an
+   * `?filename=` — no multipart parsing. The limits here replace the API-wide
+   * one, which app.ts skips for this path; they run after authentication, so an
    * anonymous caller is turned away before any of the body is read.
+   *
+   * Everything decidable from the headers is refused unread: a declared size
+   * over the per-file cap or over what the lead and instance have left, or no
+   * free upload slot. A body without a declared size is read no further than
+   * what is left, and the store decides again in its own transaction.
    */
-  routes.post(
-    '/:id/attachments',
-    bodyLimit({
-      maxSize: MAX_ATTACHMENT_BYTES,
-      onError: (c) => c.json({ error: 'attachment_too_large' }, 413),
-    }),
-    async (c) => {
-      const id = parseId(c.req.param('id'))
-      if (id === undefined) return c.json({ error: 'invalid_request' }, 400)
-      const data = new Uint8Array(await c.req.arrayBuffer())
+  routes.post('/:id/attachments', async (c) => {
+    const refuse = (error: AttachmentError | 'invalid_request' | 'attachment_upload_busy', status: ContentfulStatusCode) => {
+      discardUnreadBody(c)
+      return c.json({ error }, status)
+    }
+    const id = parseId(c.req.param('id'))
+    if (id === undefined) return refuse('invalid_request', 400)
+    const declared = declaredLength(c)
+    if (declared !== undefined && declared > MAX_ATTACHMENT_BYTES) return refuse('attachment_too_large', 413)
+    const room = attachmentRoom(deps.db, id, deps.attachmentQuota)
+    if (room === undefined) return refuse('not_found', 404)
+    if (room === 0 || (declared !== undefined && declared > room)) return refuse('attachment_quota_exceeded', 413)
+    if (!deps.attachmentUploads.tryAcquire()) return refuse('attachment_upload_busy', 429)
+    try {
+      const cap = Math.min(MAX_ATTACHMENT_BYTES, room)
+      const data = await readCapped(c.req.raw.body, cap)
+      if (data === undefined) {
+        const error = cap === MAX_ATTACHMENT_BYTES ? 'attachment_too_large' : 'attachment_quota_exceeded'
+        return c.json({ error }, 413)
+      }
       const result = addAttachment(
         deps.db,
         id,
         { filename: c.req.query('filename'), contentType: c.req.header('content-type'), data },
         actorOf(c),
+        deps.attachmentQuota,
       )
       if (!result.ok) return c.json({ error: result.error }, ATTACHMENT_STATUS[result.error])
       deps.changes.publishLead(deps.db, 'lead.updated', id, actorOf(c))
       return c.json({ lead: result.value }, 201)
-    },
-  )
+    } finally {
+      deps.attachmentUploads.release()
+    }
+  })
 
   /**
    * Always a download, never a page: an uploaded HTML or SVG file served inline

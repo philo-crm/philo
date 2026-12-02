@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { configWarnings, loadConfig } from '../src/config.ts'
+import { DEFAULT_ATTACHMENT_QUOTA } from '../src/leads/attachments.ts'
 
 describe('loadConfig', () => {
   it('applies defaults when nothing is set', () => {
@@ -28,6 +29,8 @@ describe('loadConfig', () => {
       PHILO_OIDC_ADMIN_SCOPE: 'crm:admin',
       PHILO_OIDC_AGENT_SCOPE: ' crm:user  offline_access ',
       PHILO_WEB_CONNECT_ORIGINS: ' https://token.example-apis.com, ,https://revoke.example.net/',
+      PHILO_ATTACHMENT_LEAD_LIMIT_MB: ' 50 ',
+      PHILO_ATTACHMENT_TOTAL_LIMIT_MB: '2048',
     })
     expect(config).toEqual({
       port: 8080,
@@ -52,7 +55,18 @@ describe('loadConfig', () => {
       webConnectOrigins: ['https://token.example-apis.com', 'https://revoke.example.net'],
       webHost: { scriptUrl: undefined, config: {}, tokenResources: [] },
       webAssetOrigins: [],
+      attachmentQuota: { leadBytes: 50 * 1024 * 1024, totalBytes: 2048 * 1024 * 1024 },
     })
+  })
+
+  it('caps stored attachments at the defaults unless told otherwise', () => {
+    expect(loadConfig({}).attachmentQuota).toEqual(DEFAULT_ATTACHMENT_QUOTA)
+    expect(loadConfig({ PHILO_ATTACHMENT_TOTAL_LIMIT_MB: '' }).attachmentQuota).toEqual(DEFAULT_ATTACHMENT_QUOTA)
+  })
+
+  it.each(['0', '-5', '1.5', '10MB', '1048577'])('refuses attachment limit %j', (raw) => {
+    expect(() => loadConfig({ PHILO_ATTACHMENT_LEAD_LIMIT_MB: raw })).toThrow(/PHILO_ATTACHMENT_LEAD_LIMIT_MB/)
+    expect(() => loadConfig({ PHILO_ATTACHMENT_TOTAL_LIMIT_MB: raw })).toThrow(/PHILO_ATTACHMENT_TOTAL_LIMIT_MB/)
   })
 
   it('serves the app and the MCP endpoint from the public base URL by default', () => {

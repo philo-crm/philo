@@ -1,10 +1,11 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
 import { createApiKeyRoutes } from './auth/api-key-routes.ts'
 import { accessPolicyOf, type AccessPolicy } from './auth/access.ts'
 import type { ExternalIdp } from './auth/external-idp.ts'
 import { bearerMiddleware, createRequireAdmin, createRequireAuth, type AuthDeps, type AuthEnv } from './auth/middleware.ts'
+import { ConcurrencyGate } from './auth/rate-limit.ts'
 import { createAuthGuards, createAuthRoutes, type AuthTuning } from './auth/routes.ts'
 import type { WebHostConfig } from './config.ts'
 import type { Db } from './db/index.ts'
@@ -14,6 +15,11 @@ import { createEventRoutes } from './events/routes.ts'
 import { createFunnelRoutes } from './funnels/routes.ts'
 import { createEmailPreviewFrameRoutes, EMAIL_PREVIEW_FRAME_PATH } from './email/preview-frame.ts'
 import { createIntakeRoutes, type IntakeTuning } from './intake/routes.ts'
+import {
+  DEFAULT_ATTACHMENT_QUOTA,
+  MAX_CONCURRENT_ATTACHMENT_UPLOADS,
+  type AttachmentQuota,
+} from './leads/attachments.ts'
 import { createLeadRoutes } from './leads/routes.ts'
 import { llmsTxt } from './llms-txt.ts'
 import type { LeadCreatedHook } from './notify.ts'
@@ -25,6 +31,7 @@ import { LiveFeed, type LiveTuning } from './push/live.ts'
 import { createPushRoutes } from './push/routes.ts'
 import { createSettingsRoutes } from './settings/routes.ts'
 import { createStageRoutes } from './stages/routes.ts'
+import { discardUnreadBody } from './request-body.ts'
 import { VERSION } from './version.ts'
 import type { DeliveryTuning } from './webhooks/deliver.ts'
 import { createWebhookRoutes } from './webhooks/routes.ts'
@@ -49,6 +56,10 @@ const INTAKE_PREFIX = '/api/intake'
 const MAX_BODY_BYTES = 64 * 1024
 
 const ATTACHMENT_UPLOAD_PATH = new RegExp(`^${API_PREFIX}/leads/\\d+/attachments$`)
+
+function isAttachmentUpload(c: Context): boolean {
+  return c.req.method === 'POST' && ATTACHMENT_UPLOAD_PATH.test(c.req.path)
+}
 
 /**
  * What the PWA loads besides sign-in — ADR-0013. Public: it is read before
@@ -159,6 +170,8 @@ export interface AppOptions {
   authTuning?: AuthTuning
   /** Intake rate limit and dedupe window. Defaults are the production ones. */
   intakeTuning?: IntakeTuning | undefined
+  /** Stored attachment bytes per lead and per instance. Unset: `DEFAULT_ATTACHMENT_QUOTA`. */
+  attachmentQuota?: AttachmentQuota | undefined
   /**
    * Notifications for a lead entering the pipeline: accepted and non-spam at
    * intake, or promoted out of quarantine.
@@ -233,6 +246,21 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
     c.text(llmsTxt(options.publicBaseUrl, options.mcpUrl), 200, { 'Cache-Control': 'no-cache' }),
   )
 
+  // The upload route holds one of these slots while it buffers a body. With
+  // none free an upload is refused here, ahead of every middleware that waits
+  // on anything, so nothing of its body is taken in. The route still claims a
+  // slot only once the caller is authenticated.
+  const attachmentUploads = new ConcurrencyGate(MAX_CONCURRENT_ATTACHMENT_UPLOADS)
+  app.use(`${API_PREFIX}/*`, async (c, next) => {
+    if (!isAttachmentUpload(c) || !attachmentUploads.full) return next()
+    discardUnreadBody(c)
+    // What the CORS and cache middlewares below would have added.
+    return c.json({ error: 'attachment_upload_busy' }, 429, {
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+    })
+  })
+
   // Any origin: the API authenticates with a bearer token only, so there is no
   // ambient credential a cross-origin page could ride on, and the PWA may be
   // served from somewhere else entirely.
@@ -243,9 +271,7 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
     onError: (c) => c.json({ error: 'payload_too_large' }, 413),
   })
   // An attachment upload carries its own, larger limit on its route.
-  app.use(`${API_PREFIX}/*`, (c, next) =>
-    c.req.method === 'POST' && ATTACHMENT_UPLOAD_PATH.test(c.req.path) ? next() : apiBodyLimit(c, next),
-  )
+  app.use(`${API_PREFIX}/*`, (c, next) => (isAttachmentUpload(c) ? next() : apiBodyLimit(c, next)))
 
   // Responses here carry account data, so they must not sit in a shared cache.
   // The web config carries none, and a deploy that changes it must land on
@@ -277,7 +303,13 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
   app.route(`${API_PREFIX}/api-keys`, createApiKeyRoutes({ db: options.db, externalIdp: options.externalIdp }))
   app.route(
     `${API_PREFIX}/leads`,
-    createLeadRoutes({ db: options.db, onLeadCreated: options.onLeadCreated, changes }),
+    createLeadRoutes({
+      db: options.db,
+      onLeadCreated: options.onLeadCreated,
+      changes,
+      attachmentQuota: options.attachmentQuota ?? DEFAULT_ATTACHMENT_QUOTA,
+      attachmentUploads,
+    }),
   )
   app.route(`${API_PREFIX}/stages`, createStageRoutes({ db: options.db, changes }))
   app.route(
