@@ -19,7 +19,13 @@ import { delay } from '../auth/rate-limit.ts'
 import type { SessionUser } from '../auth/session.ts'
 import { clientKey } from '../client-key.ts'
 import type { Db } from '../db/index.ts'
-import { getClient, registerClient, clientSecretMatches, type RegisteredClient } from './clients.ts'
+import {
+  canonicalRedirectUri,
+  getClient,
+  registerClient,
+  clientSecretMatches,
+  type RegisteredClient,
+} from './clients.ts'
 import { renderAuthorizeError, renderConsentPage, type ConsentPage, type ConsentRequest } from './consent.ts'
 import { FIRST_PARTY_CLIENT_ID } from './first-party.ts'
 import {
@@ -140,10 +146,17 @@ function checkAuthorizeRequest(deps: OAuthDeps, params: Record<string, unknown>)
     }
     redirectUri = only
   } else {
-    if (!client.redirectUris.some((registered) => redirectUriMatches(requested, registered))) {
+    // Matched, shown, and redirected to only in canonical form: the SDK's
+    // loopback matcher compares host and path but not userinfo or fragment,
+    // and the raw text is not the host a browser follows.
+    const canonical = canonicalRedirectUri(requested)
+    if (
+      canonical === undefined ||
+      !client.redirectUris.some((registered) => redirectUriMatches(canonical, registered))
+    ) {
       return { kind: 'refuse', message: 'This application asked to be sent somewhere it did not register.' }
     }
-    redirectUri = requested
+    redirectUri = canonical
   }
 
   const state = field(params, 'state')
@@ -524,7 +537,7 @@ async function exchangeCode(
   }
 
   const redirectUri = field(body, 'redirect_uri')
-  if (redirectUri !== undefined && redirectUri !== grant.redirectUri) {
+  if (redirectUri !== undefined && canonicalRedirectUri(redirectUri) !== grant.redirectUri) {
     return oauthError(c, 400, 'invalid_grant', 'redirect_uri does not match the authorization request.')
   }
   if (!verifyPkce(grant.codeChallenge, verifier)) {

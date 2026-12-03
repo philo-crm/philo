@@ -103,9 +103,9 @@ const STYLES = `
   button { flex: 1; padding: 0.55rem 0.8rem; font: inherit; border-radius: var(--radius); cursor: pointer;
            border: 1px solid var(--border-strong); background: var(--surface); color: inherit; }
   button:hover { background: var(--surface-hover); }
-  button[name="approve"] { background: var(--accent); border-color: var(--accent);
-                           color: var(--accent-contrast); font-weight: 550; }
-  button[name="approve"]:hover { background: var(--accent); filter: brightness(1.08); }
+  button.primary { background: var(--accent); border-color: var(--accent);
+                   color: var(--accent-contrast); font-weight: 550; }
+  button.primary:hover { background: var(--accent); filter: brightness(1.08); }
   code { font: 0.88em ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
   @media (max-width: 30rem) { main { padding: 1.25rem; } }
   /* iOS zooms the page in on any field set smaller than 16px, and leaves it zoomed. */
@@ -267,7 +267,7 @@ export function renderConsentPage(page: ConsentPage): Html {
           ${setup ? html`<p class="hint" id="password-hint">At least ${MIN_PASSWORD_LENGTH} characters.</p>` : ''}
         </div>
         <div class="actions">
-          <button type="submit" name="approve" value="1">
+          <button type="submit" class="primary" name="approve" value="1">
             ${setup ? 'Create account' : page.mode === 'signin' ? 'Sign in' : 'Approve'}
           </button>
           ${page.mode === 'consent'

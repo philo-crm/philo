@@ -68,8 +68,36 @@ function hashSecret(secret: string): string {
 }
 
 /**
- * Redirect targets this server is willing to send an authorization code to.
+ * The one spelling of a redirect URI this server stores, compares, shows, and
+ * sends a code to: the URL parser's serialization, with the host in its ASCII
+ * (punycode) form. Undefined when the URI cannot be used at all.
  *
+ * Every redirect URI goes through here before it is used, because the raw text
+ * is not what a browser follows. `https://instance.example@attacker.example/`,
+ * a homograph host, or a backslash all read as one place on the consent page
+ * and resolve to another — so the page and the redirect must both be built
+ * from the parsed form, never from what the client sent.
+ *
+ * Userinfo is refused rather than stripped: it has no legitimate use in a
+ * redirect URI, and its only effect is to make the text lie about the host. A
+ * fragment is forbidden too (RFC 6749 §3.1.2) and would be dropped when the
+ * code is appended anyway.
+ */
+export function canonicalRedirectUri(raw: string): string | undefined {
+  if (raw.includes('#')) return undefined
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return undefined
+  }
+  if (url.username !== '' || url.password !== '' || url.hash !== '') return undefined
+  return url.href
+}
+
+/**
+ * Redirect targets this server is willing to register. Refuses anything
+ * `canonicalRedirectUri` refuses, then applies the scheme policy:
  * https anywhere, http only on loopback (RFC 8252 §7.3, for a native client
  * listening on an ephemeral port). Everything else — custom app schemes
  * included — is refused: a single-tenant CRM's connector clients are a browser
@@ -77,18 +105,12 @@ function hashSecret(secret: string): string {
  * to put a credential.
  */
 export function isAllowedRedirectUri(raw: string): boolean {
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    return false
-  }
-  // A fragment is forbidden on a redirect URI (RFC 6749 §3.1.2) and would be
-  // dropped when the code is appended anyway.
-  if (url.hash !== '') return false
+  const canonical = canonicalRedirectUri(raw)
+  if (canonical === undefined) return false
+  const url = new URL(canonical)
   if (url.protocol === 'https:') return true
   if (url.protocol !== 'http:') return false
-  return url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]' || url.hostname === '::1'
+  return url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]'
 }
 
 export type RegistrationError =
@@ -113,10 +135,15 @@ export function registerClient(
   const parsed = OAuthClientMetadataSchema.safeParse(metadata)
   if (!parsed.success) return { ok: false, error: 'invalid_client_metadata' }
 
-  const redirectUris = parsed.data.redirect_uris
-  if (redirectUris.length === 0 || !redirectUris.every(isAllowedRedirectUri)) {
-    return { ok: false, error: 'invalid_redirect_uri' }
+  const redirectUris: string[] = []
+  for (const raw of parsed.data.redirect_uris) {
+    const canonical = canonicalRedirectUri(raw)
+    if (canonical === undefined || !isAllowedRedirectUri(raw)) {
+      return { ok: false, error: 'invalid_redirect_uri' }
+    }
+    redirectUris.push(canonical)
   }
+  if (redirectUris.length === 0) return { ok: false, error: 'invalid_redirect_uri' }
 
   const authMethod = parsed.data.token_endpoint_auth_method ?? DEFAULT_AUTH_METHOD
   if (!AUTH_METHODS.has(authMethod)) return { ok: false, error: 'unsupported_auth_method' }
@@ -155,6 +182,7 @@ export function registerClient(
       client_id: clientId,
       client_id_issued_at: issuedAt,
       token_endpoint_auth_method: authMethod,
+      redirect_uris: redirectUris,
       // What was actually registered, not what was asked for (RFC 7591 §3.2.1)
       // — the two differ whenever the text was too long to show.
       ...(clientName === null ? {} : { client_name: clientName }),
@@ -183,6 +211,11 @@ export function getClient(db: Db, clientId: string): RegisteredClient | undefine
  * than untrusted input — but a throw here would take down the authorize page
  * for every client, so it degrades to "no registered redirect URI" instead,
  * which fails the one client that is affected.
+ *
+ * Canonicalized again on the way out, so a row registered before
+ * `canonicalRedirectUri` existed can never authorize a URI it would now refuse.
+ * The scheme policy is not reapplied: the first-party row is configuration,
+ * written from `PHILO_APP_URL`, not a stranger's registration.
  */
 function parseRedirectUris(raw: string): string[] {
   let parsed: unknown
@@ -192,7 +225,12 @@ function parseRedirectUris(raw: string): string[] {
     return []
   }
   if (!Array.isArray(parsed)) return []
-  return parsed.filter((uri): uri is string => typeof uri === 'string')
+  const uris: string[] = []
+  for (const uri of parsed) {
+    const canonical = typeof uri === 'string' ? canonicalRedirectUri(uri) : undefined
+    if (canonical !== undefined) uris.push(canonical)
+  }
+  return uris
 }
 
 /** Constant-time, so a wrong secret cannot be found one character at a time. */
