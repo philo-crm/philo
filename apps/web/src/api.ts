@@ -295,6 +295,8 @@ const SETTINGS_MESSAGES: Record<string, string> = {
   // bytes and the box counts characters, which differ for anything non-ASCII.
   payload_too_large: 'That is larger than the server will accept. Shorten the body.',
   invalid_subscription: 'This browser gave out a push subscription the server could not use.',
+  too_many_subscriptions:
+    'That is as many devices as Philo will send notifications to. Turn notifications off on one you no longer use first.',
 }
 
 /**

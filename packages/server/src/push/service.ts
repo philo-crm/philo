@@ -1,4 +1,5 @@
-import webpush, { WebPushError } from 'web-push'
+import https from 'node:https'
+import webpush, { WebPushError, type RequestDetails } from 'web-push'
 import type { Db } from '../db/index.ts'
 import { activeAdmins, ROLES_ON_ACCOUNTS, type AccessPolicy } from '../auth/access.ts'
 import { getLead, type LeadRecord } from '../leads/service.ts'
@@ -28,14 +29,20 @@ const DECLARATIVE_WEB_PUSH_VERSION = 8030
 const TTL_SECONDS = 6 * 60 * 60
 
 /**
- * Socket inactivity timeout on a send — not a deadline on the whole request.
- * An endpoint is a URL an authenticated caller chose, and this is what stops
- * one that accepts the connection and then says nothing from holding a socket
- * per lead for as long as the process lives. A host that dribbles bytes slowly
- * still keeps its socket; that is a trade worth taking over cutting off a real
- * push service on a bad network.
+ * Deadline on a whole send, from connecting to the last byte of the answer. An
+ * endpoint is a URL an authenticated caller chose, so one that accepts the
+ * connection and then says nothing — or dribbles a byte at a time — must not
+ * keep its socket, or the send slot it holds, past this. A real push service
+ * answers in well under a second.
  */
-const SEND_TIMEOUT_MS = 10_000
+const SEND_DEADLINE_MS = 10_000
+
+/**
+ * Sends in flight at once, across every lead the hook is handed. Each is an
+ * outbound socket to a host a signed-in user chose, so a burst of leads queues
+ * behind these rather than opening one socket per stored subscription per lead.
+ */
+const MAX_CONCURRENT_PUSH_SENDS = 4
 
 /** Nothing on a phone's lock screen reads past this, and a push has a size budget. */
 const MAX_TEXT_LENGTH = 200
@@ -110,19 +117,73 @@ function firstAdminEmail(db: Db, policy: AccessPolicy): string | undefined {
 }
 
 function realSend(keys: VapidKeys, subject: string): SendPush {
-  return (subscription, payload) =>
-    webpush.sendNotification(
-      {
-        endpoint: subscription.endpoint,
-        keys: { p256dh: subscription.p256dh, auth: subscription.auth },
-      },
-      payload,
-      {
-        TTL: TTL_SECONDS,
-        timeout: SEND_TIMEOUT_MS,
-        vapidDetails: { subject, publicKey: keys.publicKey, privateKey: keys.privateKey },
+  return (subscription, payload) => {
+    let details: RequestDetails
+    try {
+      details = webpush.generateRequestDetails(
+        {
+          endpoint: subscription.endpoint,
+          keys: { p256dh: subscription.p256dh, auth: subscription.auth },
+        },
+        payload,
+        {
+          TTL: TTL_SECONDS,
+          vapidDetails: { subject, publicKey: keys.publicKey, privateKey: keys.privateKey },
+        },
+      )
+    } catch (error: unknown) {
+      return Promise.reject(error)
+    }
+    return post(details)
+  }
+}
+
+/**
+ * The request `web-push` would make, made here so it has a deadline: the
+ * library's own `timeout` is socket inactivity, which a trickle never trips,
+ * and it buffers whatever body the endpoint chooses to send back.
+ */
+function post(details: RequestDetails): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = https.request(
+      details.endpoint,
+      { method: details.method, headers: details.headers, signal: AbortSignal.timeout(SEND_DEADLINE_MS) },
+      (response) => {
+        // Nothing in the answer but its status is used; drain it unread.
+        response.resume()
+        response.on('end', () => {
+          const status = response.statusCode ?? 0
+          if (status >= 200 && status <= 299) return resolve()
+          reject(new WebPushError('Received unexpected response code', status, {}, '', details.endpoint))
+        })
+        response.on('error', reject)
+        response.on('close', () => reject(new Error('push response closed before it ended')))
       },
     )
+    request.on('error', reject)
+    request.end(details.body ?? undefined)
+  })
+}
+
+/** Runs each task once fewer than `limit` are running; the rest wait in order. */
+export type SendSlots = (task: () => Promise<void>) => Promise<void>
+
+function sendSlots(limit: number): SendSlots {
+  let running = 0
+  const waiting: (() => void)[] = []
+  return async (task) => {
+    if (running < limit) running += 1
+    else await new Promise<void>((resolve) => waiting.push(resolve))
+    try {
+      await task()
+    } finally {
+      // A finished task hands its slot straight to the next in line, so a
+      // newcomer cannot slip in between and push the count past the limit.
+      const next = waiting.shift()
+      if (next === undefined) running -= 1
+      else next()
+    }
+  }
 }
 
 /** A subscription the push service says no longer exists. */
@@ -139,8 +200,15 @@ function isDead(error: unknown): boolean {
  * downstream failure behind the 201 the form already has. A subscription that
  * fails is logged and skipped — one dead phone must not cost another its
  * notification.
+ *
+ * `slots` bounds how many sends are open at once. The hook passes one shared
+ * set for every lead, so the bound holds across leads, not just within one.
  */
-export async function sendNewLeadPush(deps: PushDeps, leadId: number): Promise<void> {
+export async function sendNewLeadPush(
+  deps: PushDeps,
+  leadId: number,
+  slots: SendSlots = sendSlots(MAX_CONCURRENT_PUSH_SENDS),
+): Promise<void> {
   try {
     const lead = getLead(deps.db, leadId)
     if (lead === undefined) return
@@ -160,13 +228,15 @@ export async function sendNewLeadPush(deps: PushDeps, leadId: number): Promise<v
 
     const payload = JSON.stringify(buildLeadNotification(lead, deps.appUrl))
     await Promise.all(
-      subscriptions.map(async (subscription) => {
-        try {
-          await send(subscription, payload)
-        } catch (error: unknown) {
-          handleSendFailure(deps.db, leadId, subscription, error)
-        }
-      }),
+      subscriptions.map((subscription) =>
+        slots(async () => {
+          try {
+            await send(subscription, payload)
+          } catch (error: unknown) {
+            handleSendFailure(deps.db, leadId, subscription, error)
+          }
+        }),
+      ),
     )
   } catch (error: unknown) {
     console.error(`lead ${leadId}: new-lead push failed`, error)
@@ -229,7 +299,8 @@ export function resetSubscriptionsForNewKeys(db: Db, vapid: VapidKeysResult): nu
 
 /** What `AppOptions.onLeadCreated` is wired to in production — see src/index.ts. */
 export function createLeadPushHook(deps: PushDeps): LeadCreatedHook {
+  const slots = sendSlots(MAX_CONCURRENT_PUSH_SENDS)
   return (lead) => {
-    void sendNewLeadPush(deps, lead.id)
+    void sendNewLeadPush(deps, lead.id, slots)
   }
 }

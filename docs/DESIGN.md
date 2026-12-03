@@ -276,6 +276,9 @@ Full rationale: [ADR-0004](adr/0004-push-best-effort-email-guaranteed.md).
   Add to Home Screen, request permission from a tap).
 - Subscriptions stored in `push_subscriptions`; pruned on 404/410. A new lead
   goes to every subscription of an account that has access (ADR-0012).
+  Each row is an outbound request to a URL a signed-in user chose, so rows
+  are capped per account and per instance, at most a few sends are open at
+  once across all leads, and each send has a hard deadline.
 - **In-app fallback.** The push service is the browser vendor's choice, and
   some browsers grant notification permission with none to subscribe to
   (Brave with Google's push messaging off, de-Googled Chromium). When

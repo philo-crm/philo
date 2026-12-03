@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm'
+import { count, eq, inArray, type SQL } from 'drizzle-orm'
 import { accountIdsWithAccess, lapsedAccountIds, type AccessPolicy } from '../auth/access.ts'
 import type { Db } from '../db/index.ts'
 import { pushSubscriptions } from '../db/schema.ts'
@@ -28,7 +28,19 @@ const MAX_ENDPOINT_LENGTH = 2_000
 /** A P-256 point and a 16-byte secret, base64url. Both are far under this. */
 const MAX_KEY_LENGTH = 200
 
-export type SubscriptionError = 'invalid_subscription'
+/**
+ * Browsers one account may register. A person has a phone, a laptop, maybe a
+ * tablet and a second browser; ten is room for that with plenty to spare.
+ */
+export const MAX_SUBSCRIPTIONS_PER_ACCOUNT = 10
+
+/**
+ * Browsers the whole instance may register. Single-tenant: one business's team,
+ * each with a handful of devices. Every row is a request on every new lead.
+ */
+export const MAX_SUBSCRIPTIONS = 50
+
+export type SubscriptionError = 'invalid_subscription' | 'too_many_subscriptions'
 
 /** Base64url, as the Push API encodes both keys. No padding, no plain-base64 characters. */
 const BASE64URL = /^[A-Za-z0-9_-]+$/
@@ -85,15 +97,49 @@ export function validateSubscription(
  * hands back the same endpoint when permission is re-granted, and the keys
  * rotate with it. Re-pointing `userId` is deliberate: the endpoint belongs to
  * the browser that presented it, and that is the account now using it.
+ *
+ * Every stored row is an outbound request on every new lead, so both caps are
+ * checked in the same transaction as the write: a refused endpoint inserts
+ * nothing, and a burst of requests cannot each see room that only one has.
+ * Replacing an endpoint the account already holds never counts against them.
  */
-export function saveSubscription(db: Db, userId: number, input: PushSubscriptionInput): void {
-  db.insert(pushSubscriptions)
-    .values({ userId, ...input })
-    .onConflictDoUpdate({
-      target: pushSubscriptions.endpoint,
-      set: { userId, p256dh: input.p256dh, auth: input.auth },
-    })
-    .run()
+export function saveSubscription(
+  db: Db,
+  userId: number,
+  input: PushSubscriptionInput,
+): Result<void, 'too_many_subscriptions'> {
+  return db.transaction(
+    (tx) => {
+      const [existing] = tx
+        .select({ userId: pushSubscriptions.userId })
+        .from(pushSubscriptions)
+        .where(eq(pushSubscriptions.endpoint, input.endpoint))
+        .all()
+      if (existing === undefined && countRows(tx) >= MAX_SUBSCRIPTIONS) {
+        return err('too_many_subscriptions')
+      }
+      if (
+        existing?.userId !== userId &&
+        countRows(tx, eq(pushSubscriptions.userId, userId)) >= MAX_SUBSCRIPTIONS_PER_ACCOUNT
+      ) {
+        return err('too_many_subscriptions')
+      }
+      tx.insert(pushSubscriptions)
+        .values({ userId, ...input })
+        .onConflictDoUpdate({
+          target: pushSubscriptions.endpoint,
+          set: { userId, p256dh: input.p256dh, auth: input.auth },
+        })
+        .run()
+      return ok(undefined)
+    },
+    { behavior: 'immediate' },
+  )
+}
+
+function countRows(db: Pick<Db, 'select'>, where?: SQL): number {
+  const [row] = db.select({ rows: count() }).from(pushSubscriptions).where(where).all()
+  return row?.rows ?? 0
 }
 
 /**

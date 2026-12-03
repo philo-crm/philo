@@ -44,7 +44,8 @@ export function createPushRoutes(deps: PushRoutesDeps): Hono<AuthEnv> {
     const validated = validateSubscription(body)
     if (!validated.ok) return c.json({ error: validated.error }, 400)
 
-    saveSubscription(deps.db, currentUser(c).id, validated.value)
+    const saved = saveSubscription(deps.db, currentUser(c).id, validated.value)
+    if (!saved.ok) return c.json({ error: saved.error }, 409)
     // Nothing to hand back: the browser already holds the subscription, and the
     // row is keyed on the endpoint it just sent.
     return c.json({ ok: true }, 201)
