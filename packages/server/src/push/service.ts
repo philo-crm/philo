@@ -3,6 +3,7 @@ import type { Db } from '../db/index.ts'
 import { activeAdmins, ROLES_ON_ACCOUNTS, type AccessPolicy } from '../auth/access.ts'
 import { getLead, type LeadRecord } from '../leads/service.ts'
 import type { LeadCreatedHook } from '../notify.ts'
+import { PUSH_AGENT } from './destination.ts'
 import { vapidSubject, type VapidKeys, type VapidKeysResult } from './keys.ts'
 import {
   deleteAllSubscriptions,
@@ -120,6 +121,9 @@ function realSend(keys: VapidKeys, subject: string): SendPush {
       {
         TTL: TTL_SECONDS,
         timeout: SEND_TIMEOUT_MS,
+        // The stored endpoint was checked when it was saved, but a name can
+        // resolve differently now; this agent refuses to dial a non-public address.
+        agent: PUSH_AGENT,
         vapidDetails: { subject, publicKey: keys.publicKey, privateKey: keys.privateKey },
       },
     )

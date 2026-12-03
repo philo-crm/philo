@@ -3,6 +3,7 @@ import { accountIdsWithAccess, lapsedAccountIds, type AccessPolicy } from '../au
 import type { Db } from '../db/index.ts'
 import { pushSubscriptions } from '../db/schema.ts'
 import { err, ok, type Result } from '../result.ts'
+import { isRefusedHost } from './destination.ts'
 
 /**
  * A `PushSubscription` as the browser serializes it, flattened. The two keys
@@ -43,7 +44,10 @@ function readKey(value: unknown): string | undefined {
  * The endpoint the push service handed the browser. Required to be https: it is
  * a capability URL that this server will make outbound requests to, so a stored
  * `http://` or `file://` endpoint would be an authenticated user pointing the
- * process at a plaintext or local target. Every real push service issues https.
+ * process at a plaintext or local target. Every real push service issues https,
+ * on a public host — so an address literal or name that is plainly this machine
+ * or the private network is refused too. Names are resolved by the route, and
+ * every send checks again (destination.ts).
  */
 function readEndpoint(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -54,7 +58,8 @@ function readEndpoint(value: unknown): string | undefined {
   } catch {
     return undefined
   }
-  return url.protocol === 'https:' ? value : undefined
+  if (url.protocol !== 'https:') return undefined
+  return isRefusedHost(url.hostname) ? undefined : value
 }
 
 /**

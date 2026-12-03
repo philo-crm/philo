@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { currentUser, type AuthEnv } from '../auth/middleware.ts'
 import type { Db } from '../db/index.ts'
 import { readJsonBody } from '../json-body.ts'
+import { resolvesOnlyToPublicAddresses } from './destination.ts'
 import { liveStream, type LiveFeed, type LiveTuning } from './live.ts'
 import { deleteSubscription, saveSubscription, validateSubscription } from './subscriptions.ts'
 
@@ -43,6 +44,9 @@ export function createPushRoutes(deps: PushRoutesDeps): Hono<AuthEnv> {
 
     const validated = validateSubscription(body)
     if (!validated.ok) return c.json({ error: validated.error }, 400)
+    if (!(await resolvesOnlyToPublicAddresses(validated.value.endpoint))) {
+      return c.json({ error: 'invalid_subscription' }, 400)
+    }
 
     saveSubscription(deps.db, currentUser(c).id, validated.value)
     // Nothing to hand back: the browser already holds the subscription, and the
