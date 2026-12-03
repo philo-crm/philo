@@ -13,6 +13,7 @@ import { findUsableLink, voidLinks } from '../users/links.ts'
 import { MAX_NAME_LENGTH } from '../users/routes.ts'
 import { revokeGrants } from '../users/service.ts'
 import { renderLinkGone, renderLinkPage } from './consent.ts'
+import { refuseFraming } from './framing.ts'
 
 export interface AccountLinkDeps {
   db: Db
@@ -30,6 +31,8 @@ export interface AccountLinkDeps {
  */
 export function createAccountLinkRoutes(deps: AccountLinkDeps): Hono {
   const routes = new Hono()
+
+  routes.use('/*', refuseFraming)
 
   // The token is in the path: keep it out of every Referer this page could
   // send, and out of shared and back-forward caches.

@@ -22,6 +22,7 @@ import type { Db } from '../db/index.ts'
 import { getClient, registerClient, clientSecretMatches, type RegisteredClient } from './clients.ts'
 import { renderAuthorizeError, renderConsentPage, type ConsentPage, type ConsentRequest } from './consent.ts'
 import { FIRST_PARTY_CLIENT_ID } from './first-party.ts'
+import { refuseFraming } from './framing.ts'
 import {
   authorizationServerMetadata,
   protectedResourceMetadata,
@@ -224,6 +225,8 @@ function dialogMode(db: Db, clientId: string): ConsentPage['mode'] {
  */
 export function createOAuthRoutes(deps: OAuthDeps): Hono {
   const routes = new Hono()
+
+  routes.use('/*', refuseFraming)
 
   // Codes, tokens and the consent form are all credentials in flight.
   routes.use('/*', async (c, next) => {
