@@ -24,7 +24,7 @@ Business — and none of it is an environment variable.
 |---|---|---|
 | Mail server | SMTP host | Your provider's submission host, e.g. `smtp.resend.com`. |
 | Mail server | Port | `587` for STARTTLS (the usual choice) or `465` for implicit TLS. |
-| Mail server | TLS from the start | On for port 465, off for 587. |
+| Mail server | TLS from the start | On for port 465, off for 587. Off still requires encryption: Philo upgrades with STARTTLS and refuses to log in or send if the server does not complete it. |
 | Mail server | Username | Whatever the provider calls it — often an API key name, or your account address. |
 | Mail server | Password | The provider's API key or app password. Write-only: once saved it is never sent back to the browser, and leaving the box blank keeps it. |
 | Sender | From name | The display name on outgoing mail, e.g. your business name. |
@@ -71,14 +71,17 @@ Fastmail, a self-hosted Postfix — all of them fit the table above.
 Two rules of thumb:
 
 - **Port 587 with "TLS from the start" off** is the right answer almost
-  everywhere. Use 465 with it on only if the provider says so.
+  everywhere. Use 465 with it on only if the provider says so. Either way the
+  connection is encrypted before anything is sent: a server that offers
+  neither STARTTLS nor implicit TLS cannot be used.
 - **Do not use a personal Gmail or Outlook account.** Consumer mail providers
   throttle and eventually block automated sending, and the failure shows up as
   leads you never heard about.
 - **An IP-allowlisted relay** (no username or password) checks the name Philo
   greets it with. Philo uses the host from `PHILO_PUBLIC_BASE_URL`, so set that
   to the instance's real public name — with the `localhost` default, a strict
-  relay turns the connection away at EHLO.
+  relay turns the connection away at EHLO. The relay must still offer STARTTLS
+  (or implicit TLS on 465) — the lead's details are in the message.
 
 ### Deliverability
 

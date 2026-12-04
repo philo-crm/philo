@@ -12,8 +12,9 @@ export const MAX_PASSWORD_LENGTH = 512
 export const MAX_NAME_LENGTH = 200
 
 /**
- * Submission over STARTTLS. Port 465 is the implicit-TLS alternative and wants
- * `smtpSecure` with it; every provider in the quick-start docs offers both.
+ * Submission over STARTTLS, which the sender requires rather than attempts.
+ * Port 465 is the implicit-TLS alternative and wants `smtpSecure` with it;
+ * every provider in the quick-start docs offers both.
  */
 export const DEFAULT_SMTP_PORT = 587
 
@@ -38,7 +39,10 @@ const KEYS = {
 export interface EmailSettings {
   smtpHost: string
   smtpPort: number
-  /** Implicit TLS from the first byte (port 465). False means STARTTLS. */
+  /**
+   * Implicit TLS from the first byte (port 465). False means STARTTLS, and a
+   * server that does not complete it gets neither the credential nor the mail.
+   */
   smtpSecure: boolean
   smtpUsername: string
   /**

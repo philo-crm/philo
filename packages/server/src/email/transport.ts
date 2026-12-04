@@ -62,6 +62,12 @@ export const createSmtpSender = (name: string | undefined): EmailSenderFactory =
     host: config.smtpHost,
     port: config.smtpPort,
     secure: config.smtpSecure,
+    // Without this, nodemailer upgrades only when the greeting advertises
+    // STARTTLS and falls back to HELO when EHLO is refused — so anyone on the
+    // path can delete the offer and read the credential and the lead's details
+    // in cleartext. Required, a missing or failed upgrade ends the send before
+    // AUTH or MAIL is written.
+    requireTLS: !config.smtpSecure,
     ...(name === undefined ? {} : { name }),
     // An empty username is a relay that takes no credentials — passing `auth`
     // with blank values makes such a server refuse the session outright.
