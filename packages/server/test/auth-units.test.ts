@@ -155,18 +155,36 @@ describe('FailureThrottle', () => {
     expect(t.delayFor('a', 0)).toBe(0)
   })
 
-  it('bounds its own size against keys an attacker chooses', () => {
+  it('keeps an open window however many other keys arrive after it', () => {
     const t = throttle()
-    // One key per email tried. Sweeping only reclaims closed windows, so without
-    // an eviction path this map would grow with the flood.
+    for (let i = 0; i < 5; i += 1) t.recordAttempt('ip:attacker', 0)
+    const before = t.delayFor('ip:attacker', 0)
+    expect(before).toBeGreaterThan(0)
+
+    for (let i = 0; i < 5000; i += 1) t.recordAttempt(`email:${i}@example.com`, 1)
+
+    expect(t.delayFor('ip:attacker', 2)).toBe(before)
+    expect(t.recordAttempt('ip:attacker', 2)).toBeGreaterThan(before)
+  })
+
+  it('charges the ceiling to a new key while every slot holds an open window', () => {
+    const t = throttle()
     for (let i = 0; i < 5000; i += 1) t.recordAttempt(`email:${i}@example.com`, 0)
 
-    // The most recent key is still tracked, so eviction has not made the throttle
-    // useless — it has only forgotten the oldest.
-    t.recordAttempt('email:4999@example.com', 0)
-    for (let i = 0; i < 5; i += 1) t.recordAttempt('email:4999@example.com', 0)
-    expect(t.delayFor('email:4999@example.com', 0)).toBeGreaterThan(0)
+    expect(t.recordAttempt('email:new@example.com', 0)).toBe(OPTIONS.maxDelayMs)
+    expect(t.delayFor('email:new@example.com', 0)).toBe(OPTIONS.maxDelayMs)
+    // The first keys kept their windows rather than being dropped for later ones.
     expect(t.delayFor('email:0@example.com', 0)).toBe(0)
+    expect(t.recordAttempt('email:0@example.com', 0)).toBe(0)
+    expect(t.recordAttempt('email:0@example.com', 0)).toBe(OPTIONS.baseDelayMs)
+  })
+
+  it('makes room again once windows close', () => {
+    const t = throttle()
+    for (let i = 0; i < 5000; i += 1) t.recordAttempt(`email:${i}@example.com`, 0)
+
+    expect(t.recordAttempt('email:new@example.com', OPTIONS.windowMs)).toBe(0)
+    expect(t.delayFor('email:other@example.com', OPTIONS.windowMs)).toBe(0)
   })
 })
 

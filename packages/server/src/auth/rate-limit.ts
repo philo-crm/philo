@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 
-/** Above this many tracked keys, recording a failure also sweeps the expired ones. */
-const PRUNE_THRESHOLD = 1024
+/** Most keys tracked at once. Reaching it sweeps closed windows; open ones are never dropped. */
+const MAX_TRACKED_KEYS = 1024
 
 interface Window {
   attempts: number
@@ -46,50 +46,67 @@ export class FailureThrottle {
     this.#options = options
   }
 
-  /** Milliseconds to wait before spending real work on this key. */
+  /** Milliseconds the next piece of real work on this key would wait. Records nothing. */
   delayFor(key: string, now = Date.now()): number {
-    const window = this.#windows.get(key)
-    if (window === undefined || window.resetAt <= now) return 0
-    const overage = window.attempts - this.#options.freeAttempts
-    if (overage <= 0) return 0
-    const wait = this.#options.baseDelayMs * 2 ** (overage - 1)
-    return Math.min(wait, this.#options.maxDelayMs)
+    const window = this.#openWindow(key, now)
+    if (window !== undefined) return this.#delayAfter(window.attempts)
+    return this.#isFull(now) ? this.#options.maxDelayMs : 0
   }
 
-  /** Call before the expensive work, so concurrent callers see each other. */
-  recordAttempt(key: string, now = Date.now()): void {
-    this.#pruneIfCrowded(now)
-    const window = this.#windows.get(key)
-    if (window === undefined || window.resetAt <= now) {
-      this.#windows.set(key, { attempts: 1, resetAt: now + this.#options.windowMs })
-      return
+  /**
+   * Counts an attempt and returns how long it must wait. Call before the
+   * expensive work, so concurrent callers see each other.
+   */
+  recordAttempt(key: string, now = Date.now()): number {
+    const window = this.#openWindow(key, now)
+    if (window !== undefined) {
+      window.attempts += 1
+      // Each attempt restarts the window: an attacker pacing themselves to just
+      // outside it should not get their budget back for free.
+      window.resetAt = now + this.#options.windowMs
+      return this.#delayAfter(window.attempts)
     }
-    window.attempts += 1
-    // Each attempt restarts the window: an attacker pacing themselves to just
-    // outside it should not get their budget back for free.
-    window.resetAt = now + this.#options.windowMs
+    if (this.#isFull(now)) return this.#options.maxDelayMs
+    this.#windows.set(key, { attempts: 1, resetAt: now + this.#options.windowMs })
+    return this.#delayAfter(1)
   }
 
   reset(key: string): void {
     this.#windows.delete(key)
   }
 
+  #openWindow(key: string, now: number): Window | undefined {
+    const window = this.#windows.get(key)
+    return window === undefined || window.resetAt <= now ? undefined : window
+  }
+
+  #delayAfter(attempts: number): number {
+    const overage = attempts - this.#options.freeAttempts
+    if (overage <= 0) return 0
+    const wait = this.#options.baseDelayMs * 2 ** (overage - 1)
+    return Math.min(wait, this.#options.maxDelayMs)
+  }
+
   /**
-   * Keys are attacker-supplied (one per email tried), so the map needs a bound.
-   * A sweep only reclaims closed windows, so it cannot keep up with a flood on its
-   * own; past the threshold the oldest windows go regardless. Evicting a window
-   * only ever forgives attempts, and the caller's other key still throttles.
+   * Keys are attacker-supplied (one per email tried), so the map needs a bound —
+   * but an open window is never dropped to make room. Dropping one forgives
+   * attempts, and the keys an attacker would most like forgiven are their own
+   * address and the account they are guessing, both of which they can push to
+   * the front of any eviction order by flooding throwaway emails behind them.
+   *
+   * So once every slot holds an open window, a key without one is charged the
+   * ceiling instead of a fresh free budget. That fails in the direction the class
+   * already accepts: during such a flood a newcomer waits `maxDelayMs`, never
+   * longer, and is never refused.
    */
-  #pruneIfCrowded(now: number): void {
-    if (this.#windows.size < PRUNE_THRESHOLD) return
+  #isFull(now: number): boolean {
+    if (this.#windows.size < MAX_TRACKED_KEYS) return false
+    // Deleting during iteration is defined behaviour for a Map: a removed entry
+    // is simply not visited again.
     for (const [key, window] of this.#windows) {
       if (window.resetAt <= now) this.#windows.delete(key)
     }
-    // Map iteration is insertion-ordered, so this drops the least recently created.
-    for (const key of this.#windows.keys()) {
-      if (this.#windows.size <= PRUNE_THRESHOLD) break
-      this.#windows.delete(key)
-    }
+    return this.#windows.size >= MAX_TRACKED_KEYS
   }
 }
 

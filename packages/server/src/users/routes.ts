@@ -154,8 +154,7 @@ async function currentPasswordMatches(
 ): Promise<boolean | 'busy'> {
   if (typeof given !== 'string' || given === '') return false
   const key = `account:${userId}`
-  guards.throttle.recordAttempt(key)
-  await delay(guards.throttle.delayFor(key), c.req.raw.signal)
+  await delay(guards.throttle.recordAttempt(key), c.req.raw.signal)
   const [row] = deps.db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).all()
   if (row === undefined) return false
   if (!guards.hashGate.tryAcquire()) return 'busy'

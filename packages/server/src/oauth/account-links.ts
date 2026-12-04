@@ -59,8 +59,7 @@ export function createAccountLinkRoutes(deps: AccountLinkDeps): Hono {
     // Tokens cannot be guessed; the throttle bounds what a stranger can make
     // this server hash.
     const key = `link:${clientKey(c, deps.trustProxy)}`
-    deps.guards.throttle.recordAttempt(key)
-    await delay(deps.guards.throttle.delayFor(key), c.req.raw.signal)
+    await delay(deps.guards.throttle.recordAttempt(key), c.req.raw.signal)
 
     const link = usable(token)
     if (link === undefined) return c.html(renderLinkGone(), 410)

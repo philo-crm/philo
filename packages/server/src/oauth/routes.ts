@@ -249,8 +249,7 @@ export function createOAuthRoutes(deps: OAuthDeps): Hono {
     // Unauthenticated by construction (RFC 7591), so the only bound on how fast
     // a stranger can fill this table is here and in `MAX_REGISTERED_CLIENTS`.
     const key = `oauth_register:${clientKey(c, deps.trustProxy)}`
-    deps.guards.throttle.recordAttempt(key)
-    await delay(deps.guards.throttle.delayFor(key), c.req.raw.signal)
+    await delay(deps.guards.throttle.recordAttempt(key), c.req.raw.signal)
 
     let body: unknown
     try {
@@ -372,8 +371,7 @@ export function createOAuthRoutes(deps: OAuthDeps): Hono {
       // there is no account to lock anyone out of, and the first success
       // closes the window for good.
       const setupKey = `setup:${clientKey(c, deps.trustProxy)}`
-      throttle.recordAttempt(setupKey)
-      await delay(throttle.delayFor(setupKey), c.req.raw.signal)
+      await delay(throttle.recordAttempt(setupKey), c.req.raw.signal)
 
       if (email === undefined) return refuse('Enter a valid email address.', 400)
       if (password === undefined) return refuse('Choose a longer password.', 400)
@@ -398,14 +396,10 @@ export function createOAuthRoutes(deps: OAuthDeps): Hono {
     // address bounds credential stuffing against the one account, the caller
     // bounds someone working through many.
     const ipKey = `ip:${clientKey(c, deps.trustProxy)}`
-    throttle.recordAttempt(ipKey)
     const emailKey = email === undefined ? undefined : `email:${email}`
-    if (emailKey !== undefined) throttle.recordAttempt(emailKey)
-    const wait = Math.max(
-      throttle.delayFor(ipKey),
-      emailKey === undefined ? 0 : throttle.delayFor(emailKey),
-    )
-    await delay(wait, c.req.raw.signal)
+    const ipWait = throttle.recordAttempt(ipKey)
+    const emailWait = emailKey === undefined ? 0 : throttle.recordAttempt(emailKey)
+    await delay(Math.max(ipWait, emailWait), c.req.raw.signal)
 
     if (email === undefined || password === undefined) {
       return refuse('That email or password is not right.', 401)
