@@ -87,9 +87,9 @@ never field values.
       hashing, batching and retries, dropping queued sends on erasure; REST,
       SDK and admin MCP tools; the AGENTS.md guardrail wording. Split the
       adapter into its own PR if the slice is too large to review as one. (#112)
-- [ ] 2.2 PWA connection settings in funnel settings, with the last outcome
+- [x] 2.2 PWA connection settings in funnel settings, with the last outcome
       and a test send, and docs saying that hashed contact details are
-      personal data and that a sent event can't be taken back
+      personal data and that a sent event can't be taken back (#121)
 - [ ] 2.3 Short ADR for the Google Ads adapter's hosted OAuth consent flow
 - [ ] 2.4 Google Ads adapter, within ADR-0015's bounds
 
