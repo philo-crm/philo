@@ -74,6 +74,7 @@ export interface FakeApi {
   conversions: ConversionConnection[]
   /** The access token each connection holds, by connection id. */
   conversionSecrets: Record<number, string>
+  googleAuthorizations: number
   /** What a Test reports. */
   conversionTestResult: ConversionOutcome
   /** Flip to make every authenticated call answer 401, as an expired session does. */
@@ -621,7 +622,7 @@ function handleRules(api: FakeApi, method: string, path: string, body: unknown):
 
 /** A funnel's ad-platform connections — ADR-0015: created off, credentials never listed. */
 function handleConversions(api: FakeApi, method: string, path: string, body: unknown): Response | undefined {
-  const match = /^\/api\/v1\/funnels\/(\d+)\/conversions(?:\/(\d+))?(\/test)?$/.exec(path)
+  const match = /^\/api\/v1\/funnels\/(\d+)\/conversions(?:\/(\d+))?(\/test|\/google\/authorize)?$/.exec(path)
   if (match === null) return undefined
   const funnelId = Number(match[1])
   if (!api.funnels.some((funnel) => funnel.id === funnelId)) return jsonResponse(404, { error: 'funnel_not_found' })
@@ -643,12 +644,12 @@ function handleConversions(api: FakeApi, method: string, path: string, body: unk
       return jsonResponse(400, { error: 'invalid_config' })
     }
     const id = api.conversions.reduce((next, row) => Math.max(next, row.id + 1), 1)
-    const secretInput = payload['secret'] as { accessToken?: string; serviceAccountKey?: string } | undefined
-    const token = google ? secretInput?.serviceAccountKey : secretInput?.accessToken
+    const secretInput = payload['secret'] as { accessToken?: string; serviceAccountKey?: string; clientSecret?: string } | undefined
+    const token = google ? (secretInput?.serviceAccountKey ?? secretInput?.clientSecret) : secretInput?.accessToken
     let credentialLabel: string | null = null
-    if (google && token !== undefined) {
+    if (google && secretInput?.serviceAccountKey !== undefined) {
       try {
-        credentialLabel = (JSON.parse(token) as { client_email: string }).client_email
+        credentialLabel = (JSON.parse(secretInput.serviceAccountKey) as { client_email: string }).client_email
       } catch {
         return jsonResponse(400, { error: 'invalid_secret' })
       }
@@ -660,7 +661,12 @@ function handleConversions(api: FakeApi, method: string, path: string, body: unk
       provider: google ? 'google' : 'meta',
       enabled: false,
       config: google
-        ? { customerId: (config['customerId'] ?? '').replace(/-/g, ''), loginCustomerId: config['loginCustomerId'] ?? '', auth: 'service_account' }
+        ? {
+            customerId: (config['customerId'] ?? '').replace(/-/g, ''),
+            loginCustomerId: config['loginCustomerId'] ?? '',
+            auth: config['auth'] ?? 'service_account',
+            clientId: config['clientId'] ?? '',
+          }
         : { datasetId: config['datasetId'], testEventCode: config['testEventCode'] ?? '' },
       hasSecret: token !== undefined,
       credentialLabel,
@@ -681,6 +687,14 @@ function handleConversions(api: FakeApi, method: string, path: string, body: unk
   }
   const connection = ofFunnel().find((row) => row.id === Number(match[2]))
   if (connection === undefined) return jsonResponse(404, { error: 'connection_not_found' })
+  if (match[3] === '/google/authorize') {
+    if (method !== 'POST') return undefined
+    api.googleAuthorizations += 1
+    return jsonResponse(200, {
+      url: 'https://accounts.google.com/o/oauth2/v2/auth?state=fake',
+      redirectUri: 'http://localhost:3000/conversions/google/callback',
+    })
+  }
   if (match[3] === '/test') {
     if (method !== 'POST') return undefined
     connection.lastOutcome = api.conversionTestResult
@@ -1982,6 +1996,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     rules: [],
     conversions: [],
     conversionSecrets: {},
+    googleAuthorizations: 0,
     conversionTestResult: { at: '2026-07-01T12:00:00.000Z', status: 200, ok: true, error: null },
     expired: false,
     hold: undefined,

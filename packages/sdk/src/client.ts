@@ -39,6 +39,7 @@ import type {
   LeadPage,
   LeadQuery,
   ConversionConnection,
+  GoogleAuthorization,
   ConversionConnectionInput,
   ConversionOutcome,
   NewConversionConnection,
@@ -511,6 +512,14 @@ export class PhiloClient {
         )
         return body.outcome
       },
+
+      /**
+       * Google's consent page for a connection that signs in with the
+       * operator's own OAuth client — ADR-0021. Send the browser to `url`;
+       * Google returns it to `redirectUri`, which the OAuth client must list.
+       */
+      googleAuthorize: async (funnelId: number, connectionId: number): Promise<GoogleAuthorization> =>
+        this.#http.request<GoogleAuthorization>('POST', `${API}/funnels/${funnelId}/conversions/${connectionId}/google/authorize`),
 
       /** Drops whatever is waiting to send. Answers with the remaining connections. */
       delete: async (funnelId: number, connectionId: number): Promise<ConversionConnection[]> => {

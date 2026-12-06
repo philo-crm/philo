@@ -1,10 +1,12 @@
-import { useCallback, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
+  authorizeGoogleConnection,
   conversionErrorMessage,
   createConversionConnection,
   deleteConversionConnection,
   fetchConversionConnections,
   fetchStages,
+  googleRedirectUri,
   testConversionConnection,
   updateConversionConnection,
   MAX_CONVERSION_INTAKE_KEY_LENGTH,
@@ -53,8 +55,10 @@ interface Platform {
   sharingNotice: string
   connectHint: string
   account: AccountField[]
-  /** The config key naming the account: changing it clears the saved credentials. */
-  accountKey: string
+  /** Config every connection of this kind carries (Google's `auth`). */
+  fixedConfig?: Record<string, string>
+  /** The config keys naming the account: changing one clears the saved credentials. */
+  accountKeys: string[]
   accountChangedWarning: string
   savedSecretPlaceholder: string
   stagesHint: string
@@ -66,6 +70,8 @@ interface Platform {
   ids: IdField[]
   requireLabel: string
   testPassed: (values: Record<string, string>) => string
+  /** Credentials come from "Sign in with Google" after connecting — ADR-0021. */
+  signIn?: boolean
 }
 
 const META: Platform = {
@@ -86,7 +92,7 @@ const META: Platform = {
       hint: 'From Events Manager, Test events. While set, events show there. Clear it when you are done.',
     },
   ],
-  accountKey: 'datasetId',
+  accountKeys: ['datasetId'],
   accountChangedWarning: 'A new dataset needs its own access token. The saved one will be cleared.',
   savedSecretPlaceholder: 'Saved. Enter a new one to replace it.',
   stagesHint: 'Meta receives an event each time a lead enters a checked stage, named as you set here.',
@@ -132,7 +138,8 @@ const GOOGLE: Platform = {
     },
     { key: 'serviceAccountKey', label: 'Service account key', kind: 'secret', onConnect: true, keyFile: true },
   ],
-  accountKey: 'customerId',
+  fixedConfig: { auth: 'service_account' },
+  accountKeys: ['customerId'],
   accountChangedWarning: 'A new Google Ads account needs its key added again. The saved one will be cleared.',
   savedSecretPlaceholder: 'Saved. Choose or paste a new key file to replace it.',
   stagesHint:
@@ -153,7 +160,45 @@ const GOOGLE: Platform = {
   testPassed: () => 'Test passed: Google accepted the key, the account and each conversion action. Nothing was recorded.',
 }
 
-const PLATFORMS: readonly Platform[] = [META, GOOGLE]
+const GOOGLE_SIGN_IN: Platform = {
+  ...GOOGLE,
+  connectHint: `In Google Cloud, enable the Data Manager API and create an OAuth client of type Web application, with ${googleRedirectUri()} as an authorized redirect URI. Set its consent screen to In production (or Internal), or Google stops the sign-in after 7 days. Then paste your Google Ads customer ID and the client's ID and secret here, and sign in with a Google account that can use the ads account.`,
+  account: [
+    GOOGLE.account[0]!,
+    GOOGLE.account[1]!,
+    { key: 'clientId', label: 'OAuth client ID', kind: 'config', onConnect: true, hint: 'Ends in .apps.googleusercontent.com.' },
+    { key: 'clientSecret', label: 'OAuth client secret', kind: 'secret', onConnect: true },
+  ],
+  fixedConfig: { auth: 'oauth' },
+  accountKeys: ['customerId', 'clientId'],
+  accountChangedWarning: 'A new account or OAuth client needs its client secret again, and a new sign-in. The saved ones will be cleared.',
+  savedSecretPlaceholder: 'Saved. Enter a new one to replace it, then sign in again.',
+  signIn: true,
+}
+
+/** Which Google form a connection uses, by how it signs in. */
+function platformOf(connection: ConversionConnection): Platform | undefined {
+  if (connection.provider === 'meta') return META
+  if (connection.provider === 'google') return connection.config['auth'] === 'oauth' ? GOOGLE_SIGN_IN : GOOGLE
+  return undefined
+}
+
+/** What the screen says when Google sends the browser back from a sign-in. */
+const SIGN_IN_RESULTS: Record<string, { ok: boolean; text: string }> = {
+  connected: { ok: true, text: 'Signed in with Google. Pick the stages to report, then turn it on.' },
+  denied: { ok: false, text: 'The Google sign-in was cancelled. Nothing changed.' },
+  expired: { ok: false, text: 'That Google sign-in had expired or was already used. Sign in again.' },
+  changed: { ok: false, text: 'The connection changed while you were signing in. Sign in again.' },
+  failed: {
+    ok: false,
+    text: 'Google refused the sign-in. Check the OAuth client ID and secret, and that the redirect URI is listed on the client.',
+  },
+}
+
+function signInResult(): { ok: boolean; text: string } | undefined {
+  const code = new URLSearchParams(window.location.search).get('google')
+  return code === null ? undefined : SIGN_IN_RESULTS[code]
+}
 
 function outcomeText(outcome: ConversionOutcome): string {
   const when = formatDateTime(outcome.at)
@@ -182,6 +227,14 @@ export function FunnelConversions({ funnelId, onSessionExpired }: { funnelId: nu
   const data = useResource(load)
   const [error, setError] = useState<{ caught: unknown; provider: ConversionProvider } | undefined>(undefined)
   const [status, setStatus] = useState<string | undefined>(undefined)
+  const [signIn] = useState(signInResult)
+  useEffect(() => {
+    // Shown once: a reload should not say it again.
+    if (signIn === undefined) return
+    const url = new URL(window.location.href)
+    url.searchParams.delete('google')
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+  }, [signIn])
   const [busy, setBusy] = useState(false)
   useSessionGuard(data.error ?? error?.caught, onSessionExpired)
 
@@ -220,27 +273,35 @@ export function FunnelConversions({ funnelId, onSessionExpired }: { funnelId: nu
           {conversionErrorMessage(error.caught, error.provider)}
         </p>
       )}
+      {status === undefined && error === undefined && signIn !== undefined && (
+        <p className={signIn.ok ? 'notice notice-ok' : 'notice notice-error'} role="status">
+          {signIn.text}
+        </p>
+      )}
       {status !== undefined && (
         <p className="notice notice-ok" role="status">
           {status}
         </p>
       )}
       {data.data !== undefined &&
-        PLATFORMS.map((platform) => {
-          const connection = connections.find((entry) => entry.provider === platform.provider)
-          return connection === undefined ? (
-            <ConnectForm
-              key={platform.provider}
-              platform={platform}
-              busy={busy}
-              onConnect={(config, secret) =>
-                run(platform.provider, async () => {
-                  await createConversionConnection(funnelId, platform.provider, { config, secret })
-                  return `Connected to ${platform.name}. Pick the stages to report, then turn it on.`
-                })
-              }
-            />
-          ) : (
+        (['meta', 'google'] as const).map((provider) => {
+          const connection = connections.find((entry) => entry.provider === provider)
+          const platform = connection === undefined ? undefined : platformOf(connection)
+          if (connection === undefined || platform === undefined) {
+            const connectWith = (chosen: Platform) => (config: Record<string, unknown>, secret: Record<string, unknown> | undefined) =>
+              run(provider, async () => {
+                await createConversionConnection(funnelId, provider, { config, secret })
+                return chosen.signIn === true
+                  ? `Connected to ${chosen.name}. Sign in with Google, pick the stages to report, then turn it on.`
+                  : `Connected to ${chosen.name}. Pick the stages to report, then turn it on.`
+              })
+            return provider === 'meta' ? (
+              <ConnectForm key={provider} platform={META} busy={busy} onConnect={connectWith(META)} />
+            ) : (
+              <GoogleConnect key={provider} busy={busy} connectWith={connectWith} />
+            )
+          }
+          return (
             <ConnectionPanel
               key={connection.id}
               platform={platform}
@@ -256,16 +317,48 @@ export function FunnelConversions({ funnelId, onSessionExpired }: { funnelId: nu
   )
 }
 
+/** Google's two ways in, chosen before connecting. */
+function GoogleConnect({
+  busy,
+  connectWith,
+}: {
+  busy: boolean
+  connectWith: (platform: Platform) => (config: Record<string, unknown>, secret: Record<string, unknown> | undefined) => Promise<boolean>
+}) {
+  const [platform, setPlatform] = useState<Platform>(GOOGLE)
+  return (
+    <div>
+      <fieldset className="field" aria-label="How Philo signs in to Google">
+        <legend className="field-label">How Philo signs in to Google</legend>
+        <label className="check">
+          <input type="radio" name="google-auth" checked={platform === GOOGLE} onChange={() => setPlatform(GOOGLE)} /> With a
+          service account key
+        </label>
+        <label className="check">
+          <input
+            type="radio"
+            name="google-auth"
+            checked={platform === GOOGLE_SIGN_IN}
+            onChange={() => setPlatform(GOOGLE_SIGN_IN)}
+          />{' '}
+          With Sign in with Google, through your own OAuth client
+        </label>
+      </fieldset>
+      <ConnectForm key={platform.fixedConfig?.['auth']} platform={platform} busy={busy} onConnect={connectWith(platform)} />
+    </div>
+  )
+}
+
 /** The config and secret an account form's values stand for. Blank optional config is sent as ''. */
 function accountInput(platform: Platform, values: Record<string, string>, fields: readonly AccountField[]) {
-  const config: Record<string, unknown> = {}
+  const config: Record<string, unknown> = { ...platform.fixedConfig }
   let secret: Record<string, unknown> | undefined
   for (const field of fields) {
     const value = (values[field.key] ?? '').trim()
     if (field.kind === 'config') config[field.key] = value
     else if (value !== '') secret = { ...secret, [field.key]: value }
   }
-  return { config, secret, accountKey: (values[platform.accountKey] ?? '').trim() }
+  return { config, secret, account: platform.accountKeys.map((key) => (values[key] ?? '').trim()).join(' ') }
 }
 
 function AccountInput({
@@ -404,8 +497,8 @@ function ConnectionPanel({
   const [phoneCountryCode, setPhoneCountryCode] = useState(connection.phoneCountryCode)
   const [testOutcome, setTestOutcome] = useState<ConversionOutcome | undefined>(undefined)
 
-  const { config, secret, accountKey } = accountInput(platform, account, platform.account)
-  const accountChanged = accountKey !== savedValue(platform.accountKey).trim()
+  const { config, secret, account: accountNow } = accountInput(platform, account, platform.account)
+  const accountChanged = accountNow !== platform.accountKeys.map((key) => savedValue(key).trim()).join(' ')
 
   function choice(stage: StageRecord): StageChoice {
     return choices[stage.id] ?? { on: false, eventName: platform.eventDefault(stage) }
@@ -455,6 +548,9 @@ function ConnectionPanel({
             Since the server started: {connection.sentSinceBoot} sent, {connection.skippedSinceBoot} skipped.
           </p>
           {connection.credentialLabel !== null && <p className="hint">Signs in as {connection.credentialLabel}.</p>}
+          {platform.signIn === true && connection.credentialLabel === null && (
+            <p className="hint">Not signed in with Google yet.</p>
+          )}
           {connection.lastOutcome !== null && <p className="hint">{outcomeText(connection.lastOutcome)}</p>}
         </div>
         <div className="row-actions">
@@ -484,6 +580,21 @@ function ConnectionPanel({
               }}
             >
               Turn on
+            </button>
+          )}
+          {platform.signIn === true && (
+            <button
+              type="button"
+              disabled={busy || !connection.hasSecret}
+              onClick={() =>
+                void run(platform.provider, async () => {
+                  const { url } = await authorizeGoogleConnection(funnelId, connection.id)
+                  window.location.assign(url)
+                  return 'Opening Google…'
+                })
+              }
+            >
+              {connection.credentialLabel === null ? 'Sign in with Google' : 'Sign in again'}
             </button>
           )}
           <button

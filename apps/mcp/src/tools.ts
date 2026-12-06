@@ -1586,7 +1586,9 @@ const CONNECTION_SHAPE = {
     .optional()
     .describe(
       'The platform account. Meta: { datasetId: "<pixel id>", testEventCode?: "<Events Manager test code>" }. ' +
-        'Google: { customerId: "<Google Ads customer ID>", loginCustomerId?: "<manager account ID>" }.',
+        'Google: { customerId: "<Google Ads customer ID>", loginCustomerId?: "<manager account ID>" }, plus ' +
+        '{ auth: "oauth", clientId: "<OAuth client ID>" } to sign in through the operator\'s OAuth client ' +
+        '(a person then signs in from the Ad tracking screen).',
     ),
   secret: z
     .record(z.string(), z.unknown())
@@ -1594,7 +1596,8 @@ const CONNECTION_SHAPE = {
     .optional()
     .describe(
       'Credentials, never answered back. Meta: { accessToken: "<Conversions API token>" }. ' +
-        'Google: { serviceAccountKey: "<the service account key file\'s JSON>" }. Null clears them.',
+        'Google: { serviceAccountKey: "<the service account key file\'s JSON>" }, or with auth "oauth" ' +
+        '{ clientSecret: "<OAuth client secret>" }. Null clears them.',
     ),
   stageEvents: z
     .array(

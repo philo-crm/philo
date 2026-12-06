@@ -947,6 +947,17 @@ export function updateConversionConnection(
   return philo.funnels.conversions.update(funnelId, connectionId, patch)
 }
 
+/** Google's consent page for a connection that signs in with the operator's OAuth client — ADR-0021. */
+export function authorizeGoogleConnection(funnelId: number, connectionId: number): Promise<{ url: string; redirectUri: string }> {
+  return philo.funnels.conversions.googleAuthorize(funnelId, connectionId)
+}
+
+/** Where Google sends the browser back: the API server's callback, which the OAuth client must list. */
+export function googleRedirectUri(): string {
+  const api = (import.meta.env.VITE_PHILO_API_URL as string | undefined) || window.location.origin
+  return `${api.replace(/\/+$/, '')}/conversions/google/callback`
+}
+
 export function testConversionConnection(funnelId: number, connectionId: number): Promise<ConversionOutcome> {
   return philo.funnels.conversions.test(funnelId, connectionId)
 }

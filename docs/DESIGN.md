@@ -479,6 +479,21 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   batch, at most 90 days old. A batch refused with 400 is resent one event at
   a time. Test is a `validateOnly` call to each listed conversion action, or
   only a sign-in when none is listed.
+- **Sign in with Google** (`google-signin.ts`, 2.5): with `auth: "oauth"`,
+  `config.clientId` names the operator's own OAuth client (Web application)
+  and `secret` starts as `{ clientSecret }`. `POST /funnels/{id}/conversions/
+  {connectionId}/google/authorize` (admin) answers Google's consent URL
+  (datamanager plus `openid email`, offline access, `prompt=consent`, PKCE
+  S256) and the `redirectUri`, `PHILO_PUBLIC_BASE_URL` +
+  `/conversions/google/callback`. The state lives in memory for 10 minutes,
+  single use. The callback, outside the API and without a Philo credential,
+  trades the code, stores `{ clientSecret, refreshToken, account }` (account
+  from the ID token, shown as `credentialLabel`) and redirects to the PWA's
+  `/funnel/tracking?google=<connected|denied|expired|changed|failed>`. A
+  connection without a refresh token cannot be turned on (`canSend`).
+  Credentials dropped by a PATCH or a delete are revoked at
+  `oauth2.googleapis.com/revoke`, best effort. `accountOf` is the customer ID,
+  the auth kind and the client ID, so changing any of them clears the secret.
 - **The PWA** puts it under Funnel settings, Ad tracking: connect with a
   dataset ID and token, tick the stages to report and name their events, set
   the intake keys for Meta's ids, and turn it on through a confirm that says

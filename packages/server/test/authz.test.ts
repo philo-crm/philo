@@ -69,6 +69,8 @@ const PUBLIC_ROUTES = new Set([
   'GET /.well-known/openid-configuration',
   'GET /.well-known/oauth-authorization-server',
   'GET /.well-known/oauth-protected-resource',
+  // Google's sign-in redirect (ADR-0021): the state Philo issued to an admin is the credential.
+  'GET /conversions/google/callback',
 ])
 
 /** Registered handlers, not middleware: `app.use` registers under method ALL. */

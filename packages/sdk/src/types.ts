@@ -864,11 +864,12 @@ export interface ConversionConnection {
   enabled: boolean
   /**
    * The adapter's non-secret settings. Meta: `{ datasetId, testEventCode }`.
-   * Google: `{ customerId, loginCustomerId, auth }`.
+   * Google: `{ customerId, loginCustomerId, auth, clientId }`, `auth` being
+   * `service_account` or `oauth` (sign in with the operator's OAuth client).
    */
   config: Record<string, unknown>
   hasSecret: boolean
-  /** Who the credentials sign in as, where the platform has that (Google's service account email). */
+  /** Who the credentials sign in as, where the platform has that (Google's service account or signed-in account). */
   credentialLabel: string | null
   stageEvents: ConversionStageEvent[]
   /** The adapter's id type to the intake key in `fields` that holds it. Meta: `lead_id`, `fbc`. Google: `gclid`, `gbraid`, `wbraid`. */
@@ -898,7 +899,8 @@ export interface ConversionConnectionInput {
   config?: Record<string, unknown> | undefined
   /**
    * Meta: `{ accessToken }`. Google: `{ serviceAccountKey }`, the key file's
-   * JSON. Null clears it. Never answered back.
+   * JSON, or for a sign-in `{ clientSecret }` (the sign-in adds the refresh
+   * token). Null clears it. Never answered back.
    */
   secret?: Record<string, unknown> | null | undefined
   stageEvents?: Array<{ stageId: number; eventName?: string | undefined }> | undefined
@@ -907,6 +909,13 @@ export interface ConversionConnectionInput {
   requirePlatformId?: boolean | undefined
   consentKey?: string | undefined
   phoneCountryCode?: string | undefined
+}
+
+/** Where to send the browser for "Sign in with Google" — ADR-0021. */
+export interface GoogleAuthorization {
+  url: string
+  /** Philo's callback, as the OAuth client must list it. */
+  redirectUri: string
 }
 
 export interface NewConversionConnection extends ConversionConnectionInput {

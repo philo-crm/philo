@@ -93,11 +93,11 @@ never field values.
 - [x] 2.3 [ADR-0021](adr/0021-google-ads-conversions.md), Google Ads through
       the Data Manager API, with a service account key or a hosted Google
       sign-in (#141)
-- [ ] 2.4 Google Ads adapter with service account keys: token exchange,
+- [x] 2.4 Google Ads adapter with service account keys: token exchange,
       Google's normalization, batching per conversion action, a
-      `validateOnly` test; the Ad tracking screen's Google form; DESIGN.md
-- [ ] 2.5 Hosted "Sign in with Google" for the same adapter: authorize and
-      callback routes, refresh tokens, revocation
+      `validateOnly` test; the Ad tracking screen's Google form; DESIGN.md (#142)
+- [x] 2.5 Hosted "Sign in with Google" for the same adapter: authorize and
+      callback routes, refresh tokens, revocation. Phase 2 is complete.
 
 Later adapters (TikTok, LinkedIn) are a PR each, with a new ADR only if they
 go past ADR-0015's bounds. A durable outbox, so sends survive a restart, waits
