@@ -139,8 +139,11 @@ export function digestHeadline(due: DueFollowUps): string {
   return due.overdue === 0 ? head : `${head} (${due.overdue} overdue)`
 }
 
+/** The app URL without trailing slashes. A loop rather than `/\/+$/`, which backtracks on a long run of slashes. */
 function base(appUrl: string): string {
-  return appUrl.replace(/\/+$/, '')
+  let end = appUrl.length
+  while (end > 0 && appUrl[end - 1] === '/') end -= 1
+  return appUrl.slice(0, end)
 }
 
 /**
