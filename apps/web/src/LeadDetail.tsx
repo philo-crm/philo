@@ -12,9 +12,11 @@ import {
   removeAttachment,
   updateLeadDetails,
   uploadAttachment,
+  CONTACT_KINDS,
   MAX_ATTACHMENT_BYTES,
   MAX_DETAIL_KEY_LENGTH,
   MAX_NOTE_LENGTH,
+  type ContactKind,
   type LeadAttachmentRecord,
   type LeadDetail as LeadDetailRecord,
 } from './api.ts'
@@ -24,6 +26,7 @@ import {
   describeEvent,
   formatBytes,
   formatDateTime,
+  formatElapsed,
   formatFieldValue,
   humanizeKey,
   leadTitle,
@@ -53,8 +56,26 @@ function usePeopleNames(): ReadonlyMap<number, string> | undefined {
   )
 }
 
+const CONTACT_KIND_LABELS: Record<ContactKind, string> = {
+  call: 'Call',
+  email: 'Email',
+  text: 'Text',
+  meeting: 'Meeting',
+}
+
+/** `<input type="datetime-local">` speaks the reader's own zone with no offset; the API wants one. */
+function localInputToIso(value: string): string | undefined {
+  if (value === '') return undefined
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
 export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDetailProps) {
   const [note, setNote] = useState('')
+  /** Empty: a plain note. Set: the note records reaching the lead — ADR-0014. */
+  const [contactKind, setContactKind] = useState<ContactKind | ''>('')
+  /** Empty: it happened now. */
+  const [contactedAt, setContactedAt] = useState('')
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [busy, setBusy] = useState(false)
 
@@ -118,8 +139,16 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
     event.preventDefault()
     const trimmed = note.trim()
     if (busy || trimmed === '') return
+    const input =
+      contactKind === ''
+        ? trimmed
+        : { note: trimmed, contact: contactKind, contactedAt: localInputToIso(contactedAt) }
     // Cleared only on success, so a failed send does not lose what was typed.
-    if (await run(() => addLeadNote(leadId, trimmed))) setNote('')
+    if (await run(() => addLeadNote(leadId, input))) {
+      setNote('')
+      setContactKind('')
+      setContactedAt('')
+    }
   }
 
   const record = lead.data
@@ -241,6 +270,18 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
             <dd>{record.source ?? '—'}</dd>
             <dt>Received</dt>
             <dd className="numeric">{formatDateTime(record.createdAt)}</dd>
+            {!record.isSpam && (
+              <>
+                <dt>In stage</dt>
+                <dd className="numeric" title={formatDateTime(record.stageEnteredAt)}>
+                  {formatElapsed(record.stageEnteredAt)}
+                </dd>
+                <dt>Last contact</dt>
+                <dd className="numeric" title={record.lastContactAt === null ? undefined : formatDateTime(record.lastContactAt)}>
+                  {record.lastContactAt === null ? 'None logged' : `${formatElapsed(record.lastContactAt)} ago`}
+                </dd>
+              </>
+            )}
             <dt>Updated</dt>
             <dd className="numeric">{formatDateTime(record.updatedAt)}</dd>
           </dl>
@@ -301,6 +342,33 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
               onChange={(event) => setNote(event.target.value)}
             />
           </label>
+          <div className="note-contact">
+            <label className="field">
+              <span className="field-label">Contact</span>
+              <select
+                value={contactKind}
+                onChange={(event) => setContactKind(event.target.value as ContactKind | '')}
+              >
+                <option value="">Not a contact</option>
+                {CONTACT_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {CONTACT_KIND_LABELS[kind]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {contactKind !== '' && (
+              <label className="field">
+                <span className="field-label">When (blank for now)</span>
+                <input
+                  type="datetime-local"
+                  value={contactedAt}
+                  max={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)}
+                  onChange={(event) => setContactedAt(event.target.value)}
+                />
+              </label>
+            )}
+          </div>
           <button type="submit" disabled={busy || note.trim() === ''}>
             {busy ? 'Saving…' : 'Add note'}
           </button>

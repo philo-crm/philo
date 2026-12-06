@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LeadEventRecord } from '../src/api.ts'
-import { actorLabel, describeEvent, formatFieldValue, humanizeKey, leadTitle } from '../src/format.ts'
+import { actorLabel, describeEvent, formatDateTime, formatElapsed, formatFieldValue, humanizeKey, leadTitle } from '../src/format.ts'
 
 function event(overrides: Partial<LeadEventRecord>): LeadEventRecord {
   return {
@@ -100,6 +100,19 @@ describe('describeEvent', () => {
     ).toBe('System note')
   })
 
+  it('names a contact note by its kind, and says when only if it was logged late', () => {
+    expect(
+      describeEvent(
+        event({ type: 'note_added', payload: { note: 'Voicemail', contact: 'call', contactedAt: '2026-07-01T12:00:00.000Z' } }),
+      ),
+    ).toMatchObject({ label: 'Call logged', detail: undefined, body: 'Voicemail' })
+    expect(
+      describeEvent(
+        event({ type: 'note_added', payload: { note: 'Met', contact: 'meeting', contactedAt: '2026-06-30T09:00:00.000Z' } }),
+      ),
+    ).toMatchObject({ label: 'Meeting logged', detail: `for ${formatDateTime('2026-06-30T09:00:00.000Z')}` })
+  })
+
   it('shows the subject a sent email went out with', () => {
     expect(
       describeEvent(
@@ -129,5 +142,19 @@ describe('leadTitle', () => {
     expect(leadTitle({ id: 4, name: null, email: 'd@example.com', phone: null })).toBe('d@example.com')
     expect(leadTitle({ id: 4, name: null, email: null, phone: '555-0100' })).toBe('555-0100')
     expect(leadTitle({ id: 4, name: null, email: null, phone: null })).toBe('Lead 4')
+  })
+})
+
+describe('formatElapsed', () => {
+  const now = Date.parse('2026-07-10T12:00:00.000Z')
+  it.each([
+    ['2026-07-10T11:59:30.000Z', 'just now'],
+    ['2026-07-10T12:05:00.000Z', 'just now'],
+    ['2026-07-10T11:20:00.000Z', '40m'],
+    ['2026-07-09T06:00:00.000Z', '30h'],
+    ['2026-07-08T13:00:00.000Z', '47h'],
+    ['2026-07-01T12:00:00.000Z', '9d'],
+  ])('%s reads as %s', (iso, expected) => {
+    expect(formatElapsed(iso, now)).toBe(expected)
   })
 })

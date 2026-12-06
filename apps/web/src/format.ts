@@ -49,6 +49,30 @@ export function formatDateTime(iso: string): string {
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+/**
+ * How long ago an instant was, compact enough for a table cell: `just now`,
+ * `40m`, `30h`, `9d`. Hours run to two days before switching, because "a day"
+ * hides the difference between 24 and 47 hours that a 48-hour follow-up
+ * promise turns on. A time in the future (a skewed clock) reads as just now.
+ */
+export function formatElapsed(iso: string, now: number = Date.now()): string {
+  const then = new Date(iso).getTime()
+  if (Number.isNaN(then)) return iso
+  const minutes = Math.floor((now - then) / 60_000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 48) return `${hours}h`
+  return `${Math.floor(hours / 24)}d`
+}
+
+const CONTACT_LABELS: Record<string, string> = {
+  call: 'Call logged',
+  email: 'Email logged',
+  text: 'Text logged',
+  meeting: 'Meeting logged',
+}
+
 /** How a lead is named in a list or a heading when the form gave no name. */
 export function leadTitle(lead: Pick<LeadRecord, 'id' | 'name' | 'email' | 'phone'>): string {
   return lead.name ?? lead.email ?? lead.phone ?? `Lead ${lead.id}`
@@ -122,6 +146,17 @@ export function describeEvent(event: LeadEventRecord): EventSummary {
       label: 'Stage changed',
       detail: to === undefined ? undefined : `${from ?? 'Unknown'} → ${to}`,
       body: undefined,
+    }
+  }
+  if (event.type === 'note_added' && typeof payload['contact'] === 'string') {
+    const contactedAt = text(payload['contactedAt'])
+    // Said only when the contact was logged late; a call logged as it happened
+    // already carries its time on the entry.
+    const late = contactedAt !== undefined && Math.abs(Date.parse(contactedAt) - Date.parse(event.createdAt)) > 60_000
+    return {
+      label: CONTACT_LABELS[payload['contact']] ?? 'Contact logged',
+      detail: late ? `for ${formatDateTime(contactedAt)}` : undefined,
+      body: text(payload['note']) ?? '',
     }
   }
   if (event.type === 'note_added') {

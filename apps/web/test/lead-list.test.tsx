@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { LeadList } from '../src/LeadList.tsx'
 import { installFakeApi, makeLead } from './support/fake-api.ts'
 
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+
 /** Comfortably past the list's 250ms search debounce. */
 const SETTLE_MS = 400
 
@@ -44,11 +46,37 @@ describe('LeadList', () => {
     render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
     await screen.findByText('Dana Okafor')
 
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: '2' } })
+    fireEvent.change(await screen.findByLabelText('Stage'), { target: { value: '2' } })
 
     await waitForElementToBeRemoved(() => screen.queryByText('Dana Okafor'))
     expect(screen.getByText('Sam Reyes')).toBeDefined()
     expect(api.calls.some((call) => call.query.get('stage') === '2')).toBe(true)
+  })
+
+  it('shows time in stage and last contact, and filters by time without contact — ADR-0014', async () => {
+    const api = installFakeApi({
+      leads: [
+        makeLead({ id: 1, name: 'Dana Okafor', stageEnteredAt: hoursAgo(30), lastContactAt: hoursAgo(2) }),
+        makeLead({ id: 2, name: 'Sam Reyes', stageEnteredAt: hoursAgo(24 * 9), lastContactAt: null }),
+      ],
+    })
+    render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+    await screen.findByText('Dana Okafor')
+    const table = within(screen.getByRole('table'))
+    expect(table.getByText('30h')).toBeDefined()
+    expect(table.getByText('2h ago')).toBeDefined()
+    expect(table.getByText('9d')).toBeDefined()
+    expect(table.getByText('None')).toBeDefined()
+
+    fireEvent.change(screen.getByLabelText('Waiting'), { target: { value: 'noContact24' } })
+    await waitForElementToBeRemoved(() => screen.queryByText('Dana Okafor'))
+    expect(screen.getByText('Sam Reyes')).toBeDefined()
+    expect(api.calls.some((call) => call.query.get('noContactOver') === '24')).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'longestInStage' } })
+    await waitFor(() =>
+      expect(api.calls.some((call) => call.query.get('sort') === 'stageEntered' && call.query.get('order') === 'asc')).toBe(true),
+    )
   })
 
   it('promotes a quarantined lead out of the spam view', async () => {

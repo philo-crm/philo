@@ -23,6 +23,8 @@ import {
   type FunnelRecord,
   type LeadDetail,
   type LeadPage,
+  type LeadSort,
+  type NewNote,
   type LeadRecord,
   type LiveNotification,
   type NewLead,
@@ -68,7 +70,10 @@ export type {
   LeadEventRecord,
   LeadPage,
   LeadRecord,
+  LeadSort,
   LiveNotification,
+  NewNote,
+  ContactKind,
   StageRecord,
 } from '@philo/sdk'
 
@@ -79,6 +84,10 @@ export interface LeadQuery {
   stageId?: number | undefined
   search?: string | undefined
   isSpam: boolean
+  inStageOver?: number | undefined
+  noContactOver?: number | undefined
+  sort?: LeadSort | undefined
+  order?: 'asc' | 'desc' | undefined
   limit: number
   offset: number
 }
@@ -95,6 +104,7 @@ export const BOARD_COLUMN_SIZE = 25
 
 export {
   CHANGE_TYPES,
+  CONTACT_KINDS,
   HONEYPOT_FIELD,
   MAX_API_KEY_NAME_LENGTH,
   MAX_ATTACHMENT_BYTES,
@@ -117,6 +127,8 @@ const MESSAGES: Record<string, string> = {
   not_found: 'That lead no longer exists.',
   invalid_stage: 'That stage no longer exists. Reload and try again.',
   invalid_note: 'A note has to have text, and fit within 5,000 characters.',
+  invalid_contact_kind: 'Pick how you reached the lead: call, email, text or meeting.',
+  invalid_contacted_at: 'A contact cannot be dated in the future, or before the lead came in.',
   invalid_contact: 'Those contact details are not valid.',
   email_or_phone_required: 'A lead needs either an email address or a phone number.',
   invalid_details: 'Those details could not be saved — a name may be too long, or the lead holds too much already.',
@@ -241,7 +253,7 @@ export function moveLeadStage(id: number, stageId: number): Promise<LeadDetail> 
   return philo.leads.moveStage(id, stageId)
 }
 
-export function addLeadNote(id: number, note: string): Promise<LeadDetail> {
+export function addLeadNote(id: number, note: string | NewNote): Promise<LeadDetail> {
   return philo.leads.addNote(id, note)
 }
 

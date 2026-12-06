@@ -61,6 +61,42 @@ describe('LeadDetail', () => {
     expect(api.leads[0]?.events.at(-1)?.type).toBe('note_added')
   })
 
+  it('logs a backdated call as a contact and shows when it happened — ADR-0014', async () => {
+    const api = installFakeApi({ leads: [applicant()] })
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Dana Okafor' })
+    expect(screen.getByText('None logged')).toBeDefined()
+
+    fireEvent.change(screen.getByLabelText('Add a note'), { target: { value: 'Talked through the route.' } })
+    fireEvent.change(screen.getByLabelText('Contact'), { target: { value: 'call' } })
+    fireEvent.change(screen.getByLabelText('When (blank for now)'), { target: { value: '2026-07-02T09:30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+
+    expect(await screen.findByText('Call logged')).toBeDefined()
+    const sent = api.calls.find((call) => call.path.endsWith('/notes'))
+    expect(sent?.body).toMatchObject({
+      note: 'Talked through the route.',
+      contact: 'call',
+      contactedAt: new Date('2026-07-02T09:30').toISOString(),
+    })
+    expect(api.leads[0]?.lastContactAt).toBe(new Date('2026-07-02T09:30').toISOString())
+    // The form goes back to a plain note.
+    await waitFor(() => expect((screen.getByLabelText('Contact') as HTMLSelectElement).value).toBe(''))
+    expect(screen.queryByText('None logged')).toBeNull()
+  })
+
+  it('sends a plain note with no contact fields', async () => {
+    const api = installFakeApi({ leads: [applicant()] })
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Dana Okafor' })
+
+    fireEvent.change(screen.getByLabelText('Add a note'), { target: { value: 'Seems keen.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+    expect(await screen.findByText('Seems keen.')).toBeDefined()
+    expect(api.calls.find((call) => call.path.endsWith('/notes'))?.body).toEqual({ note: 'Seems keen.' })
+    expect(screen.getByText('Note added')).toBeDefined()
+  })
+
   it('refuses to send an empty note', async () => {
     const api = installFakeApi({ leads: [applicant()] })
     renderDetail()
@@ -78,7 +114,7 @@ describe('LeadDetail', () => {
     // The lead's funnel's stages load after the lead does, so wait for them.
     await screen.findByRole('option', { name: 'Contacted' })
 
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('Stage'), { target: { value: '2' } })
 
     expect(await screen.findByText('Stage changed')).toBeDefined()
     expect(screen.getByText('New → Contacted')).toBeDefined()

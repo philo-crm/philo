@@ -94,11 +94,28 @@ export const leads = sqliteTable(
     /** What users and agents add as the lead moves through the funnel — ADR-0008. */
     details: text('details').notNull().default('{}'),
     isSpam: integer('is_spam', { mode: 'boolean' }).notNull().default(false),
+    /**
+     * When the lead entered `current_stage_id` — ADR-0014. Written with every
+     * insert and every stage change, in the same statement. The SQL default only
+     * exists so the column could be added to a table with rows; the migration
+     * backfilled those, and every write since sets it.
+     */
+    stageEnteredAt: timestamp('stage_entered_at')
+      .notNull()
+      .default(sql`0`)
+      .$defaultFn(() => new Date()),
+    /**
+     * The latest time the business reached the lead — ADR-0014. Until two-way
+     * email, only a note logged as a contact moves it, and never backwards.
+     */
+    lastContactAt: timestamp('last_contact_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
     index('leads_current_stage_idx').on(table.currentStageId),
+    index('leads_stage_entered_at_idx').on(table.stageEnteredAt),
+    index('leads_last_contact_at_idx').on(table.lastContactAt),
     index('leads_created_at_idx').on(table.createdAt),
     index('leads_email_idx').on(table.email),
     index('leads_is_spam_idx').on(table.isSpam),

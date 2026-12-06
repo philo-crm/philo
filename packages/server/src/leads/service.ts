@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import { truncateWal, type Db } from '../db/index.ts'
 import { leadAttachments, leadEvents, leads, stages } from '../db/schema.ts'
 import { resolveFunnelId } from '../funnels/service.ts'
@@ -27,6 +27,31 @@ export const MAX_DETAIL_KEY_LENGTH = 100
  */
 export const MAX_DETAILS_BYTES = 32_000
 
+/**
+ * How a note says the business reached the lead — ADR-0014. A note with one is
+ * a contact and moves `lastContactAt`; a note without one is just a note.
+ */
+export const CONTACT_KINDS = ['call', 'email', 'text', 'meeting'] as const
+export type ContactKind = (typeof CONTACT_KINDS)[number]
+
+/**
+ * How far ahead of the server's clock a `contactedAt` may be and still count as
+ * "now": a phone whose clock runs a little fast should not be told its call has
+ * not happened yet. Anything inside it is stored as the server's now.
+ */
+export const CONTACTED_AT_SKEW_MS = 60_000
+
+/** The ceiling on an `inStageOver` / `noContactOver` filter, in hours: a year. */
+export const MAX_TIMER_HOURS = 8_760
+
+/** Every type the timeline holds — mirrors the `lead_events.type` enum. */
+export const LEAD_EVENT_TYPES = leadEvents.type.enumValues
+export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
+
+/** How the lead list may be ordered — ADR-0014. `created` is the default. */
+export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact'] as const
+export type LeadSort = (typeof LEAD_SORTS)[number]
+
 /** The note the timeline records when a quarantined lead is promoted. */
 export const NOT_SPAM_NOTE = 'Marked as not spam.'
 
@@ -42,6 +67,8 @@ export type LeadError =
   | 'not_found'
   | 'invalid_stage'
   | 'invalid_note'
+  | 'invalid_contact_kind'
+  | 'invalid_contacted_at'
   | 'invalid_contact'
   | 'invalid_source'
   | 'invalid_fields'
@@ -66,6 +93,10 @@ export interface LeadRecord {
   fields: Record<string, unknown>
   /** Added after intake by users and agents — ADR-0008. */
   details: Record<string, unknown>
+  /** When the lead entered its current stage; time in stage is now minus this — ADR-0014. */
+  stageEnteredAt: string
+  /** The latest logged contact, or null if nobody has logged reaching the lead — ADR-0014. */
+  lastContactAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -100,6 +131,21 @@ export interface LeadPage {
   offset: number
 }
 
+/** One page of a lead's timeline, newest first — ADR-0014. */
+export interface LeadEventPage {
+  events: LeadEventRecord[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface LeadEventQuery {
+  /** Only these types; absent or empty is every type. */
+  types?: readonly LeadEventType[] | undefined
+  limit: number
+  offset: number
+}
+
 export interface ListLeadsFilters {
   /** Absent lists every funnel's leads. */
   funnelId?: number | undefined
@@ -110,6 +156,16 @@ export interface ListLeadsFilters {
   search?: string | undefined
   createdAfter?: Date | undefined
   createdBefore?: Date | undefined
+  /** In the current stage for at least this many hours. */
+  inStageOver?: number | undefined
+  /** No contact logged for at least this many hours; a lead never contacted counts as over. */
+  noContactOver?: number | undefined
+  /** Defaults to `created`. Leads with no value for the sort key come last either way. */
+  sort?: LeadSort | undefined
+  /** Defaults to `desc`. */
+  order?: 'asc' | 'desc' | undefined
+  /** The clock the hour filters measure from. Defaults to the real one. */
+  now?: Date | undefined
   limit: number
   offset: number
 }
@@ -139,6 +195,18 @@ export interface CreateLeadInput extends ContactPatch {
   funnelId?: unknown
   /** Pre-screening answers, the same free-form shape intake stores — see ADR-0003. */
   fields?: unknown
+}
+
+/** A note, and optionally the contact it records — ADR-0014. Same unvalidated contract. */
+export interface NoteInput {
+  note?: unknown
+  /** One of CONTACT_KINDS. Present, the note is a contact. */
+  contact?: unknown
+  /**
+   * When the contact happened, if not now: an ISO timestamp, no later than now
+   * and no earlier than the lead's creation. Only accepted with `contact`.
+   */
+  contactedAt?: unknown
 }
 
 /**
@@ -186,6 +254,8 @@ const LEAD_COLUMNS = {
   isSpam: leads.isSpam,
   fields: leads.fields,
   details: leads.details,
+  stageEnteredAt: leads.stageEnteredAt,
+  lastContactAt: leads.lastContactAt,
   createdAt: leads.createdAt,
   updatedAt: leads.updatedAt,
 } as const
@@ -203,6 +273,8 @@ function toRecord(row: {
   isSpam: boolean
   fields: string
   details: string
+  stageEnteredAt: Date
+  lastContactAt: Date | null
   createdAt: Date
   updatedAt: Date
 }): LeadRecord {
@@ -219,6 +291,8 @@ function toRecord(row: {
     isSpam: row.isSpam,
     fields: parseJsonObject(row.fields),
     details: parseJsonObject(row.details),
+    stageEnteredAt: row.stageEnteredAt.toISOString(),
+    lastContactAt: row.lastContactAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
@@ -233,6 +307,15 @@ function buildFilters(filters: ListLeadsFilters, match: string | undefined): SQL
   if (filters.formId !== undefined) conditions.push(eq(leads.formId, filters.formId))
   if (filters.createdAfter !== undefined) conditions.push(gte(leads.createdAt, filters.createdAfter))
   if (filters.createdBefore !== undefined) conditions.push(lte(leads.createdAt, filters.createdBefore))
+  const now = (filters.now ?? new Date()).getTime()
+  if (filters.inStageOver !== undefined) {
+    conditions.push(lte(leads.stageEnteredAt, new Date(now - filters.inStageOver * HOUR_MS)))
+  }
+  if (filters.noContactOver !== undefined) {
+    const cutoff = new Date(now - filters.noContactOver * HOUR_MS)
+    // `or` is only undefined when handed nothing; it is handed two conditions.
+    conditions.push(or(isNull(leads.lastContactAt), lte(leads.lastContactAt, cutoff))!)
+  }
   if (match !== undefined) {
     // `leads_fts.rowid` mirrors `leads.id` — see drizzle/0001_leads_fts.sql.
     conditions.push(sql`${leads.id} IN (SELECT rowid FROM leads_fts WHERE leads_fts MATCH ${match})`)
@@ -240,11 +323,32 @@ function buildFilters(filters: ListLeadsFilters, match: string | undefined): SQL
   return and(...conditions)
 }
 
+const HOUR_MS = 3_600_000
+
 /**
- * Ordered newest first, with `id` breaking ties so a page boundary cannot show
- * the same lead twice. Relevance ranking is deliberately not used even when
- * searching: recency is the ordering the funnel is read in, and one ordering
- * that never changes underfoot beats two that do.
+ * The ORDER BY for a sort. `id` follows the key in the same direction and
+ * breaks ties, so a page boundary cannot show the same lead twice. Only
+ * `lastContact` can be empty, and empties go last whichever way it runs: a
+ * list sorted by last contact is read for its contacted leads first.
+ */
+function orderFor(sort: LeadSort, order: 'asc' | 'desc'): SQL[] {
+  const dir = order === 'asc' ? asc : desc
+  switch (sort) {
+    case 'created':
+      return [dir(leads.createdAt), dir(leads.id)]
+    case 'stageEntered':
+      return [dir(leads.stageEnteredAt), dir(leads.id)]
+    case 'lastContact':
+      return [sql`${leads.lastContactAt} IS NULL`, dir(leads.lastContactAt), dir(leads.id)]
+  }
+}
+
+/**
+ * Ordered newest first by default, with `id` breaking ties so a page boundary
+ * cannot show the same lead twice. Relevance ranking is deliberately not used
+ * even when searching: recency is the ordering the funnel is read in, and one
+ * ordering that never changes underfoot beats two that do. A caller may ask
+ * for another key — ADR-0014 — but never for relevance.
  */
 export function listLeads(db: Db, filters: ListLeadsFilters): LeadPage {
   // An empty or blank `search` is no search at all — a client that clears its
@@ -264,7 +368,7 @@ export function listLeads(db: Db, filters: ListLeadsFilters): LeadPage {
     .from(leads)
     .innerJoin(stages, eq(stages.id, leads.currentStageId))
     .where(where)
-    .orderBy(desc(leads.createdAt), desc(leads.id))
+    .orderBy(...orderFor(filters.sort ?? 'created', filters.order ?? 'desc'))
     .limit(filters.limit)
     .offset(filters.offset)
     .all()
@@ -315,6 +419,47 @@ function timeline(db: Db, leadId: number): LeadEventRecord[] {
       actor: event.actor,
       createdAt: event.createdAt.toISOString(),
     }))
+}
+
+/**
+ * One page of a lead's timeline, newest first, optionally narrowed to some
+ * types — ADR-0014. `getLead` still returns the whole timeline oldest first;
+ * this is for a long-lived lead whose record should not come back whole.
+ * Undefined when there is no such lead, so an empty page always means a lead
+ * with nothing (of those types) on it.
+ */
+export function listLeadEvents(db: Db, leadId: number, query: LeadEventQuery): LeadEventPage | undefined {
+  const [lead] = db.select({ id: leads.id }).from(leads).where(eq(leads.id, leadId)).limit(1).all()
+  if (lead === undefined) return undefined
+
+  const types = query.types ?? []
+  const where = and(
+    eq(leadEvents.leadId, leadId),
+    types.length === 0 ? undefined : inArray(leadEvents.type, [...types]),
+  )
+  const events = db
+    .select({
+      id: leadEvents.id,
+      type: leadEvents.type,
+      payload: leadEvents.payload,
+      actor: leadEvents.actor,
+      createdAt: leadEvents.createdAt,
+    })
+    .from(leadEvents)
+    .where(where)
+    .orderBy(desc(leadEvents.createdAt), desc(leadEvents.id))
+    .limit(query.limit)
+    .offset(query.offset)
+    .all()
+    .map((event) => ({
+      id: event.id,
+      type: event.type,
+      payload: parseJsonObject(event.payload),
+      actor: event.actor,
+      createdAt: event.createdAt.toISOString(),
+    }))
+  const [counted] = db.select({ total: sql<number>`count(*)` }).from(leadEvents).where(where).all()
+  return { events, total: counted?.total ?? 0, limit: query.limit, offset: query.offset }
 }
 
 function attachments(db: Db, leadId: number): LeadAttachmentRecord[] {
@@ -495,6 +640,8 @@ export function createLead(
     if (stage === undefined) return requestedStageId === undefined ? 'no_stage' : 'invalid_stage'
     if (requestedFunnel !== undefined && stage.pipelineId !== funnelId) return 'invalid_stage'
 
+    // One instant for both, so a new lead's time in stage is exactly its age.
+    const now = new Date()
     const [lead] = tx
       .insert(leads)
       .values({
@@ -504,6 +651,8 @@ export function createLead(
         source: source ?? null,
         currentStageId: stage.id,
         fields,
+        createdAt: now,
+        stageEnteredAt: now,
       })
       .returning({ id: leads.id })
       .all()
@@ -646,7 +795,10 @@ export function moveLeadStage(
       .limit(1)
       .all()
 
-    tx.update(leads).set({ currentStageId: target.id }).where(eq(leads.id, id)).run()
+    // The stage clock restarts with the move, in the same write — ADR-0014 —
+    // at the same instant the event records, so the two never disagree.
+    const movedAt = new Date()
+    tx.update(leads).set({ currentStageId: target.id, stageEnteredAt: movedAt }).where(eq(leads.id, id)).run()
     // Same transaction as the move it records — DESIGN.md (Data model).
     tx.insert(leadEvents)
       .values({
@@ -657,6 +809,7 @@ export function moveLeadStage(
           to: { id: target.id, name: target.name },
         }),
         actor,
+        createdAt: movedAt,
       })
       .run()
     return 'moved' as const
@@ -666,26 +819,83 @@ export function moveLeadStage(
   return requireLead(db, id)
 }
 
+/**
+ * `contactedAt` as a Date, INVALID for a value that is not a timestamp, or
+ * undefined when absent. ISO 8601 with a time and a zone, or a bare date,
+ * which means midnight UTC. A time with no zone is refused rather than read in
+ * the server's zone, which is not the caller's.
+ */
+function contactedAtInput(raw: unknown): Date | undefined | typeof INVALID {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2}))?$/.test(raw.trim())) {
+    return INVALID
+  }
+  const date = new Date(raw.trim())
+  return Number.isNaN(date.getTime()) ? INVALID : date
+}
+
+/**
+ * Appends a note. With a `contact` kind it is also a contact — ADR-0014: the
+ * business reached the lead, by call, email, text or meeting. A contact note
+ * may be backdated with `contactedAt`, so yesterday's call logged today counts
+ * from yesterday; it may not be dated after now, nor before the lead existed.
+ *
+ * `lastContactAt` only moves forward: a late entry for an older call is on the
+ * timeline but leaves the clock at the newer contact it already had.
+ */
 export function addLeadNote(
   db: Db,
   id: number,
-  rawNote: unknown,
+  input: NoteInput,
   actor: string,
 ): Result<LeadDetail, LeadError> {
-  if (typeof rawNote !== 'string') return err('invalid_note')
-  const note = rawNote.trim()
+  if (typeof input.note !== 'string') return err('invalid_note')
+  const note = input.note.trim()
   if (note.length === 0 || note.length > MAX_NOTE_LENGTH) return err('invalid_note')
 
-  const found = db.transaction((tx) => {
-    const [lead] = tx.select({ id: leads.id }).from(leads).where(eq(leads.id, id)).limit(1).all()
-    if (lead === undefined) return false
+  const contact = input.contact ?? undefined
+  if (contact !== undefined && !(CONTACT_KINDS as readonly unknown[]).includes(contact)) {
+    return err('invalid_contact_kind')
+  }
+  const requestedAt = contactedAtInput(input.contactedAt)
+  if (requestedAt === INVALID) return err('invalid_contacted_at')
+  // A time without a kind would be a contact nobody said happened.
+  if (requestedAt !== undefined && contact === undefined) return err('invalid_contacted_at')
+
+  const now = new Date()
+  if (requestedAt !== undefined && requestedAt.getTime() > now.getTime() + CONTACTED_AT_SKEW_MS) {
+    return err('invalid_contacted_at')
+  }
+  const contactedAt =
+    contact === undefined ? undefined : requestedAt === undefined || requestedAt > now ? now : requestedAt
+
+  const outcome = db.transaction((tx) => {
+    const [lead] = tx
+      .select({ createdAt: leads.createdAt, lastContactAt: leads.lastContactAt })
+      .from(leads)
+      .where(eq(leads.id, id))
+      .limit(1)
+      .all()
+    if (lead === undefined) return 'not_found' as const
+    if (contactedAt !== undefined && contactedAt < lead.createdAt) return 'invalid_contacted_at' as const
+
     tx.insert(leadEvents)
-      .values({ leadId: id, type: 'note_added', payload: JSON.stringify({ note }), actor })
+      .values({
+        leadId: id,
+        type: 'note_added',
+        payload: JSON.stringify(
+          contactedAt === undefined ? { note } : { note, contact, contactedAt: contactedAt.toISOString() },
+        ),
+        actor,
+      })
       .run()
-    return true
+    if (contactedAt !== undefined && (lead.lastContactAt === null || contactedAt > lead.lastContactAt)) {
+      tx.update(leads).set({ lastContactAt: contactedAt }).where(eq(leads.id, id)).run()
+    }
+    return 'added' as const
   })
 
-  if (!found) return err('not_found')
+  if (outcome !== 'added') return err(outcome)
   return requireLead(db, id)
 }
 

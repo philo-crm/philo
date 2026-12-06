@@ -221,6 +221,8 @@ function createLead(db: Db, form: IntakeForm, submission: Submission): CreatedLe
       .all()
     if (stage === undefined) return undefined
 
+    // One instant for both, so a new lead's time in stage is exactly its age — ADR-0014.
+    const now = new Date()
     const [lead] = tx
       .insert(leads)
       .values({
@@ -232,6 +234,8 @@ function createLead(db: Db, form: IntakeForm, submission: Submission): CreatedLe
         currentStageId: stage.id,
         fields: JSON.stringify(submission.fields),
         isSpam: submission.isSpam,
+        createdAt: now,
+        stageEnteredAt: now,
       })
       .returning({ id: leads.id })
       .all()

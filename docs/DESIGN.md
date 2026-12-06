@@ -116,7 +116,11 @@ Full rationale for the generality decision:
   backfills from the JSON with zero data loss. `fields` is the intake record
   and stays read-only; **`details` (JSON)** holds what users and agents add
   as the lead moves through the funnel, sensitive data included
-  ([ADR-0008](adr/0008-lead-details-and-attachments.md)).
+  ([ADR-0008](adr/0008-lead-details-and-attachments.md)). Two timers
+  ([ADR-0014](adr/0014-typed-fields-checklists-stage-timers.md)):
+  `stage_entered_at`, set with every insert and stage change, and
+  `last_contact_at`, moved forward only by a note logged as a contact (`call`,
+  `email`, `text`, `meeting`), which may be backdated.
 - **`lead_attachments`** / **`lead_attachment_blobs`** — files on a lead:
   metadata (`id`, `lead_id`, `filename`, `content_type`, `size`, `sha256`,
   `created_at`, `actor`) apart from the bytes, both in SQLite. 10 MB per
@@ -496,9 +500,12 @@ gets no funnel or stage changes, email-template or webhook tools
 
 MVP tool set:
 
-- **Leads:** `list_leads` (filters: stage, form, spam, date; FTS5 `search`),
-  `get_lead` (record + timeline), `create_lead`, `update_lead`,
-  `move_lead_stage`, `add_lead_note`, `delete_lead` (`destructiveHint`,
+- **Leads:** `list_leads` (filters: stage, form, spam, date, hours in stage,
+  hours without contact; FTS5 `search`; sort by created, stage entered or last
+  contact), `get_lead` (record + timeline), `get_lead_timeline` (the timeline
+  alone, newest first, paged, by type), `create_lead`, `update_lead`,
+  `move_lead_stage`, `add_lead_note` (optionally a contact, optionally
+  backdated), `delete_lead` (`destructiveHint`,
   permanent — see Erasure); `update_lead` edits `details`, and
   attachments get add, fetch and remove tools — `get_lead` lists them (ADR-0008)
 - **Funnels:** `list_funnels`, `create_funnel`, `update_funnel` (name and

@@ -67,6 +67,7 @@ const TOOL_NAMES = [
   'get_email_template',
   'get_lead',
   'get_lead_attachment',
+  'get_lead_timeline',
   'list_email_templates',
   'list_funnels',
   'list_leads',
@@ -337,6 +338,42 @@ describe('mcp lead tools', () => {
       expect(events.map((event) => event.type)).toEqual(['created', 'stage_changed', 'note_added'])
       // One identity per credential — a lead an agent moved is distinguishable.
       expect(events[1]?.actor).toBe(`api_key:${record.id}`)
+    })
+  })
+
+  it('logs a contact, then finds and reads it by the timers — ADR-0014', async () => {
+    const testApp = createTestApp()
+    const { key } = agentKey(testApp)
+    await submit(testApp, { name: 'Dana Reed', email: 'dana@example.com' })
+    await submit(testApp, { name: 'Sam Cole', email: 'sam@example.com' })
+
+    await withMcpClient(testApp, key, async (call) => {
+      const listed = await call('list_leads', { search: 'dana' })
+      const [lead] = listed.data['leads'] as { id: number; stageEnteredAt: string; lastContactAt: string | null }[]
+      expect(lead?.lastContactAt).toBeNull()
+      expect(typeof lead?.stageEnteredAt).toBe('string')
+
+      await call('add_lead_note', { leadId: lead?.id, note: 'Just a thought.' })
+      const noted = await call('add_lead_note', { leadId: lead?.id, note: 'Called her.', contact: 'call' })
+      expect(noted.isError).toBe(false)
+      const contacted = noted.data['lead'] as { lastContactAt: string | null }
+      expect(contacted.lastContactAt).not.toBeNull()
+
+      const refused = await call('add_lead_note', { leadId: lead?.id, note: 'Later.', contact: 'call', contactedAt: '2999-01-01' })
+      expect(refused.isError).toBe(true)
+      expect(refused.data['error']).toBe('invalid_contacted_at')
+
+      // Sam was never contacted, so a "no contact in an hour" filter finds only Sam.
+      const quiet = await call('list_leads', { noContactOver: 1 })
+      expect((quiet.data['leads'] as { name: string }[]).map((l) => l.name)).toEqual(['Sam Cole'])
+      const byContact = await call('list_leads', { sort: 'lastContact' })
+      expect((byContact.data['leads'] as { name: string }[]).map((l) => l.name)).toEqual(['Dana Reed', 'Sam Cole'])
+
+      const timeline = await call('get_lead_timeline', { leadId: lead?.id, types: ['note_added'], limit: 1 })
+      expect(timeline.isError).toBe(false)
+      expect(timeline.data['total']).toBe(2)
+      const [newest] = timeline.data['events'] as { payload: Record<string, unknown> }[]
+      expect(newest?.payload).toMatchObject({ note: 'Called her.', contact: 'call' })
     })
   })
 
@@ -837,6 +874,7 @@ describe('roles — ADR-0012', () => {
   const ARGS: Record<string, Record<string, unknown>> = {
     list_leads: {},
     get_lead: { leadId: 1 },
+    get_lead_timeline: { leadId: 1 },
     create_lead: { name: 'Pat', email: 'pat@example.com' },
     update_lead: { leadId: 1, name: 'Pat' },
     move_lead_stage: { leadId: 1, stageId: 1 },

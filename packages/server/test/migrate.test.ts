@@ -297,3 +297,45 @@ describe('roles (ADR-0012)', () => {
     expect(principal).toMatchObject({ role: 'admin', actor: 'api_key:1' })
   })
 })
+
+describe('stage timers (ADR-0014)', () => {
+  const migration = journal.entries.find((entry) => entry.tag.endsWith('_stage_timers'))!
+
+  it('adds the columns in place, never rebuilding leads', () => {
+    // A rebuild of `leads` drops the FTS triggers — CONTRIBUTING.md.
+    const sql = readFileSync(join(MIGRATIONS_DIR, `${migration.tag}.sql`), 'utf8')
+    expect(sql).not.toMatch(/DROP TABLE|CREATE TABLE|RENAME/i)
+  })
+
+  it('backfills time in stage from the latest stage change, else creation, and no contact', () => {
+    const dataDir = tempDir('philo-timers-')
+    const sqlite = new Database(join(dataDir, DB_FILENAME))
+    sqlite.pragma('foreign_keys = ON')
+    migrate(drizzle(sqlite), { migrationsFolder: partialMigrationsDir(migration.idx) })
+    const pipelineId = sqlite.prepare("INSERT INTO pipelines (name, created_at) VALUES ('Default', 0)").run().lastInsertRowid
+    const stage = sqlite.prepare("INSERT INTO stages (pipeline_id, name, position) VALUES (?, 'New', 0)").run(pipelineId).lastInsertRowid
+    const insertLead = sqlite.prepare(
+      "INSERT INTO leads (email, current_stage_id, fields, details, is_spam, created_at, updated_at) VALUES (?, ?, '{}', '{}', 0, ?, ?)",
+    )
+    const moved = insertLead.run('moved@example.com', stage, 1_000, 1_000).lastInsertRowid
+    const never = insertLead.run('never@example.com', stage, 2_000, 2_000).lastInsertRowid
+    const event = sqlite.prepare("INSERT INTO lead_events (lead_id, type, payload, actor, created_at) VALUES (?, ?, '{}', 'system', ?)")
+    event.run(moved, 'created', 1_000)
+    event.run(moved, 'stage_changed', 5_000)
+    event.run(moved, 'stage_changed', 9_000)
+    event.run(moved, 'note_added', 12_000)
+    event.run(never, 'created', 2_000)
+    sqlite.close()
+
+    const db = openTracked(dataDir)
+    const rows = db
+      .select({ email: leads.email, entered: leads.stageEnteredAt, contact: leads.lastContactAt })
+      .from(leads)
+      .all()
+      .map((row) => ({ email: row.email, entered: row.entered.getTime(), contact: row.contact }))
+    expect(rows).toEqual([
+      { email: 'moved@example.com', entered: 9_000, contact: null },
+      { email: 'never@example.com', entered: 2_000, contact: null },
+    ])
+  })
+})

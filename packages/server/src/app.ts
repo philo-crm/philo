@@ -94,6 +94,7 @@ export const USER_API_ROUTES: readonly RouteKey[] = [
   ['GET', `${API_PREFIX}/leads`],
   ['POST', `${API_PREFIX}/leads`],
   ['GET', `${API_PREFIX}/leads/:id`],
+  ['GET', `${API_PREFIX}/leads/:id/events`],
   ['PATCH', `${API_PREFIX}/leads/:id`],
   ['DELETE', `${API_PREFIX}/leads/:id`],
   ['POST', `${API_PREFIX}/leads/:id/stage`],

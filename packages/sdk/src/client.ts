@@ -20,6 +20,9 @@ import type {
   FunnelRecord,
   LeadContactPatch,
   LeadDetail,
+  LeadEventPage,
+  LeadEventQuery,
+  NewNote,
   LeadPatch,
   LiveNotification,
   LeadPage,
@@ -61,6 +64,19 @@ function leadQueryString(query: LeadQuery): string {
   if (search !== '') params.set('search', search)
   if (query.createdAfter !== undefined) params.set('createdAfter', dateParam(query.createdAfter))
   if (query.createdBefore !== undefined) params.set('createdBefore', dateParam(query.createdBefore))
+  if (query.inStageOver !== undefined) params.set('inStageOver', String(query.inStageOver))
+  if (query.noContactOver !== undefined) params.set('noContactOver', String(query.noContactOver))
+  if (query.sort !== undefined) params.set('sort', query.sort)
+  if (query.order !== undefined) params.set('order', query.order)
+  if (query.limit !== undefined) params.set('limit', String(query.limit))
+  if (query.offset !== undefined) params.set('offset', String(query.offset))
+  const encoded = params.toString()
+  return encoded === '' ? '' : `?${encoded}`
+}
+
+function eventQueryString(query: LeadEventQuery): string {
+  const params = new URLSearchParams()
+  if (query.types !== undefined && query.types.length > 0) params.set('types', query.types.join(','))
   if (query.limit !== undefined) params.set('limit', String(query.limit))
   if (query.offset !== undefined) params.set('offset', String(query.offset))
   const encoded = params.toString()
@@ -130,7 +146,24 @@ export class PhiloClient {
     moveStage: (id: number, stageId: number): Promise<LeadDetail> =>
       this.#lead('POST', `/${id}/stage`, { stageId }),
 
-    addNote: (id: number, note: string): Promise<LeadDetail> => this.#lead('POST', `/${id}/notes`, { note }),
+    /** The timeline alone, newest first and paged — for a lead whose whole record is long. */
+    events: (id: number, query: LeadEventQuery = {}, signal?: AbortSignal): Promise<LeadEventPage> =>
+      this.#http.request('GET', `${API}/leads/${id}/events${eventQueryString(query)}`, undefined, signal),
+
+    /**
+     * A plain string is a plain note. With `contact` it records reaching the
+     * lead, and moves `lastContactAt` — backdated with `contactedAt`.
+     */
+    addNote: (id: number, note: string | NewNote): Promise<LeadDetail> => {
+      const body = typeof note === 'string' ? { note } : note
+      return this.#lead('POST', `/${id}/notes`, {
+        note: body.note,
+        ...(body.contact === undefined ? {} : { contact: body.contact }),
+        ...(body.contactedAt === undefined
+          ? {}
+          : { contactedAt: body.contactedAt instanceof Date ? body.contactedAt.toISOString() : body.contactedAt }),
+      })
+    },
 
     /** The spam view's "not spam": clears the flag and fires the held-back pipeline. */
     markNotSpam: (id: number): Promise<LeadDetail> => this.#lead('POST', `/${id}/not-spam`),

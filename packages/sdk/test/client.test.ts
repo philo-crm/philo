@@ -99,6 +99,34 @@ describe('PhiloClient', () => {
     expect(calls[1]?.url).toBe('/api/v1/leads')
   })
 
+  it('sends the timer filters and sort — ADR-0014', async () => {
+    const { calls, fetch } = recorder(() => json({ leads: [], total: 0, limit: 50, offset: 0 }))
+    await new PhiloClient({ fetch }).leads.list({ inStageOver: 48, noContactOver: 24, sort: 'lastContact', order: 'asc' })
+    expect(calls[0]?.url).toBe('/api/v1/leads?inStageOver=48&noContactOver=24&sort=lastContact&order=asc')
+  })
+
+  it('pages a lead\'s timeline, narrowed to the types given', async () => {
+    const { calls, fetch } = recorder(() => json({ events: [], total: 0, limit: 10, offset: 0 }))
+    const client = new PhiloClient({ fetch })
+    await client.leads.events(4, { types: ['note_added', 'stage_changed'], limit: 10, offset: 20 })
+    await client.leads.events(4, { types: [] })
+    expect(calls[0]?.url).toBe('/api/v1/leads/4/events?types=note_added%2Cstage_changed&limit=10&offset=20')
+    expect(calls[1]?.url).toBe('/api/v1/leads/4/events')
+  })
+
+  it('adds a plain note from a string, and a contact note with its time', async () => {
+    const { calls, fetch } = recorder(() => json({ lead: { id: 3 } }))
+    const client = new PhiloClient({ fetch })
+    await client.leads.addNote(3, 'Plain.')
+    await client.leads.addNote(3, { note: 'Called.', contact: 'call', contactedAt: new Date(0) })
+    await client.leads.addNote(3, { note: 'Met.', contact: 'meeting', contactedAt: '2026-12-01' })
+    expect(calls.map((call) => JSON.parse(String(call.init?.body)))).toEqual([
+      { note: 'Plain.' },
+      { note: 'Called.', contact: 'call', contactedAt: '1970-01-01T00:00:00.000Z' },
+      { note: 'Met.', contact: 'meeting', contactedAt: '2026-12-01' },
+    ])
+  })
+
   it('throws ApiError with the code, detail and retry hint the server sent', async () => {
     const { fetch } = recorder(() => json({ error: 'send_failed', detail: '535 nope', retryAfterSeconds: 4 }, 502))
     const failure = await new PhiloClient({ fetch }).emailSettings.sendTest('a@example.com').catch((e) => e)

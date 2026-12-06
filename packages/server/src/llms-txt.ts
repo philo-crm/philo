@@ -131,13 +131,20 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   DELETE /funnels/{id} — intake flows, each with its forms' intake URLs and its
   \`fromName\`, \`replyTo\` and \`notifyRecipients\` overrides (empty inherits).
   A funnel holding leads will not delete, and neither will the last one left.
-- GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&limit=&offset=\`.
+- GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&sort=&order=&limit=&offset=\`.
   Newest first, with a total. \`limit\` defaults to 50, maximum 200. \`spam\`
-  defaults to false, so the quarantine is opt-in. A filter that does not parse is
-  a 400, never a filter silently dropped.
+  defaults to false, so the quarantine is opt-in. \`inStageOver\` and
+  \`noContactOver\` are whole hours (1 to 8760); a lead never contacted counts
+  as over. \`sort\` is \`created\` (default), \`stageEntered\` or
+  \`lastContact\`, \`order\` is \`desc\` (default) or \`asc\`; leads never
+  contacted sort last either way. Each lead carries \`stageEnteredAt\` and
+  \`lastContactAt\` (null until a contact note is logged). A filter that does
+  not parse is a 400, never a filter silently dropped.
 - POST /leads — files a lead by hand: \`name\`, \`email\`, \`phone\`, \`source\`,
   \`funnelId\`, \`stageId\`, \`fields\`. At least one of email or phone. Sends no email.
-- GET /leads/{id} — the lead, its attachments and its timeline.
+- GET /leads/{id} — the lead, its attachments and its whole timeline, oldest first.
+- GET /leads/{id}/events — the timeline alone, newest first and paged:
+  \`?types=note_added,stage_changed&limit=&offset=\`, with a total.
 - PATCH /leads/{id} — \`name\`, \`email\`, \`phone\`, \`details\`. Null clears a
   field; the lead must still have an email or a phone afterwards. \`details\`
   merges by key, null removing one. The submitted \`fields\` are the record of
@@ -153,7 +160,12 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 - GET /leads/{id}/attachments/{attachmentId} — the file, always as a download.
 - DELETE /leads/{id}/attachments/{attachmentId} — removes it for good.
 - POST /leads/{id}/stage — \`{"stageId": n}\`. Any stage to any stage.
-- POST /leads/{id}/notes — \`{"note": "..."}\`. Append-only.
+- POST /leads/{id}/notes — \`{"note": "..."}\`. Append-only. Add
+  \`"contact": "call" | "email" | "text" | "meeting"\` when the note records
+  reaching the lead; that moves \`lastContactAt\`. A contact note may take
+  \`"contactedAt"\` (ISO 8601 with a zone, or a date) for a contact logged
+  late: not in the future, not before the lead was created. A late entry never
+  moves \`lastContactAt\` backwards.
 - POST /leads/{id}/not-spam — promotes a quarantined lead and fires the
   notifications that were suppressed when it arrived.
 - GET /stages, POST /stages, PATCH /stages/{id}, DELETE /stages/{id},

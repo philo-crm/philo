@@ -11,6 +11,27 @@ export const MAX_CONTACT_FIELD_LENGTH = 200
 export const MAX_EMAIL_LENGTH = 254
 export const MAX_DETAIL_KEY_LENGTH = 100
 export const MAX_DETAILS_BYTES = 32_000
+/** How a note says the lead was reached; a note with one is a contact — ADR-0014. */
+export const CONTACT_KINDS = ['call', 'email', 'text', 'meeting'] as const
+export type ContactKind = (typeof CONTACT_KINDS)[number]
+/** How far ahead of the server's clock a contact's `contactedAt` may be and still count as now. */
+export const CONTACTED_AT_SKEW_MS = 60_000
+/** The ceiling on the `inStageOver` / `noContactOver` filters, in hours. */
+export const MAX_TIMER_HOURS = 8_760
+/** Every type a lead's timeline holds. */
+export const LEAD_EVENT_TYPES = [
+  'created',
+  'stage_changed',
+  'note_added',
+  'email_sent',
+  'details_changed',
+  'attachment_added',
+  'attachment_removed',
+] as const
+export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
+/** The orders the lead list offers. */
+export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact'] as const
+export type LeadSort = (typeof LEAD_SORTS)[number]
 
 /** packages/server/src/leads/attachments.ts */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024

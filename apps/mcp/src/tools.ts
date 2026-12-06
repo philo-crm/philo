@@ -3,7 +3,10 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import {
   ApiError,
   CHANGE_TYPES,
+  CONTACT_KINDS,
   DEFAULT_PAGE_SIZE,
+  LEAD_EVENT_TYPES,
+  LEAD_SORTS,
   MAX_ATTACHMENT_BYTES,
   MAX_AUTH_HEADER_NAME_LENGTH,
   MAX_AUTH_HEADER_VALUE_LENGTH,
@@ -20,6 +23,7 @@ import {
   MAX_STAGE_NAME_LENGTH,
   MAX_TEMPLATE_BODY_LENGTH,
   MAX_TEMPLATE_SUBJECT_LENGTH,
+  MAX_TIMER_HOURS,
   MAX_WEBHOOK_URL_LENGTH,
   TEMPLATE_TRIGGERS,
   type PhiloClient,
@@ -148,7 +152,9 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Leads newest first, with a total for paging. Filters combine. `search` is a ' +
         'full-text search over name, email, phone and the values in `fields` and `details`; it matches ' +
-        'whole words and word prefixes, and is not a query language — type the words, not operators.',
+        'whole words and word prefixes, and is not a query language — type the words, not operators. ' +
+        'Each lead carries `stageEnteredAt` (time in stage is now minus it) and `lastContactAt` (null ' +
+        'until someone logs a contact note).',
       inputSchema: {
         funnelId: FUNNEL_ID.optional().describe('Only leads in this funnel. Defaults to every funnel.'),
         stageId: z.number().int().positive().optional().describe('Only leads in this stage.'),
@@ -160,6 +166,25 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         search: z.string().max(MAX_SEARCH_LENGTH).optional().describe('Words to search for.'),
         createdAfter: z.string().optional().describe('ISO date or timestamp, inclusive lower bound.'),
         createdBefore: z.string().optional().describe('ISO date or timestamp, inclusive upper bound.'),
+        inStageOver: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TIMER_HOURS)
+          .optional()
+          .describe('Only leads that have sat in their current stage at least this many hours.'),
+        noContactOver: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TIMER_HOURS)
+          .optional()
+          .describe('Only leads with no contact logged in at least this many hours. A lead never contacted counts.'),
+        sort: z
+          .enum(LEAD_SORTS)
+          .optional()
+          .describe('created (default), stageEntered or lastContact. Leads never contacted sort last either way.'),
+        order: z.enum(['asc', 'desc']).optional().describe('desc (default) or asc.'),
         limit: z
           .number()
           .int()
@@ -186,6 +211,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           search: args.search,
           createdAfter,
           createdBefore,
+          inStageOver: args.inStageOver,
+          noContactOver: args.noContactOver,
+          sort: args.sort,
+          order: args.order,
           limit: args.limit ?? DEFAULT_PAGE_SIZE,
           offset: args.offset ?? 0,
         }),
@@ -204,6 +233,31 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       annotations: { readOnlyHint: true },
     },
     (args) => call('lead', () => philo.leads.get(args.leadId)),
+  )
+
+  server.registerTool(
+    'get_lead_timeline',
+    {
+      title: 'Read a lead\'s timeline',
+      description:
+        'A lead\'s timeline alone, newest first and paged, with a total — for a lead whose full ' +
+        'record from get_lead is long, or to read just its notes or stage changes. A note with a ' +
+        '`contact` in its payload records reaching the lead, and `contactedAt` says when.',
+      inputSchema: {
+        leadId: LEAD_ID,
+        types: z.array(z.enum(LEAD_EVENT_TYPES)).optional().describe('Only these types. Left out: every type.'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_PAGE_SIZE)
+          .optional()
+          .describe(`Page size, up to ${MAX_PAGE_SIZE}. Defaults to ${DEFAULT_PAGE_SIZE}.`),
+        offset: z.number().int().min(0).optional().describe('How many events to skip.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    ({ leadId, ...query }) => call(null, () => philo.leads.events(leadId, query)),
   )
 
   server.registerTool(
@@ -294,14 +348,22 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       title: 'Add a note to a lead',
       description:
         'Appends a note to the lead\'s timeline. The timeline is append-only: a note cannot be ' +
-        'edited or removed afterwards.',
+        'edited or removed afterwards. When the note records reaching the lead — a call, email, ' +
+        'text or meeting — set `contact`, which moves the lead\'s `lastContactAt`. For a contact ' +
+        'that happened earlier, set `contactedAt` too; it cannot be in the future or before the ' +
+        'lead was created. A plain note is not a contact.',
       inputSchema: {
         leadId: LEAD_ID,
         note: z.string().min(1).max(MAX_NOTE_LENGTH).describe('The note, as plain text.'),
+        contact: z.enum(CONTACT_KINDS).optional().describe('How the lead was reached, if this note records a contact.'),
+        contactedAt: z
+          .string()
+          .optional()
+          .describe('When the contact happened, if not now: ISO 8601 with a zone, or YYYY-MM-DD. Needs `contact`.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    (args) => call('lead', () => philo.leads.addNote(args.leadId, args.note)),
+    ({ leadId, ...note }) => call('lead', () => philo.leads.addNote(leadId, note)),
   )
 
   server.registerTool(

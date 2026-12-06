@@ -23,12 +23,18 @@ import {
   deleteLead,
   findLead,
   getLead,
+  listLeadEvents,
   listLeads,
   moveLeadStage,
   updateLead,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
+  MAX_TIMER_HOURS,
+  LEAD_EVENT_TYPES,
+  LEAD_SORTS,
   type LeadDetail,
+  type LeadEventType,
+  type LeadSort,
   type LeadError,
   type ListLeadsFilters,
 } from './service.ts'
@@ -54,6 +60,8 @@ const LEAD_STATUS: Record<LeadError, ContentfulStatusCode> = {
   not_found: 404,
   invalid_stage: 422,
   invalid_note: 400,
+  invalid_contact_kind: 400,
+  invalid_contacted_at: 400,
   invalid_contact: 400,
   invalid_source: 400,
   invalid_fields: 400,
@@ -119,6 +127,11 @@ function parseBoundedInt(raw: string | undefined, fallback: number, min: number,
   return value
 }
 
+function parseOneOf<T extends string>(raw: string | undefined, allowed: readonly T[]): T | undefined | 'invalid' {
+  if (raw === undefined) return undefined
+  return (allowed as readonly string[]).includes(raw) ? (raw as T) : 'invalid'
+}
+
 /**
  * Every query parameter, validated together. A filter whose value does not
  * parse is a 400 rather than a filter silently dropped — a list that quietly
@@ -132,10 +145,19 @@ function parseListQuery(c: Context): Result<ListLeadsFilters, 'invalid_request'>
   const isSpam = parseBoolean(query['spam'])
   const createdAfter = parseDate(query['createdAfter'])
   const createdBefore = parseDate(query['createdBefore'])
+  const inStageOver = query['inStageOver'] === undefined ? undefined : parseBoundedInt(query['inStageOver'], 0, 1, MAX_TIMER_HOURS)
+  const noContactOver =
+    query['noContactOver'] === undefined ? undefined : parseBoundedInt(query['noContactOver'], 0, 1, MAX_TIMER_HOURS)
+  const sort = parseOneOf<LeadSort>(query['sort'], LEAD_SORTS)
+  const order = parseOneOf(query['order'], ['asc', 'desc'] as const)
   const limit = parseBoundedInt(query['limit'], DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
   const offset = parseBoundedInt(query['offset'], 0, 0, Number.MAX_SAFE_INTEGER)
 
   if (
+    inStageOver === 'invalid' ||
+    noContactOver === 'invalid' ||
+    sort === 'invalid' ||
+    order === 'invalid' ||
     funnelId === 'invalid' ||
     stageId === 'invalid' ||
     formId === 'invalid' ||
@@ -156,9 +178,28 @@ function parseListQuery(c: Context): Result<ListLeadsFilters, 'invalid_request'>
     search: query['search'],
     createdAfter,
     createdBefore,
+    inStageOver,
+    noContactOver,
+    sort,
+    order,
     limit,
     offset,
   })
+}
+
+/**
+ * `types` is a comma-separated list; an unknown type is a 400, not a filter
+ * that quietly matches nothing.
+ */
+function parseTypes(raw: string | undefined): LeadEventType[] | 'invalid' {
+  if (raw === undefined || raw.trim() === '') return []
+  const types: LeadEventType[] = []
+  for (const part of raw.split(',')) {
+    const type = parseOneOf<LeadEventType>(part.trim(), LEAD_EVENT_TYPES)
+    if (type === undefined || type === 'invalid') return 'invalid'
+    if (!types.includes(type)) types.push(type)
+  }
+  return types
 }
 
 export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
@@ -196,6 +237,20 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     const lead = getLead(deps.db, id)
     if (lead === undefined) return fail(c, 'not_found')
     return c.json({ lead })
+  })
+
+  /** The timeline alone, newest first and paged — ADR-0014. */
+  routes.get('/:id/events', (c) => {
+    const id = parseId(c.req.param('id'))
+    const types = parseTypes(c.req.query('types'))
+    const limit = parseBoundedInt(c.req.query('limit'), DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
+    const offset = parseBoundedInt(c.req.query('offset'), 0, 0, Number.MAX_SAFE_INTEGER)
+    if (id === undefined || types === 'invalid' || limit === 'invalid' || offset === 'invalid') {
+      return c.json({ error: 'invalid_request' }, 400)
+    }
+    const page = listLeadEvents(deps.db, id, { types, limit, offset })
+    if (page === undefined) return fail(c, 'not_found')
+    return c.json(page)
   })
 
   routes.patch('/:id', async (c) => {
@@ -241,7 +296,10 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     if (id === undefined) return c.json({ error: 'invalid_request' }, 400)
     const body = await readJsonBody(c)
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
-    return updated(c, addLeadNote(deps.db, id, body['note'], actorOf(c)))
+    return updated(
+      c,
+      addLeadNote(deps.db, id, { note: body['note'], contact: body['contact'], contactedAt: body['contactedAt'] }, actorOf(c)),
+    )
   })
 
   /**

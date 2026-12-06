@@ -1240,6 +1240,12 @@ main {
   min-width: min(100%, 32rem);
 }
 
+.note-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
 .timeline {
   list-style: none;
   margin: 0;

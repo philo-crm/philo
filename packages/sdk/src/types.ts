@@ -1,4 +1,4 @@
-import type { ChangeType } from './limits.ts'
+import type { ChangeType, ContactKind, LeadEventType, LeadSort } from './limits.ts'
 
 // The REST shapes are the contract. Each one mirrors a response the server
 // builds; a change on either side lands in the same PR.
@@ -20,6 +20,10 @@ export interface LeadRecord {
   fields: Record<string, unknown>
   /** Added after intake by users and agents — ADR-0008. */
   details: Record<string, unknown>
+  /** When the lead entered its current stage; time in stage is now minus this — ADR-0014. */
+  stageEnteredAt: string
+  /** The latest logged contact, or null if nobody has logged reaching the lead — ADR-0014. */
+  lastContactAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -56,6 +60,34 @@ export interface LeadPage {
   offset: number
 }
 
+/** One page of a lead's timeline, newest first — ADR-0014. */
+export interface LeadEventPage {
+  events: LeadEventRecord[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface LeadEventQuery {
+  /** Only these types. Left out or empty: every type. */
+  types?: readonly LeadEventType[] | undefined
+  limit?: number | undefined
+  offset?: number | undefined
+}
+
+/** A note to add to a lead's timeline. */
+export interface NewNote {
+  note: string
+  /** Set when the note records reaching the lead; it then moves `lastContactAt`. */
+  contact?: ContactKind | undefined
+  /**
+   * When the contact happened, for one logged late: not in the future, not
+   * before the lead was created. Only with `contact`. A `Date`, or an ISO
+   * string with a zone, or a bare `YYYY-MM-DD`.
+   */
+  contactedAt?: string | Date | undefined
+}
+
 export interface LeadQuery {
   /** Left out lists every funnel's leads. */
   funnelId?: number | undefined
@@ -67,6 +99,14 @@ export interface LeadQuery {
   /** Inclusive bounds; a date or a full timestamp. */
   createdAfter?: string | Date | undefined
   createdBefore?: string | Date | undefined
+  /** In the current stage at least this many whole hours. */
+  inStageOver?: number | undefined
+  /** No contact logged for at least this many whole hours; never contacted counts as over. */
+  noContactOver?: number | undefined
+  /** Defaults to `created`. */
+  sort?: LeadSort | undefined
+  /** Defaults to `desc`. Leads never contacted sort last either way. */
+  order?: 'asc' | 'desc' | undefined
   limit?: number | undefined
   offset?: number | undefined
 }

@@ -292,12 +292,13 @@ describe('full-text search', () => {
     const stageId = Number(
       sqlite.prepare("INSERT INTO stages (pipeline_id, name, position) VALUES (?, 'New', 0)").run(pipelineId).lastInsertRowid,
     )
-    const [lead] = older
-      .insert(leads)
-      .values({ email: 'oldsecret-a-much-longer-address@example.com', currentStageId: stageId, fields: '{}' })
-      .returning({ id: leads.id })
-      .all()
-    older.update(leads).set({ email: 'nv@example.com' }).where(eq(leads.id, lead!.id)).run()
+    // Raw SQL for the lead too: today's schema has lead columns this one lacks.
+    const leadId = sqlite
+      .prepare(
+        "INSERT INTO leads (email, current_stage_id, fields, details, is_spam, created_at, updated_at) VALUES ('oldsecret-a-much-longer-address@example.com', ?, '{}', '{}', 0, 0, 0)",
+      )
+      .run(stageId).lastInsertRowid
+    sqlite.prepare("UPDATE leads SET email = 'nv@example.com' WHERE id = ?").run(leadId)
     sqlite.pragma('wal_checkpoint(TRUNCATE)')
     sqlite.close()
     expect(readFileSync(join(dataDir, DB_FILENAME)).includes('oldsecret')).toBe(true)

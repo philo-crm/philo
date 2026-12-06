@@ -6,7 +6,8 @@ import {
   promoteLead,
   PAGE_SIZE,
 } from './api.ts'
-import { formatDateTime, leadContact, leadTitle } from './format.ts'
+import { formatDateTime, formatElapsed, leadContact, leadTitle } from './format.ts'
+import type { LeadQuery } from './api.ts'
 import { useFunnels, useSelectedFunnel } from './FunnelPicker.tsx'
 import { useLiveChanges } from './live.ts'
 import { firstFailure } from './http.ts'
@@ -25,6 +26,23 @@ const SEARCH_DEBOUNCE_MS = 250
 const ALL_STAGES = 'all'
 const ALL_FUNNELS = 'all'
 
+/** The orders the list offers — ADR-0014. The first is the server's default. */
+const SORTS: Record<string, { label: string; query: Pick<LeadQuery, 'sort' | 'order'> }> = {
+  newest: { label: 'Newest', query: {} },
+  longestInStage: { label: 'Longest in stage', query: { sort: 'stageEntered', order: 'asc' } },
+  recentContact: { label: 'Recently contacted', query: { sort: 'lastContact', order: 'desc' } },
+}
+
+/** Timer filters a follow-up promise is usually made in. */
+const WAITING: Record<string, { label: string; query: Pick<LeadQuery, 'inStageOver' | 'noContactOver'> }> = {
+  any: { label: 'Any', query: {} },
+  noContact24: { label: 'No contact in 24 h', query: { noContactOver: 24 } },
+  noContact48: { label: 'No contact in 48 h', query: { noContactOver: 48 } },
+  noContact168: { label: 'No contact in 7 days', query: { noContactOver: 168 } },
+  inStage48: { label: 'In stage over 48 h', query: { inStageOver: 48 } },
+  inStage168: { label: 'In stage over 7 days', query: { inStageOver: 168 } },
+}
+
 export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
@@ -39,6 +57,8 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
     stageId: undefined,
   })
   const [paging, setPaging] = useState<{ funnelId: number | undefined; offset: number }>({ funnelId: undefined, offset: 0 })
+  const [sortKey, setSortKey] = useState('newest')
+  const [waitingKey, setWaitingKey] = useState('any')
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [promotingId, setPromotingId] = useState<number | undefined>(undefined)
 
@@ -82,9 +102,22 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
   const loadLeads = useCallback(
     (signal: AbortSignal) =>
       ready
-        ? fetchLeads({ isSpam, funnelId, stageId, search, limit: PAGE_SIZE, offset }, signal)
+        ? fetchLeads(
+            {
+              isSpam,
+              funnelId,
+              stageId,
+              search,
+              // The quarantine is read newest first and has no stages to wait in.
+              ...(isSpam ? {} : SORTS[sortKey]?.query),
+              ...(isSpam ? {} : WAITING[waitingKey]?.query),
+              limit: PAGE_SIZE,
+              offset,
+            },
+            signal,
+          )
         : new Promise<never>(() => undefined),
-    [ready, isSpam, funnelId, stageId, search, offset],
+    [ready, isSpam, funnelId, stageId, search, sortKey, waitingKey, offset],
   )
   const page = useResource(loadLeads)
   // Stages belong to a funnel (ADR-0009), so the stage filter offers one
@@ -214,6 +247,43 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
             </select>
           </label>
         )}
+        {!isSpam && (
+          <label className="field">
+            <span className="field-label">Sort</span>
+            <select
+              value={sortKey}
+              onChange={(event) => {
+                setSortKey(event.target.value)
+                setOffset(0)
+              }}
+            >
+              {Object.entries(SORTS).map(([key, sort]) => (
+                <option key={key} value={key}>
+                  {sort.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {!isSpam && (
+          <label className="field">
+            <span className="field-label">Waiting</span>
+            <select
+              value={waitingKey}
+              onChange={(event) => {
+                setWaitingKey(event.target.value)
+                setOffset(0)
+              }}
+            >
+              {Object.entries(WAITING).map(([key, waiting]) => (
+                <option key={key} value={key}>
+                  {waiting.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       {error !== undefined && (
@@ -226,7 +296,7 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
         <p className="empty">
           {isSpam
             ? 'Nothing is quarantined.'
-            : search !== '' || stageId !== undefined || funnelId !== undefined
+            : search !== '' || stageId !== undefined || funnelId !== undefined || waitingKey !== 'any'
               ? 'No leads match those filters.'
               : 'No leads yet. They appear here as the intake form is submitted.'}
         </p>
@@ -239,6 +309,8 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
                 <th scope="col">Lead</th>
                 <th scope="col">Contact</th>
                 {!isSpam && <th scope="col">Stage</th>}
+                {!isSpam && <th scope="col">In stage</th>}
+                {!isSpam && <th scope="col">Last contact</th>}
                 <th scope="col">Source</th>
                 <th scope="col">Received</th>
                 {isSpam && <th scope="col">Action</th>}
@@ -258,6 +330,19 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
                           ? `${funnelNames.get(lead.funnelId) ?? 'Funnel'} · ${lead.stageName}`
                           : lead.stageName}
                       </span>
+                    </td>
+                  )}
+                  {!isSpam && (
+                    <td className="muted numeric" title={formatDateTime(lead.stageEnteredAt)}>
+                      {formatElapsed(lead.stageEnteredAt)}
+                    </td>
+                  )}
+                  {!isSpam && (
+                    <td
+                      className="muted numeric"
+                      title={lead.lastContactAt === null ? undefined : formatDateTime(lead.lastContactAt)}
+                    >
+                      {lead.lastContactAt === null ? 'None' : `${formatElapsed(lead.lastContactAt)} ago`}
                     </td>
                   )}
                   <td className="muted">{lead.source ?? '—'}</td>

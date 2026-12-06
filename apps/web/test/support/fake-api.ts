@@ -229,6 +229,8 @@ export function makeLead(overrides: Partial<LeadDetail> & { id: number }): LeadD
     fields: {},
     details: {},
     attachments: [],
+    stageEnteredAt: '2026-07-01T12:00:00.000Z',
+    lastContactAt: null,
     createdAt: '2026-07-01T12:00:00.000Z',
     updatedAt: '2026-07-01T12:00:00.000Z',
     events: [
@@ -274,13 +276,16 @@ function listLeads(api: FakeApi, query: URLSearchParams) {
   const search = query.get('search')?.toLowerCase() ?? ''
   const limit = Number(query.get('limit') ?? '50')
   const offset = Number(query.get('offset') ?? '0')
+  const noContactOver = query.get('noContactOver')
+  const cutoff = noContactOver === null ? undefined : Date.now() - Number(noContactOver) * 3_600_000
 
   const matched = api.leads.filter(
     (lead) =>
       lead.isSpam === isSpam &&
       (stage === null || lead.stageId === Number(stage)) &&
       (funnel === null || lead.funnelId === Number(funnel)) &&
-      (search === '' || searchable(lead).includes(search)),
+      (search === '' || searchable(lead).includes(search)) &&
+      (cutoff === undefined || lead.lastContactAt === null || Date.parse(lead.lastContactAt) <= cutoff),
   )
   return {
     leads: matched.slice(offset, offset + limit),
@@ -1161,7 +1166,16 @@ function handle(
   if (method === 'POST' && action === '/notes') {
     const note = payload['note']
     if (typeof note !== 'string' || note.trim() === '') return jsonResponse(400, { error: 'invalid_note' })
-    pushEvent(lead, { type: 'note_added', payload: { note }, actor: `user:${TEST_USER.id}` })
+    const contact = payload['contact']
+    if (contact === undefined) {
+      pushEvent(lead, { type: 'note_added', payload: { note }, actor: `user:${TEST_USER.id}` })
+      return jsonResponse(200, { lead })
+    }
+    const requested = payload['contactedAt']
+    const contactedAt = typeof requested === 'string' ? new Date(requested).toISOString() : new Date().toISOString()
+    if (Date.parse(contactedAt) > Date.now() + 60_000) return jsonResponse(400, { error: 'invalid_contacted_at' })
+    pushEvent(lead, { type: 'note_added', payload: { note, contact, contactedAt }, actor: `user:${TEST_USER.id}` })
+    if (lead.lastContactAt === null || contactedAt > lead.lastContactAt) lead.lastContactAt = contactedAt
     return jsonResponse(200, { lead })
   }
   if (method === 'POST' && action === '/stage') {
