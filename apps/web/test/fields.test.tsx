@@ -83,23 +83,22 @@ describe('funnel fields settings', () => {
     expect(api.calls.some((call) => call.method === 'POST' && call.path.endsWith('/fields'))).toBe(false)
   })
 
-  it('renames a choice by label and keeps the other choices’ stored values', async () => {
+  it('renames a choice without changing its stored value, and adds one', async () => {
     const api = installFakeApi({ fields: [ENDORSEMENTS] })
     render(<FunnelSettings section="fields" onSessionExpired={vi.fn()} />)
     await screen.findByText('Endorsements')
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
     const editor = screen.getByRole('form', { name: 'Edit Endorsements' })
-    fireEvent.change(within(editor).getByLabelText('Choices, one per line'), {
-      target: { value: 'Hazmat\nTanker\nDoubles\nTriples' },
-    })
+    fireEvent.change(within(editor).getByLabelText('Choice 1'), { target: { value: 'HazMat (H)' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Remove choice Doubles' }))
+    fireEvent.change(within(editor).getByLabelText('New choices, one per line'), { target: { value: 'Triples\ntanker' } })
     fireEvent.click(within(editor).getByRole('button', { name: 'Save field' }))
 
     expect(await screen.findByText('Endorsements saved.')).toBeDefined()
     expect(api.fields[0]?.options).toEqual([
-      { value: 'hazmat', label: 'Hazmat' },
+      { value: 'hazmat', label: 'HazMat (H)' },
       { value: 'tanker', label: 'Tanker' },
-      { value: 'doubles', label: 'Doubles' },
       { value: 'Triples', label: 'Triples' },
     ])
   })
@@ -160,6 +159,20 @@ describe('lead fields panel', () => {
     const patch = api.calls.findLast((call) => call.method === 'PATCH')
     expect(patch?.body).toEqual({ fieldValues: { years: 8, endorsements: ['hazmat', 'tanker'] } })
     expect(await screen.findByText('Fields updated')).toBeDefined()
+  })
+
+  it('refuses half-typed numbers rather than clearing the value', async () => {
+    const api = installFakeApi({
+      fields: [EXPERIENCE],
+      leads: [makeLead({ id: 5, fieldValues: { years: 6 } })],
+    })
+    renderDetail()
+    const form = await screen.findByRole('form', { name: 'Fields' })
+    fireEvent.change(within(form).getByLabelText('Years driving'), { target: { value: '1e' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save fields' }))
+    expect(await within(form).findByText('Years driving needs a number.')).toBeDefined()
+    expect(api.calls.some((call) => call.method === 'PATCH')).toBe(false)
+    expect(api.leads[0]?.fieldValues).toEqual({ years: 6 })
   })
 
   it('clears a value when the input is emptied', async () => {

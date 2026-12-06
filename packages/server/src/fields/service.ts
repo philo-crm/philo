@@ -375,14 +375,23 @@ function isBlank(raw: unknown): boolean {
  * of whose parts must match. Text is taken as sent, capped at the limit.
  * Undefined when it does not fit.
  */
+/** At most `max` UTF-16 units, never ending on half of a surrogate pair. */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max)
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
+}
+
 export function coerceIntakeValue(field: FieldDefinition, raw: unknown): FieldValue | undefined {
+  // A JSON body's number is already one; String() would write a large one as 1e+21.
+  if (field.type === 'number' && typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined
   const scalar = typeof raw === 'number' || typeof raw === 'boolean' ? String(raw) : raw
   switch (field.type) {
     case 'text': {
       if (Array.isArray(scalar) && scalar.every((part) => typeof part === 'string' || typeof part === 'number')) {
-        return scalar.join(', ').slice(0, MAX_FIELD_TEXT_LENGTH)
+        return clip(scalar.join(', '), MAX_FIELD_TEXT_LENGTH)
       }
-      return typeof scalar === 'string' ? scalar.slice(0, MAX_FIELD_TEXT_LENGTH) : undefined
+      return typeof scalar === 'string' ? clip(scalar, MAX_FIELD_TEXT_LENGTH) : undefined
     }
     case 'number': {
       if (typeof scalar !== 'string') return undefined
@@ -403,6 +412,10 @@ export function coerceIntakeValue(field: FieldDefinition, raw: unknown): FieldVa
     case 'select':
       return typeof scalar === 'string' ? matchOption(field, scalar) : undefined
     case 'multi_select': {
+      // A whole answer that is one choice wins, so a choice with a comma in it
+      // ("Nights, weekends") is not split apart.
+      const whole = typeof scalar === 'string' ? matchOption(field, scalar) : undefined
+      if (whole !== undefined) return [whole]
       const parts = Array.isArray(scalar)
         ? (scalar as unknown[]).map((part) => (typeof part === 'number' ? String(part) : part))
         : typeof scalar === 'string'

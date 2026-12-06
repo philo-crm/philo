@@ -10,6 +10,7 @@ import {
   FIELD_KEY_PATTERN,
   FIELD_TYPES,
   MAX_FIELD_TEXT_LENGTH,
+  MAX_OPTION_LENGTH,
   type FieldDefinition,
   type FieldType,
 } from './api.ts'
@@ -315,17 +316,21 @@ function FieldEditor({
   onCancel: () => void
 }) {
   const [label, setLabel] = useState(field.label)
-  // Edited as labels, one per line; a line that keeps an existing label keeps
-  // that option's stored value, so renaming nothing changes no values.
-  const [choices, setChoices] = useState(field.options.map((option) => option.label).join('\n'))
+  // An existing choice keeps its stored value whatever its label becomes, so
+  // fixing a typo in a label leaves every lead's value fitting.
+  const [existing, setExisting] = useState(field.options)
+  const [added, setAdded] = useState('')
   const [intakeKeys, setIntakeKeys] = useState(field.intakeKeys.join(', '))
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const options = hasOptions(field.type)
-      ? parseChoices(choices).map(
-          (line) => field.options.find((option) => option.label === line) ?? { value: line, label: line },
-        )
+      ? [
+          ...existing.map((option) => ({ value: option.value, label: option.label.trim() || option.value })),
+          ...parseChoices(added)
+            .filter((line) => !existing.some((option) => option.value === line))
+            .map((line) => ({ value: line, label: line })),
+        ]
       : undefined
     void onSave({ label: label.trim(), ...(options === undefined ? {} : { options }), intakeKeys: parseIntakeKeys(intakeKeys) })
   }
@@ -340,10 +345,38 @@ function FieldEditor({
         <input value={label} maxLength={MAX_FIELD_TEXT_LENGTH} onChange={(event) => setLabel(event.target.value)} />
       </label>
       {hasOptions(field.type) && (
-        <label className="field">
-          <span className="field-label">Choices, one per line</span>
-          <textarea rows={4} value={choices} onChange={(event) => setChoices(event.target.value)} />
-        </label>
+        <>
+          {existing.length > 0 && (
+            <fieldset className="field">
+              <legend className="field-label">Choices</legend>
+              {existing.map((option, index) => (
+                <div key={option.value} className="row-actions">
+                  <input
+                    aria-label={`Choice ${index + 1}`}
+                    value={option.label}
+                    maxLength={MAX_OPTION_LENGTH}
+                    onChange={(event) =>
+                      setExisting(existing.map((o) => (o.value === option.value ? { ...o, label: event.target.value } : o)))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-label={`Remove choice ${option.label}`}
+                    onClick={() => setExisting(existing.filter((o) => o.value !== option.value))}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+              <span className="hint">Renaming a choice keeps it on the leads that have it. Removing one leaves those values to clear by hand.</span>
+            </fieldset>
+          )}
+          <label className="field">
+            <span className="field-label">New choices, one per line</span>
+            <textarea rows={3} value={added} onChange={(event) => setAdded(event.target.value)} />
+          </label>
+        </>
       )}
       <label className="field">
         <span className="field-label">Fill from form keys (comma-separated, optional)</span>

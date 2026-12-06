@@ -333,6 +333,7 @@ describe('coerceIntakeValue', () => {
   it.each([
     ['number', '12', 12],
     ['number', 12, 12],
+    ['number', 1e21, 1e21],
     ['number', '-0.5', -0.5],
     ['number', '1e3', undefined],
     ['number', '12 years', undefined],
@@ -353,10 +354,15 @@ describe('coerceIntakeValue', () => {
     expect(coerceIntakeValue(def('select', ['a', 'b']), 'B')).toBe('b')
     expect(coerceIntakeValue(def('multi_select', ['a', 'b']), ['A', 'b', 'a'])).toEqual(['a', 'b'])
     expect(coerceIntakeValue(def('multi_select', ['a', 'b']), 'a,,c')).toBeUndefined()
+    const shifts = def('multi_select', ['nights, weekends', 'days'])
+    expect(coerceIntakeValue(shifts, 'Nights, Weekends')).toEqual(['nights, weekends'])
+    expect(coerceIntakeValue(shifts, 'days, nights')).toBeUndefined()
   })
 
   it('caps text at the field length', () => {
     expect((coerceIntakeValue(def('text'), 'x'.repeat(3000)) as string).length).toBe(2000)
+    // Never half of an emoji's surrogate pair.
+    expect(coerceIntakeValue(def('text'), `${'x'.repeat(1999)}😀`)).toBe('x'.repeat(1999))
   })
 })
 

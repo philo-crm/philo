@@ -36,7 +36,11 @@ function fromDraft(field: FieldDefinition, draft: Draft): FieldValue | null | un
   if (draft.trim() === '') return null
   switch (field.type) {
     case 'number': {
-      const number = Number(draft)
+      // Typed as text: a number input reports half-typed text ("1e", "-") as
+      // empty, which would read as clearing the value.
+      const trimmed = draft.trim()
+      if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(trimmed)) return undefined
+      const number = Number(trimmed)
       return Number.isFinite(number) ? number : undefined
     }
     case 'boolean':
@@ -227,8 +231,8 @@ function FieldInput({ field, draft, stored, issue, onChange }: FieldInputProps) 
   } else {
     input = (
       <input
-        type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
-        step={field.type === 'number' ? 'any' : undefined}
+        type={field.type === 'date' ? 'date' : 'text'}
+        inputMode={field.type === 'number' ? 'decimal' : undefined}
         maxLength={field.type === 'text' ? MAX_FIELD_TEXT_LENGTH : undefined}
         value={text}
         onChange={(event) => onChange(event.target.value)}
