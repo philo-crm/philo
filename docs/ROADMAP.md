@@ -123,29 +123,13 @@ intake has none of this as data Philo understands:
 Philo records what the website hands over at submission. It sets no cookies
 and does not follow visitors around a site.
 
-- [ ] 10.0 New ADR. It should decide:
-  - storage: a lead `attribution` JSON column with a fixed set of keys,
-    filled at intake and read-only like `fields`, rather than a convention on
-    top of per-funnel typed fields, so reports can group across funnels
-  - the keys: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`,
-    `utm_content`, the referrer's host only (a full URL can carry personal
-    data in its query), the landing page's path without its query, and the
-    platform click ids present (`fbclid`, `gclid`, `gbraid`, `wbraid`,
-    `ttclid`, `li_fat_id`)
-  - first touch only, or first and last touch (first touch only is the
-    simpler first version)
-  - whether those keys also stay in `fields`, as they do today, so existing
-    integrations and field mappings keep working
-  - length caps, and what intake does with an over-long or malformed value
-    (drop the key, never refuse the lead)
-  - deriving Meta's `fbc` from `fbclid` and its first-seen time when the
-    site sends no `fbc`, as a small amendment to ADR-0015
-  - attribution in lead reads, the change feed and webhook payloads, and the
-    filters it adds (`utmSource`, `utmMedium`, `utmCampaign`)
-  - whether it counts as personal data (alone it usually does not), and
-    that it is erased with the lead
-- [ ] 10.1 Intake capture and storage: migration, mapping, lead read shape,
-      filters; REST, SDK and MCP
+- [x] 10.0 [ADR-0018](adr/0018-lead-attribution.md), lead attribution,
+      amending ADR-0015 (#124). A fixed `attribution` record per lead, first
+      touch only, referrer host only, filled at intake and read-only; the
+      keys stay in `fields` too. Meta's `fbc` is built from a captured
+      `fbclid` when the site sent none.
+- [ ] 10.1 Intake capture and storage: migration and backfill, mapping, lead
+      read shape, filters; REST, SDK and MCP; Meta's `fbc` from `fbclid`
 - [ ] 10.2 Website capture snippet: a short, dependency-free script shown
       beside each funnel's sample form and in the docs. It reads UTM tags and
       click ids from the landing URL and `document.referrer`, keeps the first

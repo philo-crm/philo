@@ -1,6 +1,6 @@
 # 0018 — Lead attribution: UTM tags, referrer and click ids, first touch
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Amends:** [ADR-0015](0015-conversion-tracking-integrations.md), what the
   conversion core may read (Meta's `fbc` from a captured `fbclid`)
@@ -159,7 +159,8 @@ exist.
 - **Meta** takes `fbclid` and builds `fbc` from it as Meta defines it,
   `fb.1.<time in ms>.<fbclid>`, with the time the lead was filed, which is
   when Philo first saw the click id. It is used only when the connection got
-  no valid `fbc` from its intake keys.
+  no valid `fbc` from its intake keys, and only when the result passes the
+  same `fbc` shape check as one read from intake.
 - A derived `fbc` counts as an id Meta issued for `requirePlatformId`, which
   is the point: the lead did come from a Meta ad.
 - Nothing else in `attribution` is read by the conversion core or sent to a
