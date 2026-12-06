@@ -258,7 +258,7 @@ describe('sign-in throttle windows survive a flood of other emails', () => {
     })
   }, 120_000)
 
-  it('still waits before hashing a new password on setup, an invite link, or a registration', async () => {
+  it('still waits before hashing a new password on setup or an invite link', async () => {
     const testApp = tunedApp()
 
     for (let i = 0; i < LOGIN_FREE_ATTEMPTS; i += 1) {
@@ -291,17 +291,21 @@ describe('sign-in throttle windows survive a flood of other emails', () => {
       expect(response.status).toBe(410)
     }
 
+    // Registration refuses over a TokenBucket instead of waiting on FailureThrottle.
     for (let i = 0; i < LOGIN_FREE_ATTEMPTS; i += 1) {
-      const { ms, response } = await withDelay(async () =>
-        testApp.app.request('/oauth/register', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: '{',
-        }),
-      )
-      expect(ms).toBe(0)
+      const response = await testApp.app.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{',
+      })
       expect(response.status).toBe(400)
     }
+    const registerRefused = await testApp.app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{',
+    })
+    expect(registerRefused.status).toBe(429)
 
     await floodSignIns(testApp)
 
@@ -338,18 +342,13 @@ describe('sign-in throttle windows survive a flood of other emails', () => {
         expect(response.status).toBe(410)
       },
     )
-    await probe(
-      'register',
-      async () =>
-        testApp.app.request('/oauth/register', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: '{',
-        }),
-      (response) => {
-        expect(response.status).toBe(400)
-      },
-    )
+    // The registration budget is independent of the sign-in throttle windows.
+    const stillRefused = await testApp.app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{',
+    })
+    expect(stillRefused.status).toBe(429)
     expect(missed).toEqual([])
   }, 120_000)
 

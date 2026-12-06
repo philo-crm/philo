@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { actorOf, currentUser, principalRole, type AuthEnv } from './middleware.ts'
+import { TokenBucket } from '../intake/rate-limit.ts'
 import { ConcurrencyGate, FailureThrottle, type ThrottleOptions } from './rate-limit.ts'
 import type { Role, SessionUser } from './session.ts'
 
@@ -53,13 +54,26 @@ export interface AuthTuning {
 export interface AuthGuards {
   throttle: FailureThrottle
   hashGate: ConcurrencyGate
+  /**
+   * Dynamic client registrations per caller. Refuses rather than delays: a
+   * registration is a row a stranger can multiply until eviction reaches the
+   * operator's own pending connector, and a delay that ends when the caller
+   * hangs up, or that a parallel burst sits out together, bounds nothing.
+   */
+  registrations: TokenBucket
 }
 
 /** Built once per app instance, so a test gets a fresh budget and a restart forgives. */
 export function createAuthGuards(tuning: AuthTuning = {}): AuthGuards {
+  const throttle = { ...DEFAULT_THROTTLE, ...tuning.throttle }
   return {
-    throttle: new FailureThrottle({ ...DEFAULT_THROTTLE, ...tuning.throttle }),
+    throttle: new FailureThrottle(throttle),
     hashGate: new ConcurrencyGate(tuning.maxConcurrentHashes ?? MAX_CONCURRENT_HASHES),
+    // The free attempts are the burst, and they come back over one window.
+    registrations: new TokenBucket({
+      capacity: throttle.freeAttempts,
+      refillPerSecond: throttle.freeAttempts / (throttle.windowMs / 1000),
+    }),
   }
 }
 

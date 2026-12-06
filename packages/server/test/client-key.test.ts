@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveClientAddress, UNKNOWN_ADDRESS } from '../src/client-key.ts'
+import { addressBlock, resolveClientAddress, UNKNOWN_ADDRESS } from '../src/client-key.ts'
 
 /** A proxy on a Docker bridge network — the deployment DESIGN.md describes. */
 const PROXY = '172.18.0.2'
@@ -148,5 +148,23 @@ describe('resolveClientAddress falls back to the peer', () => {
   it('when a private peer is link-local rather than routed', () => {
     expect(trusting('169.254.1.1', VISITOR)).toBe(VISITOR)
     expect(trusting('fe80::1', VISITOR)).toBe(VISITOR)
+  })
+})
+
+describe('addressBlock', () => {
+  it('leaves IPv4 and non-addresses alone', () => {
+    expect(addressBlock(VISITOR)).toBe(VISITOR)
+    expect(addressBlock(UNKNOWN_ADDRESS)).toBe(UNKNOWN_ADDRESS)
+    expect(addressBlock('not-an-address')).toBe('not-an-address')
+  })
+
+  it('collapses every IPv6 address in a /64 to the same key', () => {
+    expect(addressBlock('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1:2::/64')
+    expect(addressBlock('2001:db8:1:2::f')).toBe('2001:db8:1:2::/64')
+    expect(addressBlock('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64')
+  })
+
+  it('strips a zone id before taking the /64', () => {
+    expect(addressBlock('fe80::1%eth0')).toBe('fe80:0:0:0::/64')
   })
 })

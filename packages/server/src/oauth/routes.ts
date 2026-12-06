@@ -17,7 +17,7 @@ import { hashPassword } from '../auth/password.ts'
 import type { AuthGuards } from '../auth/routes.ts'
 import { delay } from '../auth/rate-limit.ts'
 import type { SessionUser } from '../auth/session.ts'
-import { clientKey } from '../client-key.ts'
+import { addressBlock, clientKey } from '../client-key.ts'
 import type { Db } from '../db/index.ts'
 import {
   canonicalRedirectUri,
@@ -264,14 +264,25 @@ export function createOAuthRoutes(deps: OAuthDeps): Hono {
   routes.post('/register', async (c) => {
     // Unauthenticated by construction (RFC 7591), so the only bound on how fast
     // a stranger can fill this table is here and in `MAX_REGISTERED_CLIENTS`.
-    const key = `oauth_register:${clientKey(c, deps.trustProxy)}`
-    await delay(deps.guards.throttle.recordAttempt(key), c.req.raw.signal)
+    // Spent before the first await, so every request in a concurrent burst
+    // sees the ones ahead of it, and a refusal records nothing.
+    const { registrations } = deps.guards
+    const key = addressBlock(clientKey(c, deps.trustProxy))
+    if (!registrations.take(key)) {
+      c.header('Retry-After', String(registrations.retryAfterSeconds(key)))
+      return oauthError(c, 429, 'temporarily_unavailable', 'Too many registrations from this address. Try again later.')
+    }
 
     let body: unknown
     try {
       body = await c.req.json()
     } catch {
       return oauthError(c, 400, 'invalid_client_metadata', 'Expected a JSON registration document.')
+    }
+    // Nobody is left to receive the client id, so the row would only take a slot.
+    // `registerClient` is synchronous, so nothing can abort between here and the write.
+    if (c.req.raw.signal.aborted) {
+      return oauthError(c, 400, 'invalid_request', 'The request was cancelled.')
     }
 
     const result = registerClient(deps.db, body)

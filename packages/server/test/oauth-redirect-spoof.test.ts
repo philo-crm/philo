@@ -521,7 +521,11 @@ describe('oauth redirect URI spoofing', () => {
   })
 
   it('does not let a loopback registration authorize a different userinfo, password, port, or fragment', async () => {
-    const testApp = createTestApp()
+    // One app, many registrations: raise the per-address budget above the case
+    // count so the TokenBucket on /oauth/register is not what fails the probe.
+    const testApp = createTestApp({
+      authTuning: { throttle: { freeAttempts: 32, windowMs: 60_000, baseDelayMs: 250, maxDelayMs: 2_000 } },
+    })
     await setupAdmin(testApp)
     const cases = [
       { registered: 'http://127.0.0.1:9/cb', requested: 'http://philo.example.com@127.0.0.1:9/cb' },

@@ -74,6 +74,39 @@ export function resolveClientAddress(
 }
 
 /**
+ * The /64 an IPv6 address belongs to, or any other address unchanged.
+ *
+ * One subscriber, VPS or container host is routinely handed a whole /64, so
+ * per-address limits keyed on the full IPv6 address hand that one caller 2^64
+ * budgets. Anything that does not parse is returned as is, which keeps it a
+ * key of its own rather than merging it with someone else's.
+ */
+export function addressBlock(address: string): string {
+  if (!address.includes(':')) return address
+  const zone = address.indexOf('%')
+  const prefix = ipv6Prefix64(zone === -1 ? address : address.slice(0, zone))
+  return prefix === undefined ? address : `${prefix}::/64`
+}
+
+/** The first four groups of an IPv6 address, without leading zeros. */
+function ipv6Prefix64(address: string): string | undefined {
+  const halves = address.split('::')
+  if (halves.length > 2) return undefined
+  const [head = [], tail = []] = halves.map((half) => (half === '' ? [] : half.split(':')))
+  // A dotted IPv4 ending is the last 32 bits: two groups wide, and never inside the /64.
+  const end = halves.length === 1 ? head : tail
+  const last = end.at(-1)
+  if (last !== undefined && parseIpv4(last) !== undefined) end.splice(-1, 1, '0', '0')
+  if (![...head, ...tail].every((group) => /^[0-9a-f]{1,4}$/.test(group))) return undefined
+  const missing = 8 - head.length - tail.length
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return undefined
+  return [...head, ...Array.from({ length: missing }, () => '0'), ...tail]
+    .slice(0, 4)
+    .map((group) => Number.parseInt(group, 16).toString(16))
+    .join(':')
+}
+
+/**
  * Strips what varies between connections and normalizes what does not. Azure
  * Application Gateway and IIS append `:port`, which changes per connection —
  * keeping it would hand every request its own bucket and quietly switch every

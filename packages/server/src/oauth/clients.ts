@@ -13,7 +13,9 @@ const SECRET_BYTES = 32
  * registration that holds no grant rather than refusing the new one: this
  * endpoint is unauthenticated, so a hard cap would let a stranger fill the
  * table and keep the operator from ever connecting a client — the same
- * availability trap `FailureThrottle` exists to avoid.
+ * availability trap `FailureThrottle` exists to avoid. What keeps one caller
+ * from driving that eviction is the per-address budget on the route
+ * (`AuthGuards.registrations`), which is far below this.
  */
 export const MAX_REGISTERED_CLIENTS = 200
 
