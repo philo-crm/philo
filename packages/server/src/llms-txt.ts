@@ -263,9 +263,18 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 - POST /leads/{id}/messages — \`{"subject", "body"}\`, plain text. 201
   \`{"message"}\`, queued and sent at once, retried if the server is down.
   422 \`no_email\` or \`spam\`, 409 \`not_configured\`.
+- POST /leads/{id}/messages/import — the raw body is a .eml file
+  (\`Content-Type: message/rfc822\`, at most 10 MB). Filed on the lead as
+  \`imported\` mail with its own date; outbound (counts as contact) when its
+  sender is one of the business's addresses, else inbound (counts as a
+  reply). A forward from the business is split into the messages it carries.
+  201 \`{"messages", "duplicates", "dropped"}\`, or 200 with no messages when
+  Philo already held it. 400 \`invalid_email\`, 413 \`email_too_large\`.
 - GET /messages/unmatched — the review queue: inbound mail that named no
   lead, newest first, each with \`suggestedLeadIds\` (leads with the
-  sender's email). Paged like the thread.
+  sender's email) and \`attachments\` (files held until it is assigned,
+  when they become lead attachments). Paged like the thread.
+- GET /messages/{id}/attachments/{attachmentId} — a held file, as a download.
 - POST /messages/{id}/assign — \`{"leadId": n}\`: files a queued message on
   the lead. 404 \`message_not_found\` or \`lead_not_found\`.
 - DELETE /messages/{id} — discards a queued message or a draft. 204.

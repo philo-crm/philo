@@ -513,7 +513,8 @@ export interface LeadMessage {
    * `unmatched` in the review queue.
    */
   status: 'draft' | 'queued' | 'sent' | 'failed' | 'received' | 'unmatched'
-  kind: 'composed' | 'stage_email' | 'reply'
+  /** `imported`: forwarded to the lead's address by the business, or uploaded as a .eml (5.5). */
+  kind: 'composed' | 'stage_email' | 'reply' | 'imported'
   from: string
   to: string
   subject: string
@@ -525,7 +526,10 @@ export interface LeadMessage {
   lastError: string | null
   /** Inbound: an auto-reply or bulk mail, which does not count as a reply. */
   auto: boolean
-  /** Labels: `unverified` when the mail failed DMARC (ADR-0020). */
+  /**
+   * Labels: `unverified` when the mail failed DMARC (ADR-0020); `unsplit` on a
+   * forward Philo could not split into its messages, which moves no clock.
+   */
   flags: string[]
   actor: string
   /** The person whose approval sent a draft (`user:<id>`), and when. */
@@ -538,6 +542,25 @@ export interface LeadMessage {
 /** A message in the review queue, with leads whose email is the sender's. */
 export interface UnmatchedMessage extends LeadMessage {
   suggestedLeadIds: number[]
+  /** Files kept with the message; they become lead attachments when it is assigned. */
+  attachments: HeldAttachment[]
+}
+
+/** A file held with a review-queue message. The bytes come from `messages.downloadAttachment`. */
+export interface HeldAttachment {
+  id: number
+  filename: string
+  contentType: string
+  size: number
+}
+
+/** What a .eml upload filed — 5.5. */
+export interface EmailImportResult {
+  messages: LeadMessage[]
+  /** Messages Philo already held, by Message-ID, so not stored again. */
+  duplicates: number
+  /** Attachments over the size or storage limit. */
+  dropped: string[]
 }
 
 export interface UnmatchedMessagePage {

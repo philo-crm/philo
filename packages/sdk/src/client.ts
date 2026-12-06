@@ -56,6 +56,7 @@ import type {
   LeadMessage,
   LeadMessagePage,
   UnmatchedMessagePage,
+  EmailImportResult,
   StageEmailPreview,
   StageEmailSkip,
   StageMove,
@@ -217,6 +218,20 @@ export class PhiloClient {
     ): Promise<LeadMessage> => {
       const answer = await this.#http.request<{ message: LeadMessage }>('POST', `${API}/leads/${id}/messages`, message)
       return answer.message
+    },
+
+    /**
+     * Files a .eml on the lead as imported mail — 5.5: its own date and
+     * direction stand, and a forward from the business is split into its
+     * messages. Uploading the same message twice stores it once.
+     */
+    importEmail: async (id: number, eml: Blob | Uint8Array<ArrayBuffer> | string): Promise<EmailImportResult> => {
+      const data = typeof eml === 'string' ? new TextEncoder().encode(eml) : eml
+      const res = await this.#http.send('POST', `${API}/leads/${id}/messages/import`, {
+        data,
+        contentType: 'message/rfc822',
+      })
+      return (await res.json()) as EmailImportResult
     },
 
     /** What moving into `stageId` would offer to send this lead, or null and why not. */
@@ -687,6 +702,12 @@ export class PhiloClient {
     assign: async (id: number, leadId: number): Promise<LeadMessage> => {
       const answer = await this.#http.request<{ message: LeadMessage }>('POST', `${API}/messages/${id}/assign`, { leadId })
       return answer.message
+    },
+
+    /** A file held with a review-queue message. */
+    downloadAttachment: async (id: number, attachmentId: number, signal?: AbortSignal): Promise<Blob> => {
+      const res = await this.#http.send('GET', `${API}/messages/${id}/attachments/${attachmentId}`, undefined, signal)
+      return res.blob()
     },
 
     /** Deletes a message waiting in the review queue, or a draft, for good. */

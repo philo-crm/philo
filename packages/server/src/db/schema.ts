@@ -327,7 +327,8 @@ export const leadMessages = sqliteTable(
     direction: text('direction', { enum: ['out', 'in'] }).notNull(),
     /** `received` is inbound filed on a lead; `unmatched` waits in the review queue with no lead. */
     status: text('status', { enum: ['draft', 'queued', 'sent', 'failed', 'received', 'unmatched'] }).notNull(),
-    kind: text('kind', { enum: ['composed', 'stage_email', 'reply'] }).notNull(),
+    /** `imported`: forwarded to the lead's address by someone in the business, or uploaded as a .eml (5.5). */
+    kind: text('kind', { enum: ['composed', 'stage_email', 'reply', 'imported'] }).notNull(),
     fromAddr: text('from_addr').notNull(),
     toAddr: text('to_addr').notNull(),
     subject: text('subject').notNull(),
@@ -361,6 +362,27 @@ export const leadMessages = sqliteTable(
     index('lead_messages_queue_idx').on(table.status, table.nextAttemptAt),
     uniqueIndex('lead_messages_message_id_idx').on(table.messageId),
   ],
+)
+
+/**
+ * Attachments on mail waiting in the review queue — ADR-0019 (5.5). Held here,
+ * with no lead, until the message is assigned (they become lead attachments
+ * then) or discarded or purged (they go with it).
+ */
+export const heldAttachments = sqliteTable(
+  'held_attachments',
+  {
+    id: id(),
+    messageId: integer('message_id')
+      .notNull()
+      .references(() => leadMessages.id, { onDelete: 'cascade' }),
+    filename: text('filename').notNull(),
+    contentType: text('content_type').notNull(),
+    size: integer('size').notNull(),
+    data: blob('data', { mode: 'buffer' }).notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [index('held_attachments_message_idx').on(table.messageId)],
 )
 
 /**

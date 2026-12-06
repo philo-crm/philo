@@ -255,6 +255,22 @@ describe('LeadDetail', () => {
     expect(screen.getByText(/failed DMARC/)).toBeDefined()
   })
 
+  it('imports a .eml onto the thread with its own sender (roadmap 5.5)', async () => {
+    const api = installFakeApi({ leads: [applicant()] })
+    renderDetail()
+    const input = (await screen.findByLabelText(/Import an email/)) as HTMLInputElement
+    const file = new File(['From: Dana <lead5@example.com>\r\nSubject: My availability\r\n\r\nFree all week.'], 'mail.eml', {
+      type: 'message/rfc822',
+    })
+    fireEvent.change(input, { target: { files: [file] } })
+
+    expect(await screen.findByText('Imported an email.')).toBeDefined()
+    expect(api.messages[0]).toMatchObject({ kind: 'imported', direction: 'in', subject: 'My availability' })
+    fireEvent.click(await screen.findByRole('button', { name: /My availability/ }))
+    expect(screen.getByText(/Imported · from lead5@example\.com/)).toBeDefined()
+    expect(screen.getByText('Free all week.')).toBeDefined()
+  })
+
   it('holds an email for approval where the funnel asks, and approving sends it (ADR-0019)', async () => {
     const api = installFakeApi({ leads: [applicant()] })
     api.funnels[0]!.approval = 'everyone'

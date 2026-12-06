@@ -1,6 +1,7 @@
-import { and, desc, eq, isNull, lt } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
-import { leadEvents, leadMessages, leads } from '../db/schema.ts'
+import { heldAttachments, leadEvents, leadMessages, leads } from '../db/schema.ts'
+import { addAttachment, type AttachmentQuota } from '../leads/attachments.ts'
 import { MAX_MESSAGE_PAGE, toRecord, type MessageRecord } from '../messages/service.ts'
 import { err, ok, type Result } from '../result.ts'
 
@@ -9,9 +10,56 @@ import { err, ok, type Result } from '../result.ts'
  * assigns a message to a lead or discards it. Assigning teaches nothing.
  */
 
+export interface HeldAttachment {
+  id: number
+  filename: string
+  contentType: string
+  size: number
+}
+
 export interface UnmatchedMessage extends MessageRecord {
   /** Leads whose email is the sender's — a suggestion, never applied by Philo. */
   suggestedLeadIds: number[]
+  /** Files kept with the message; they become lead attachments on assignment (5.5). */
+  attachments: HeldAttachment[]
+}
+
+export interface HeldFile {
+  filename: string
+  contentType: string
+  data: Buffer
+}
+
+function heldOf(db: Db, messageIds: number[]): Map<number, HeldAttachment[]> {
+  const byMessage = new Map<number, HeldAttachment[]>()
+  if (messageIds.length === 0) return byMessage
+  const rows = db
+    .select({
+      id: heldAttachments.id,
+      messageId: heldAttachments.messageId,
+      filename: heldAttachments.filename,
+      contentType: heldAttachments.contentType,
+      size: heldAttachments.size,
+    })
+    .from(heldAttachments)
+    .where(inArray(heldAttachments.messageId, messageIds))
+    .orderBy(asc(heldAttachments.id))
+    .all()
+  for (const { messageId, ...file } of rows) {
+    byMessage.set(messageId, [...(byMessage.get(messageId) ?? []), file])
+  }
+  return byMessage
+}
+
+/** A held file's bytes, for a person deciding where the message belongs. */
+export function getHeldAttachment(db: Db, messageId: number, attachmentId: number): HeldFile | undefined {
+  const [row] = db
+    .select({ filename: heldAttachments.filename, contentType: heldAttachments.contentType, data: heldAttachments.data })
+    .from(heldAttachments)
+    .where(and(eq(heldAttachments.id, attachmentId), eq(heldAttachments.messageId, messageId)))
+    .limit(1)
+    .all()
+  return row
 }
 
 export interface UnmatchedPage {
@@ -52,8 +100,13 @@ export function listUnmatched(db: Db, query: { limit?: unknown; before?: unknown
     .limit(limit + 1)
     .all()
   const page = rows.slice(0, limit)
+  const held = heldOf(db, page.map((row) => row.id))
   return ok({
-    messages: page.map((row) => ({ ...toRecord(row), suggestedLeadIds: suggestions(db, row.fromAddr) })),
+    messages: page.map((row) => ({
+      ...toRecord(row),
+      suggestedLeadIds: suggestions(db, row.fromAddr),
+      attachments: held.get(row.id) ?? [],
+    })),
     nextBefore: rows.length > limit ? page[page.length - 1]!.id : null,
   })
 }
@@ -61,17 +114,19 @@ export function listUnmatched(db: Db, query: { limit?: unknown; before?: unknown
 /**
  * Files a queued message on a lead, as if it had arrived with the token: its
  * event is written and the lead's `last_reply_at` moves, both by the
- * assigner's hand.
+ * assigner's hand. Held attachments then become lead attachments under the
+ * usual limits; one that no longer fits is named in the message.
  */
 export function assignUnmatched(
   db: Db,
   messageId: number,
   rawLeadId: unknown,
   actor: string,
+  quota: AttachmentQuota,
 ): Result<MessageRecord, QueueError> {
   const leadId = typeof rawLeadId === 'number' ? rawLeadId : Number.NaN
   if (!Number.isSafeInteger(leadId) || leadId < 1) return err('invalid_lead')
-  return db.transaction((tx) => {
+  const assigned = db.transaction((tx) => {
     const [row] = tx
       .select()
       .from(leadMessages)
@@ -107,8 +162,26 @@ export function assignUnmatched(
     if (!row.auto && (lead.lastReplyAt === null || lead.lastReplyAt < sentAt)) {
       tx.update(leads).set({ lastReplyAt: sentAt }).where(eq(leads.id, leadId)).run()
     }
-    return ok(toRecord(updated!))
+    // Out of the held table in the same write, so they stop counting there
+    // before they are counted on the lead.
+    const files = tx
+      .select({ filename: heldAttachments.filename, contentType: heldAttachments.contentType, data: heldAttachments.data })
+      .from(heldAttachments)
+      .where(eq(heldAttachments.messageId, messageId))
+      .orderBy(asc(heldAttachments.id))
+      .all()
+    tx.delete(heldAttachments).where(eq(heldAttachments.messageId, messageId)).run()
+    return ok({ row: updated!, files })
   })
+  if (!assigned.ok) return assigned
+  const { row, files } = assigned.value
+  const dropped = files
+    .filter((file) => !addAttachment(db, leadId, { filename: file.filename, contentType: file.contentType, data: file.data }, actor, quota).ok)
+    .map((file) => file.filename)
+  if (dropped.length === 0) return ok(toRecord(row))
+  const bodyText = `${row.bodyText}\n\n[Philo did not keep ${dropped.length === 1 ? 'an attachment' : `${dropped.length} attachments`} (over the size or storage limit): ${dropped.join(', ')}]`
+  db.update(leadMessages).set({ bodyText }).where(eq(leadMessages.id, messageId)).run()
+  return ok(toRecord({ ...row, bodyText }))
 }
 
 /** Gone for good. Only a queued message: one on a lead goes with the lead. */

@@ -658,6 +658,25 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
   )
 
   server.registerTool(
+    'import_email',
+    {
+      title: 'Import an email onto a lead',
+      description:
+        "Files an existing email on the lead's thread from its raw source (the text of a .eml file: headers, a " +
+        'blank line, then the body). It keeps its own date, and its direction follows its sender: from one of ' +
+        "the business's addresses it is outbound and counts as contact, otherwise inbound and counts as a " +
+        'reply. A forward from the business is split into the messages it carries. Nothing is sent. The same ' +
+        'message imported twice is stored once (see duplicates).',
+      inputSchema: {
+        leadId: LEAD_ID,
+        eml: z.string().min(1).max(MAX_ATTACHMENT_BYTES).describe('The raw RFC 5322 message.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    ({ leadId, eml }) => call(null, () => philo.leads.importEmail(leadId, eml)),
+  )
+
+  server.registerTool(
     'list_unmatched_messages',
     {
       title: 'List emails waiting to be filed',

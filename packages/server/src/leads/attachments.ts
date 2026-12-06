@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
-import { leadAttachmentBlobs, leadAttachments, leadEvents, leads } from '../db/schema.ts'
+import { heldAttachments, leadAttachmentBlobs, leadAttachments, leadEvents, leads } from '../db/schema.ts'
 import { err, ok, type Result } from '../result.ts'
 import { getLead, type LeadDetail } from './service.ts'
 
@@ -40,8 +40,11 @@ export type AttachmentError =
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
-/** Bytes stored on the lead and on the instance, from the metadata rows. */
-function storedBytes(db: Db | Tx, leadId: number): { lead: number; total: number } {
+/**
+ * Bytes stored on the lead and on the instance, from the metadata rows. The
+ * instance total includes attachments held for review-queue mail (`held`).
+ */
+export function storedBytes(db: Db | Tx, leadId: number): { lead: number; total: number; held: number } {
   const [row] = db
     .select({
       lead: sql<number>`coalesce(sum(case when ${leadAttachments.leadId} = ${leadId} then ${leadAttachments.size} end), 0)`,
@@ -49,7 +52,12 @@ function storedBytes(db: Db | Tx, leadId: number): { lead: number; total: number
     })
     .from(leadAttachments)
     .all()
-  return { lead: row?.lead ?? 0, total: row?.total ?? 0 }
+  const [held] = db
+    .select({ bytes: sql<number>`coalesce(sum(${heldAttachments.size}), 0)` })
+    .from(heldAttachments)
+    .all()
+  const heldBytes = held?.bytes ?? 0
+  return { lead: row?.lead ?? 0, total: (row?.total ?? 0) + heldBytes, held: heldBytes }
 }
 
 /**
@@ -81,7 +89,7 @@ export interface AttachmentFile {
  * browser sends a bare name, but a script might send a path — and control
  * characters are refused, since the name ends up in a response header.
  */
-function cleanFilename(raw: unknown): string | undefined {
+export function cleanFilename(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const name = (raw.split(/[/\\]/).pop() ?? '').trim()
   if (name.length === 0 || name.length > MAX_ATTACHMENT_FILENAME_LENGTH) return undefined
@@ -94,7 +102,7 @@ function cleanFilename(raw: unknown): string | undefined {
  * rendered inline, so a wrong type costs the reader a file association, not
  * safety — refusing the upload over it would cost them the file.
  */
-function cleanContentType(raw: unknown): string {
+export function cleanContentType(raw: unknown): string {
   if (typeof raw !== 'string') return FALLBACK_CONTENT_TYPE
   const type = (raw.split(';')[0] ?? '').trim().toLowerCase()
   return type.length <= 127 && CONTENT_TYPE.test(type) ? type : FALLBACK_CONTENT_TYPE

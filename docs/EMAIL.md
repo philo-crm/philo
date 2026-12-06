@@ -176,10 +176,33 @@ email to a lead goes out with that lead's own reply address, and:
   sent waits under **Email** in the top bar, where anyone can file it on a
   lead or discard it (agents: `list_unmatched_messages`, `assign_message`,
   `discard_message`). Philo suggests leads with the sender's address but never files
-  on a guess. Queued mail is deleted after 30 days. Its attachments are not
-  kept yet.
+  on a guess. Queued mail is deleted after 30 days. Its attachments are kept
+  with it (up to one lead's storage allowance for the whole queue) and become
+  the lead's attachments when you file it.
 - **Mail that fails DMARC** (the sender's domain does not vouch for it) is
   still filed, with a warning on the message.
+
+### Bringing in mail from your own inbox
+
+An email thread that started in your own mailbox can join the lead's thread
+two ways:
+
+- **Forward it** to the lead's reply address (`<token>@<reply domain>`, the
+  Reply-To on any email Philo sent the lead). When the forward comes from one
+  of the business's addresses (a user's email, or the From or Reply-to address
+  in the email settings or a funnel), Philo splits it into the messages it
+  carries, using the "Forwarded message" or "Original Message" headers Gmail,
+  Apple Mail, Outlook and Thunderbird write. Each keeps its own sender and
+  date: yours count as contact, the lead's as replies. What you wrote above
+  the forwarded part becomes a note. A forward Philo cannot split is kept
+  whole and moves no clock. Forwarding the same thread twice adds nothing.
+- **Upload a .eml** (saved from your mail client) on the lead's Email panel
+  (agents: `import_email`). It keeps its own date and direction the same way,
+  and its attachments become the lead's.
+
+A forward that fails DMARC is treated as an ordinary reply, so nobody can
+pass mail off as the business's by faking a From address. A message forwarded
+as an attachment is read as part of the forward's text.
 
 The lead list shows each lead's **Last reply**, can sort by it, and can filter
 to leads with no reply in 48 hours or 7 days. Set the reply domain under

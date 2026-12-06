@@ -45,6 +45,27 @@ describe('Unfiled email (ADR-0019 review queue)', () => {
     expect(api.messages[0]).toMatchObject({ leadId: 7, status: 'received' })
   })
 
+  it('lists attachments held with a queued email and downloads one (roadmap 5.5)', async () => {
+    const api = installFakeApi({ messages: [queued(1, 'someone@example.com', 'My resume')] })
+    api.heldAttachments.push({ id: 3, messageId: 1, filename: 'resume.pdf', contentType: 'application/pdf', size: 2048, data: new Blob(['pdf']) })
+    render(<UnfiledEmail onSessionExpired={vi.fn()} />)
+    expect(await screen.findByText(/added to the lead when you file this/)).toBeDefined()
+
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:fake')
+    // A subclass, so unstubGlobals puts the real URL back untouched.
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static override createObjectURL = createObjectURL
+        static override revokeObjectURL = vi.fn()
+      },
+    )
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    fireEvent.click(screen.getByRole('button', { name: 'resume.pdf' }))
+    await waitFor(() => expect(click).toHaveBeenCalled())
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('resume.pdf')
+  })
+
   it('discards only after a second click', async () => {
     const api = installFakeApi({ messages: [queued(1, 'someone@example.com', 'Newsletter')] })
     render(<UnfiledEmail onSessionExpired={vi.fn()} />)

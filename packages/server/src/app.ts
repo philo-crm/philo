@@ -59,7 +59,7 @@ const INTAKE_PREFIX = '/api/intake'
  */
 const MAX_BODY_BYTES = 64 * 1024
 
-const ATTACHMENT_UPLOAD_PATH = new RegExp(`^${API_PREFIX}/leads/\\d+/attachments$`)
+const ATTACHMENT_UPLOAD_PATH = new RegExp(`^${API_PREFIX}/leads/\\d+/(attachments|messages/import)$`)
 
 function isAttachmentUpload(c: Context): boolean {
   return c.req.method === 'POST' && ATTACHMENT_UPLOAD_PATH.test(c.req.path)
@@ -104,8 +104,10 @@ export const USER_API_ROUTES: readonly RouteKey[] = [
   ['GET', `${API_PREFIX}/leads/:id/stage-email/:stageId`],
   ['GET', `${API_PREFIX}/leads/:id/messages`],
   ['POST', `${API_PREFIX}/leads/:id/messages`],
+  ['POST', `${API_PREFIX}/leads/:id/messages/import`],
   ['GET', `${API_PREFIX}/messages/unmatched`],
   ['POST', `${API_PREFIX}/messages/:id/assign`],
+  ['GET', `${API_PREFIX}/messages/:id/attachments/:attachmentId`],
   ['DELETE', `${API_PREFIX}/messages/:id`],
   ['GET', `${API_PREFIX}/messages/drafts`],
   ['PATCH', `${API_PREFIX}/messages/:id`],
@@ -357,6 +359,7 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
       db: options.db,
       changes,
       messages: { db: options.db, createSender: options.createEmailSender, retry: options.emailRetry },
+      attachmentQuota: options.attachmentQuota ?? DEFAULT_ATTACHMENT_QUOTA,
     }),
   )
   app.route(`${API_PREFIX}/users`, createUserRoutes(people))

@@ -36,7 +36,7 @@ export const MAX_MESSAGE_PAGE = 100
 /** How often queued sends are looked at again. */
 export const MESSAGE_SWEEP_MS = 60_000
 
-export type MessageKind = 'composed' | 'stage_email' | 'reply'
+export type MessageKind = 'composed' | 'stage_email' | 'reply' | 'imported'
 export type MessageStatus = 'draft' | 'queued' | 'sent' | 'failed' | 'received' | 'unmatched'
 
 export interface MessageRecord {

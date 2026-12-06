@@ -159,16 +159,21 @@ Full rationale for the generality decision:
   ([ADR-0019](adr/0019-two-way-email.md)): `id`, `lead_id` (cascades; null
   while an inbound message waits in the review queue), `direction` (`out` |
   `in`), `status` (`draft` | `queued` | `sent` | `failed` | `received` | `unmatched`),
-  `kind` (`composed` | `stage_email` | `reply`), `from_addr`, `to_addr`,
+  `kind` (`composed` | `stage_email` | `reply` | `imported`), `from_addr`, `to_addr`,
   `subject`, `body_text`, `body_html` (outbound template HTML only; inbound
   HTML is never kept), `message_id` (unique: ours, or the sender's, so a
   redelivery is not filed twice), `in_reply_to`, `auto` (an auto-reply or
-  bulk mail), `flags` (JSON list: `unverified`), `attempts`,
+  bulk mail), `flags` (JSON list: `unverified`, `unsplit`), `attempts`,
   `next_attempt_at`, `last_error`, `actor`, `approved_by` and `approved_at`
   (who approved a draft), `created_at`, `sent_at`. It is also the outbound queue: a send is a row
   first and an SMTP call second, so retries survive a restart. No funnel
   column, because a lead can change funnels; the sender comes from the
   lead's funnel at queue time.
+- **`held_attachments`** — files on review-queue mail (5.5): `id`,
+  `message_id` (cascades from `lead_messages`), `filename`, `content_type`,
+  `size`, `data`, `created_at`. They count toward the instance's attachment
+  total, the queue as a whole holds at most one lead's allowance, and
+  assigning the message turns them into lead attachments.
 - **`pipelines`** — a **funnel**: one per intake flow
   ([ADR-0009](adr/0009-multiple-funnels.md)). Seeded with one Default row;
   more are created in settings, each born with the default stages, both
@@ -487,8 +492,21 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   attachments become lead attachments under ADR-0008's limits. DMARC
   failures are filed with an `unverified` flag. The review queue
   (`GET /messages/unmatched`, `POST /messages/{id}/assign`,
-  `DELETE /messages/{id}`, any user) keeps mail 30 days; its attachments are
-  not kept yet.
+  `DELETE /messages/{id}`, any user) keeps mail 30 days, with its
+  attachments in `held_attachments` until it is assigned
+  (`GET /messages/{id}/attachments/{attachmentId}` downloads one).
+  **Importing (5.5):** mail to a token from one of the business's addresses
+  (users' emails, the settings' From and Reply-to, funnels' reply-to), and
+  not failing DMARC, is a forward: `inbound/forward.ts` splits it at
+  Gmail/Apple/Outlook/Thunderbird markers into `imported` messages with their
+  own author and date, outbound when the author is the business's. Their
+  events are dated when the mail happened; outbound moves `last_contact_at`,
+  inbound `last_reply_at`, only for dates after the lead's creation. Parts
+  without a Message-ID get a stable synthetic one, so a second forward is a
+  duplicate. The forwarder's own text becomes a note; an unsplittable forward
+  is one inbound `imported` message flagged `unsplit` that moves no clock.
+  `POST /leads/{id}/messages/import` takes a raw .eml (attachment upload
+  limits) through the same path.
 - **Templates live in the DB**, editable in the UI and via MCP. Engine:
   **Handlebars** (HTML-escaping by default). Variables: `{{lead.name}}`,
   `{{lead.email}}`, `{{lead.phone}}`, `{{lead.source}}`,
@@ -687,7 +705,8 @@ MVP tool set:
   `move_lead_stage` (`send_email` sends the stage's email, never by
   default), `preview_stage_email`, `get_lead_thread` and `send_message`
   (the lead's emails both ways, ADR-0019), `list_unmatched_messages`,
-  `assign_message` and `discard_message` (the review queue), `draft_message`,
+  `assign_message` and `discard_message` (the review queue), `import_email`
+  (a .eml onto the thread, 5.5), `draft_message`,
   `update_draft` and `discard_draft` (approve before send; no approve tool),
   `add_lead_note` (optionally a contact, optionally
   backdated), `delete_lead` (`destructiveHint`,

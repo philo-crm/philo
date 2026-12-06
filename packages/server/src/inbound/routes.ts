@@ -13,7 +13,9 @@ import {
   type MessageDeps,
   type MessageError,
 } from '../messages/service.ts'
-import { assignUnmatched, discardUnmatched, listUnmatched, type QueueError } from './queue.ts'
+import type { AttachmentQuota } from '../leads/attachments.ts'
+import { contentDisposition } from '../leads/routes.ts'
+import { assignUnmatched, discardUnmatched, getHeldAttachment, listUnmatched, type QueueError } from './queue.ts'
 
 /**
  * Mail waiting on a person — ADR-0019: the review queue of unmatched inbound
@@ -24,6 +26,7 @@ export interface MessageQueueRoutesDeps {
   db: Db
   changes: ChangeFeed
   messages: MessageDeps
+  attachmentQuota: AttachmentQuota
 }
 
 const DRAFT_STATUS: Partial<Record<MessageError, ContentfulStatusCode>> = {
@@ -62,10 +65,24 @@ export function createMessageQueueRoutes(deps: MessageQueueRoutesDeps): Hono<Aut
     if (id === undefined) return c.json({ error: 'message_not_found' }, 404)
     const body = await readJsonBody(c)
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
-    const result = assignUnmatched(deps.db, id, body['leadId'], actorOf(c))
+    const result = assignUnmatched(deps.db, id, body['leadId'], actorOf(c), deps.attachmentQuota)
     if (!result.ok) return c.json({ error: result.error }, STATUS[result.error])
     if (result.value.leadId !== null) deps.changes.publishLead(deps.db, 'lead.updated', result.value.leadId, actorOf(c))
     return c.json({ message: result.value })
+  })
+
+  /** A file held with a queued message. Always a download, as lead attachments are. */
+  routes.get('/:id/attachments/:attachmentId', (c) => {
+    const id = parseId(c.req.param('id'))
+    const attachmentId = parseId(c.req.param('attachmentId'))
+    const file = id === undefined || attachmentId === undefined ? undefined : getHeldAttachment(deps.db, id, attachmentId)
+    if (file === undefined) return c.json({ error: 'attachment_not_found' }, 404)
+    return c.body(new Uint8Array(file.data), 200, {
+      'Content-Type': file.contentType,
+      'Content-Disposition': contentDisposition(file.filename),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'",
+    })
   })
 
   routes.get('/drafts', (c) => {

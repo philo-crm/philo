@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
   apiErrorMessage,
   approveDraft,
   discardMessage,
   fetchLeadMessages,
+  importLeadEmail,
   updateDraft,
   sendLeadMessage,
   MAX_MESSAGE_BODY_LENGTH,
@@ -65,6 +66,31 @@ export function LeadMessagesPanel({ leadId, email, version, currentUserId, peopl
     const timer = setTimeout(refresh, RECHECK_MS)
     return () => clearTimeout(timer)
   }, [pending, data, refresh])
+
+  /** A .eml from the person's mail client, filed with its own date — roadmap 5.5. */
+  async function handleImport(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    if (file === undefined || busy) return
+    setBusy(true)
+    setError(undefined)
+    setNotice(undefined)
+    try {
+      const result = await importLeadEmail(leadId, file)
+      const count = result.messages.length
+      setNotice(
+        count === 0
+          ? 'That email is already on this lead.'
+          : `Imported ${count === 1 ? 'an email' : `${count} emails`}${result.dropped.length > 0 ? `; ${result.dropped.length} attachment(s) did not fit` : ''}.`,
+      )
+      refresh()
+    } catch (caught) {
+      setError(caught)
+    } finally {
+      input.value = ''
+      setBusy(false)
+    }
+  }
 
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -133,6 +159,25 @@ export function LeadMessagesPanel({ leadId, email, version, currentUserId, peopl
         </form>
       )}
 
+      <label className="field import-email">
+        <span className="field-label">Import an email (.eml)</span>
+        <input type="file" accept=".eml,message/rfc822" disabled={busy} onChange={(event) => void handleImport(event)} />
+        <span className="hint">
+          Save an email from your mail client as a file and add it here, or forward it to this lead&apos;s reply
+          address. It keeps its own date.
+        </span>
+      </label>
+      {email === null && error !== undefined && (
+        <p className="notice notice-error" role="alert">
+          {apiErrorMessage(error)}
+        </p>
+      )}
+      {email === null && notice !== undefined && (
+        <p className="notice notice-ok" role="status">
+          {notice}
+        </p>
+      )}
+
       {thread.error !== undefined && thread.data === undefined ? (
         <p className="notice notice-error" role="alert">
           {apiErrorMessage(thread.error)}
@@ -151,15 +196,23 @@ export function LeadMessagesPanel({ leadId, email, version, currentUserId, peopl
               >
                 <span className="message-subject">{message.subject === '' ? '(no subject)' : message.subject}</span>
                 <span className="muted">
-                  {message.direction === 'in'
-                    ? `${message.auto ? 'Automatic reply' : 'Reply'} from ${message.from}`
-                    : `${STATUS_LABELS[message.status]} · ${actorLabel(message.actor, currentUserId, people)}`}{' '}
+                  {message.kind === 'imported'
+                    ? `Imported · ${message.direction === 'in' ? 'from' : 'sent by'} ${message.from || 'unknown sender'}`
+                    : message.direction === 'in'
+                      ? `${message.auto ? 'Automatic reply' : 'Reply'} from ${message.from}`
+                      : `${STATUS_LABELS[message.status]} · ${actorLabel(message.actor, currentUserId, people)}`}{' '}
                   · {formatDateTime(message.sentAt ?? message.createdAt)}
                 </span>
               </button>
               {message.flags.includes('unverified') && (
                 <p className="notice notice-warn">
                   The sender's domain did not vouch for this email (it failed DMARC), so it may not be from who it says.
+                </p>
+              )}
+              {message.flags.includes('unsplit') && (
+                <p className="hint">
+                  Forwarded to Philo, but its messages could not be told apart, so it is kept whole and does not move
+                  the lead&apos;s contact or reply times.
                 </p>
               )}
               {message.status === 'failed' && message.lastError !== null && (

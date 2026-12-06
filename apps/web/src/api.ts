@@ -56,6 +56,7 @@ import {
   type LeadMessage,
   type LeadMessagePage,
   type UnmatchedMessagePage,
+  type EmailImportResult,
   type StageEmailPreview,
   type StageEmailSkip,
   type StageMove,
@@ -122,6 +123,8 @@ export type {
   LeadMessagePage,
   UnmatchedMessage,
   UnmatchedMessagePage,
+  EmailImportResult,
+  HeldAttachment,
   StageEmailPreview,
   StageEmailSkip,
   StageMove,
@@ -344,6 +347,16 @@ export function fetchLeadMessages(id: number, signal?: AbortSignal, before?: num
 /** Writes to the lead. Answers with the message as queued; it is sent right after. */
 export function sendLeadMessage(id: number, message: { subject: string; body: string }): Promise<LeadMessage> {
   return philo.leads.sendMessage(id, message)
+}
+
+/** Files a .eml on the lead as imported mail — roadmap 5.5. */
+export function importLeadEmail(id: number, file: File): Promise<EmailImportResult> {
+  return philo.leads.importEmail(id, file)
+}
+
+/** A file held with a review-queue message until it is filed. */
+export function downloadHeldAttachment(messageId: number, attachmentId: number): Promise<Blob> {
+  return philo.messages.downloadAttachment(messageId, attachmentId)
 }
 
 /** The review queue: inbound mail that named no lead — ADR-0019. */

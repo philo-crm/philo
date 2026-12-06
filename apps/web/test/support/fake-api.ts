@@ -1,6 +1,7 @@
 import { pkceChallenge, type Account, type Person, type WebConfig } from '@philo/sdk'
 import { vi } from 'vitest'
 import type {
+  HeldAttachment,
   ApiKeyRecord,
   ChangeEvent,
   ChecklistEntry,
@@ -98,6 +99,8 @@ export interface FakeApi {
   stageEmailsSent: { leadId: number; stageId: number; to: string }[]
   /** Rows in `lead_messages` — ADR-0019. Composed ones are stored as already sent. */
   messages: LeadMessage[]
+  /** Rows in `held_attachments`: files kept with review-queue mail (5.5). */
+  heldAttachments: (HeldAttachment & { messageId: number; data: Blob })[]
   /** Rows in `api_keys`, as the server would hold them — no secret among them. */
   apiKeys: ApiKeyRecord[]
   /**
@@ -1586,6 +1589,45 @@ function handle(
   const attachmentAnswer = handleAttachments(api, method, path, query, body)
   if (attachmentAnswer !== undefined) return attachmentAnswer
 
+  const heldFile = /^\/api\/v1\/messages\/(\d+)\/attachments\/(\d+)$/.exec(path)
+  if (heldFile !== null && method === 'GET') {
+    const file = api.heldAttachments.find((row) => row.messageId === Number(heldFile[1]) && row.id === Number(heldFile[2]))
+    return file === undefined ? jsonResponse(404, { error: 'attachment_not_found' }) : new Response(file.data, { status: 200 })
+  }
+  const imported = /^\/api\/v1\/leads\/(\d+)\/messages\/import$/.exec(path)
+  if (imported !== null && method === 'POST') {
+    const owner = api.leads.find((row) => row.id === Number(imported[1]))
+    if (owner === undefined) return jsonResponse(404, { error: 'not_found' })
+    return (body as Blob).text().then((raw) => {
+      const emlHeader = (name: string) => new RegExp(`^${name}:\\s*(.*)$`, 'im').exec(raw)?.[1]?.trim() ?? ''
+      const from = emlHeader('From').replace(/^.*<([^>]+)>.*$/, '$1').toLowerCase()
+      if (from === '') return jsonResponse(400, { error: 'invalid_email' })
+      const at = new Date().toISOString()
+      const message: LeadMessage = {
+        id: api.messages.length + 1,
+        leadId: owner.id,
+        direction: from === owner.email ? 'in' : 'out',
+        status: from === owner.email ? 'received' : 'sent',
+        kind: 'imported',
+        from,
+        to: '',
+        subject: emlHeader('Subject'),
+        bodyText: raw.split(/\r?\n\r?\n/).slice(1).join('\n\n').trim(),
+        bodyHtml: null,
+        attempts: 0,
+        lastError: null,
+        auto: false,
+        flags: [],
+        actor: `user:${TEST_USER.id}`,
+        approvedBy: null,
+        approvedAt: null,
+        createdAt: at,
+        sentAt: at,
+      }
+      api.messages.push(message)
+      return jsonResponse(201, { messages: [message], duplicates: 0, dropped: [] })
+    })
+  }
   if (path === '/api/v1/messages/unmatched' && method === 'GET') {
     const messages = api.messages
       .filter((message) => message.status === 'unmatched')
@@ -1593,6 +1635,9 @@ function handle(
       .map((message) => ({
         ...message,
         suggestedLeadIds: api.leads.filter((lead) => lead.email === message.from).map((lead) => lead.id),
+        attachments: api.heldAttachments
+          .filter((file) => file.messageId === message.id)
+          .map((file) => ({ id: file.id, filename: file.filename, contentType: file.contentType, size: file.size })),
       }))
     return jsonResponse(200, { messages, nextBefore: null })
   }
@@ -1930,6 +1975,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     templateEmailsSent: [],
     stageEmailsSent: [],
     messages: [],
+    heldAttachments: [],
     apiKeys: TEST_API_KEYS,
     apiKeySecrets: [],
     vapidPublicKey: TEST_VAPID_PUBLIC_KEY,

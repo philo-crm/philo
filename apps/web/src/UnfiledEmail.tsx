@@ -3,11 +3,13 @@ import {
   apiErrorMessage,
   assignMessage,
   discardMessage,
+  downloadHeldAttachment,
   fetchDrafts,
   fetchUnmatchedMessages,
   type UnmatchedMessage,
 } from './api.ts'
-import { formatDateTime } from './format.ts'
+import { formatBytes, formatDateTime } from './format.ts'
+import { saveBlob } from './saveBlob.ts'
 import { DraftControls } from './LeadMessages.tsx'
 import { Link } from './router.tsx'
 import { useResource, useSessionGuard } from './useResource.ts'
@@ -127,6 +129,30 @@ function UnfiledItem({ message, onDone, onError }: UnfiledItemProps) {
         </p>
       )}
       <p className="message-body">{message.bodyText}</p>
+      {message.attachments.length > 0 && (
+        <div className="held-attachments">
+          <p className="muted">Attachments, added to the lead when you file this:</p>
+          <ul>
+            {message.attachments.map((file) => (
+              <li key={file.id}>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() =>
+                    void downloadHeldAttachment(message.id, file.id).then(
+                      (blob) => saveBlob(blob, file.filename),
+                      onError,
+                    )
+                  }
+                >
+                  {file.filename}
+                </button>{' '}
+                <span className="muted">({formatBytes(file.size)})</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {message.suggestedLeadIds.length > 0 && (
         <p className="muted">
           Leads with this sender's address:{' '}

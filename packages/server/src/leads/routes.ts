@@ -1,5 +1,9 @@
 import { planStageEmail, previewStageEmail, queueStageEmail, type StageEmailOutcome } from '../email/stage.ts'
-import { composeMessage, listMessages, sendMessage, type MessageDeps, type MessageError } from '../messages/service.ts'
+import { composeMessage, listMessages, sendMessage, toRecord, type MessageDeps, type MessageError } from '../messages/service.ts'
+import { importToLead, planImport, insiderAddresses } from '../inbound/import.ts'
+import { parseMail } from '../inbound/receiver.ts'
+import { leadMessages } from '../db/schema.ts'
+import { inArray } from 'drizzle-orm'
 import { Hono, type Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { actorOf, type AuthEnv } from '../auth/middleware.ts'
@@ -135,7 +139,7 @@ function fail(c: Context, error: LeadError, key?: string) {
  * `attachment` with an ASCII fallback name and the real one in RFC 5987 form,
  * so a non-ASCII filename survives without a raw byte ever entering the header.
  */
-function contentDisposition(filename: string): string {
+export function contentDisposition(filename: string): string {
   const fallback = filename.replace(/[^\x20-\x7e]|["\\]/g, '_')
   const encoded = encodeURIComponent(filename).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`
@@ -552,6 +556,63 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     if (!result.ok) return c.json({ error: result.error }, MESSAGE_STATUS[result.error])
     if (result.value.status === 'queued') void sendMessage(deps.messages, result.value.id)
     return c.json({ message: result.value }, 201)
+  })
+
+  /**
+   * A .eml file, as the raw body: filed on the lead as imported mail — 5.5.
+   * Its own dates and direction stand; a forward from one of the business's
+   * addresses is split as a forward to the lead's address would be. Limits
+   * are the attachment upload's, which app.ts applies here too.
+   */
+  routes.post('/:id/messages/import', async (c) => {
+    const id = parseId(c.req.param('id'))
+    if (id === undefined) {
+      discardUnreadBody(c)
+      return c.json({ error: 'invalid_request' }, 400)
+    }
+    const declared = declaredLength(c)
+    if (declared !== undefined && declared > MAX_ATTACHMENT_BYTES) {
+      discardUnreadBody(c)
+      return c.json({ error: 'email_too_large' }, 413)
+    }
+    if (findLead(deps.db, id) === undefined) {
+      discardUnreadBody(c)
+      return fail(c, 'not_found')
+    }
+    if (!deps.attachmentUploads.tryAcquire()) {
+      discardUnreadBody(c)
+      return c.json({ error: 'attachment_upload_busy' }, 429)
+    }
+    try {
+      const raw = await readCapped(c.req.raw.body, MAX_ATTACHMENT_BYTES)
+      if (raw === undefined) return c.json({ error: 'email_too_large' }, 413)
+      let mail
+      try {
+        mail = await parseMail(Buffer.from(raw), [], '', undefined)
+      } catch {
+        return c.json({ error: 'invalid_email' }, 400)
+      }
+      if (mail.from === '' && mail.text.trim() === '' && mail.attachments.length === 0) {
+        return c.json({ error: 'invalid_email' }, 400)
+      }
+      const insiders = insiderAddresses(deps.db)
+      const outcome = importToLead(deps.db, id, planImport(mail, 'upload', insiders), deps.attachmentQuota, {
+        actor: actorOf(c),
+        insiders,
+      })
+      if (outcome === undefined) return fail(c, 'not_found')
+      const rows =
+        outcome.ids.length === 0
+          ? []
+          : deps.db.select().from(leadMessages).where(inArray(leadMessages.id, outcome.ids)).all()
+      if (outcome.ids.length > 0) deps.changes.publishLead(deps.db, 'lead.updated', id, actorOf(c))
+      return c.json(
+        { messages: rows.map(toRecord), duplicates: outcome.duplicates, dropped: outcome.dropped },
+        outcome.ids.length > 0 ? 201 : 200,
+      )
+    } finally {
+      deps.attachmentUploads.release()
+    }
   })
 
   /** What moving into a stage would offer to send this lead, for the mover to read first. */

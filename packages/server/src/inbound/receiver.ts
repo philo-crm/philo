@@ -134,6 +134,22 @@ export function toInboundMail(parsed: ParsedMail, recipients: string[], replyDom
   }
 }
 
+const PARSE_OPTIONS = { skipHtmlToText: true, skipTextLinks: true } as const
+
+/**
+ * Parses raw mail. mailparser reads a message attached whole
+ * (`message/rfc822`) into the outer one's text and attachments, so a
+ * forward-as-attachment arrives as one message. Throws when it does not parse.
+ */
+export async function parseMail(
+  raw: Buffer,
+  recipients: string[],
+  replyDomain: string,
+  envelopeFrom: string | undefined,
+): Promise<InboundMail> {
+  return toInboundMail(await simpleParser(raw, PARSE_OPTIONS), recipients, replyDomain, envelopeFrom)
+}
+
 /**
  * The message, up to the size limit. smtp-server keeps streaming past SIZE
  * and only marks the stream, so what is over is read and thrown away: the
@@ -225,16 +241,15 @@ export async function startReceiver(options: ReceiverOptions): Promise<RunningRe
       void (async () => {
         const message = await readAll(stream)
         if (stream.sizeExceeded) throw smtpError(552, '5.3.4 Message too big')
-        let parsed: ParsedMail
-        try {
-          parsed = await simpleParser(message, { skipHtmlToText: true, skipTextLinks: true })
-        } catch {
-          throw smtpError(550, '5.6.0 Message could not be read')
-        }
         const replyDomain = readEmailSettings(db).replyDomain
         const recipients = session.envelope.rcptTo.map((rcpt) => rcpt.address.toLowerCase())
         const envelopeFrom = session.envelope.mailFrom === false ? undefined : session.envelope.mailFrom.address
-        const mail = toInboundMail(parsed, recipients, replyDomain, envelopeFrom)
+        let mail: InboundMail
+        try {
+          mail = await parseMail(message, recipients, replyDomain, envelopeFrom)
+        } catch {
+          throw smtpError(550, '5.6.0 Message could not be read')
+        }
         mail.unverified = await checkDmarc(message, {
           ip: session.remoteAddress,
           helo: session.hostNameAppearsAs,

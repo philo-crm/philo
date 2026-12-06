@@ -1,7 +1,14 @@
 import { and, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
-import { leadEvents, leadMessages, leads } from '../db/schema.ts'
-import { addAttachment, type AttachmentQuota } from '../leads/attachments.ts'
+import { heldAttachments, leadEvents, leadMessages, leads } from '../db/schema.ts'
+import { addAttachment, cleanContentType, cleanFilename, MAX_ATTACHMENT_BYTES, storedBytes, type AttachmentQuota } from '../leads/attachments.ts'
+import { importToLead, insiderAddresses, planImport } from './import.ts'
+import {
+  MAX_INBOUND_BODY_LENGTH,
+  MAX_INBOUND_SUBJECT_LENGTH,
+  UNMATCHED_RETENTION_MS,
+  type InboundMail,
+} from './mail.ts'
 import { INBOX_LOCAL_PART, isReplyToken, leadIdForToken } from './tokens.ts'
 
 /*
@@ -12,42 +19,18 @@ import { INBOX_LOCAL_PART, isReplyToken, leadIdForToken } from './tokens.ts'
  * holds, else the queue.
  */
 
-/** ADR-0019's ceilings for a stored inbound message. */
-export const MAX_INBOUND_SUBJECT_LENGTH = 300
-export const MAX_INBOUND_BODY_LENGTH = 100_000
-
-/** How long an unassigned message waits in the review queue — ADR-0019. */
-export const UNMATCHED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
-
-export interface InboundAttachment {
-  filename: string | undefined
-  contentType: string
-  content: Buffer
-}
-
-/** What the receiver hands over once a message is parsed. */
-export interface InboundMail {
-  /** The envelope recipients the receiver accepted, lowercased. */
-  recipients: string[]
-  /** The reply domain they were accepted for. */
-  replyDomain: string
-  /** The author: the `From` header's address, else the envelope sender. Lowercased. */
-  from: string
-  subject: string
-  text: string
-  messageId: string | undefined
-  inReplyTo: string | undefined
-  references: string[]
-  /** The `Date` header, when it parses. */
-  date: Date | undefined
-  auto: boolean
-  /** Failed DMARC — filed anyway, labelled (ADR-0020). */
-  unverified: boolean
-  attachments: InboundAttachment[]
-}
+export {
+  MAX_INBOUND_BODY_LENGTH,
+  MAX_INBOUND_SUBJECT_LENGTH,
+  UNMATCHED_RETENTION_MS,
+  type InboundAttachment,
+  type InboundMail,
+} from './mail.ts'
 
 export type FileOutcome =
   | { status: 'filed'; id: number; leadId: number | null }
+  /** A forward from the business, split onto the lead (5.5). */
+  | { status: 'imported'; ids: number[]; leadId: number }
   /** The same Message-ID is already stored: a sender retrying after a lost 250. */
   | { status: 'duplicate' }
 
@@ -97,6 +80,21 @@ function cleanMessageId(raw: string | undefined): string | undefined {
  */
 export function fileInbound(db: Db, mail: InboundMail, quota: AttachmentQuota, now = new Date()): FileOutcome {
   const byToken = leadByToken(db, mail)
+  if (byToken !== undefined && !mail.unverified) {
+    const insiders = insiderAddresses(db)
+    if (insiders.has(mail.from)) {
+      const imported = importToLead(db, byToken.leadId, planImport(mail, 'forward', insiders), quota, {
+        insiders,
+        now,
+        forwarder: mail.from,
+      })
+      if (imported !== undefined) {
+        return imported.ids.length === 0 && imported.duplicates > 0
+          ? { status: 'duplicate' }
+          : { status: 'imported', ids: imported.ids, leadId: byToken.leadId }
+      }
+    }
+  }
   const leadId = byToken?.leadId ?? leadByThread(db, mail)
   const to = byToken?.to ?? mail.recipients.find((address) => address === `${INBOX_LOCAL_PART}@${mail.replyDomain}`) ?? mail.recipients[0] ?? ''
   const messageId = cleanMessageId(mail.messageId) ?? `<${crypto.randomUUID()}@${mail.replyDomain || 'philo.invalid'}>`
@@ -104,9 +102,6 @@ export function fileInbound(db: Db, mail: InboundMail, quota: AttachmentQuota, n
   let body = mail.text.replace(/\r\n?/g, '\n').trim()
   const dropped: string[] = []
   const files = mail.attachments.filter((file) => file.content.byteLength > 0)
-  if (leadId === undefined && files.length > 0) {
-    dropped.push(...files.map((file) => file.filename ?? 'unnamed'))
-  }
 
   const outcome = db.transaction((tx) => {
     const [existing] = tx
@@ -176,7 +171,9 @@ export function fileInbound(db: Db, mail: InboundMail, quota: AttachmentQuota, n
 
   if (outcome.status !== 'filed') return outcome
 
-  if (outcome.leadId !== null) {
+  if (outcome.leadId === null) {
+    dropped.push(...holdAttachments(db, outcome.id, files, quota))
+  } else {
     for (const file of files) {
       const added = addAttachment(
         db,
@@ -189,10 +186,7 @@ export function fileInbound(db: Db, mail: InboundMail, quota: AttachmentQuota, n
     }
   }
   if (dropped.length > 0) {
-    const reason =
-      outcome.leadId === null
-        ? 'attachments are not kept for mail in the review queue'
-        : 'over the size or storage limit'
+    const reason = 'over the size or storage limit'
     body = `${body}\n\n[Philo did not keep ${dropped.length === 1 ? 'an attachment' : `${dropped.length} attachments`} (${reason}): ${dropped.join(', ')}]`
     db.update(leadMessages)
       .set({ bodyText: clip(body, MAX_INBOUND_BODY_LENGTH) })
@@ -200,6 +194,33 @@ export function fileInbound(db: Db, mail: InboundMail, quota: AttachmentQuota, n
       .run()
   }
   return outcome
+}
+
+/**
+ * Keeps a review-queue message's attachments until it is assigned — 5.5.
+ * They count toward the instance's storage total like lead attachments, and
+ * the queue as a whole may hold no more than one lead's worth. Returns the
+ * names of those that did not fit.
+ */
+function holdAttachments(db: Db, messageId: number, files: InboundMail['attachments'], quota: AttachmentQuota): string[] {
+  const dropped: string[] = []
+  db.transaction((tx) => {
+    let { held, total } = storedBytes(tx, 0)
+    for (const file of files) {
+      const size = file.content.byteLength
+      const name = cleanFilename(file.filename) ?? 'attachment'
+      if (size > MAX_ATTACHMENT_BYTES || held + size > quota.leadBytes || total + size > quota.totalBytes) {
+        dropped.push(file.filename ?? 'unnamed')
+        continue
+      }
+      tx.insert(heldAttachments)
+        .values({ messageId, filename: name, contentType: cleanContentType(file.contentType), size, data: file.content })
+        .run()
+      held += size
+      total += size
+    }
+  })
+  return dropped
 }
 
 /** Unassigned queue rows past their 30 days — ADR-0019. */
