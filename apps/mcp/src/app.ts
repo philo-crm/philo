@@ -21,18 +21,19 @@ import { createMcpServer } from './tools.ts'
 export const MAX_MCP_BODY_BYTES = Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 64 * 1024
 
 /**
- * Request bodies buffered at once. Any tool call may carry an attachment, and
- * which one it is is only known once the body has been read, so every body
- * holds a slot while it is read.
+ * Large request bodies buffered at once. Any tool call may carry an
+ * attachment, and which one it is is only known once the body has been read,
+ * so a body claims a slot as soon as it is known to be large, and keeps it
+ * until its call is answered.
  */
 export const MAX_CONCURRENT_MCP_BODIES = 2
 
 /**
- * A body larger than this keeps its slot until the call is answered, since it
- * stays in memory that long. A smaller one gives it back once read, so an
- * agent's parallel tool calls are not refused on account of each other.
+ * Up to this much of a body is read without a slot — the limit the rest of
+ * the API reads every body under, ungated. So an agent's parallel tool calls,
+ * which are small, never refuse each other, however closely they arrive.
  */
-const SMALL_BODY_BYTES = 64 * 1024
+export const SMALL_MCP_BODY_BYTES = 64 * 1024
 
 export const MCP_PATH = '/mcp'
 
@@ -72,8 +73,15 @@ function declaredLength(c: Context): number | undefined {
   return raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : undefined
 }
 
-/** The whole body, or undefined as soon as it passes `cap`. */
-async function readCapped(body: ReadableStream<Uint8Array> | null, cap: number): Promise<Uint8Array | undefined> {
+/**
+ * The whole body, counted as it arrives rather than trusting Content-Length.
+ * Once it passes `SMALL_MCP_BODY_BYTES` it needs a slot from `claim` to go on;
+ * without one, or past `MAX_MCP_BODY_BYTES`, reading stops at that chunk.
+ */
+async function readBody(
+  body: ReadableStream<Uint8Array> | null,
+  claim: () => boolean,
+): Promise<Uint8Array | 'busy' | 'too_large'> {
   if (body === null) return new Uint8Array(0)
   const reader = body.getReader()
   const chunks: Uint8Array[] = []
@@ -82,10 +90,17 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, cap: number):
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > cap) return undefined
+    if (size > MAX_MCP_BODY_BYTES) return 'too_large'
+    if (size > SMALL_MCP_BODY_BYTES && !claim()) return 'busy'
     chunks.push(value)
   }
   return Buffer.concat(chunks, size)
+}
+
+/** Declared larger than may be read without a slot. */
+function declaredLarge(c: Context): boolean {
+  const declared = declaredLength(c)
+  return declared !== undefined && declared > SMALL_MCP_BODY_BYTES
 }
 
 /**
@@ -193,10 +208,10 @@ export function createMcpApp(options: McpAppOptions): Hono<McpEnv> {
       c.header('WWW-Authenticate', challenge(false))
       return c.json({ error: 'unauthorized' }, 401)
     }
-    // Refused before the token round trip, the first thing here that waits,
-    // so nothing of the body is taken in while every slot is held. The slot
-    // itself is claimed only once the token checks out.
-    if (bodySlots.full) return busy(c)
+    // A body declared large is refused before the token round trip, the
+    // first thing here that waits, so none of it is taken in while every slot
+    // is held. The slot itself is claimed only once the token checks out.
+    if (bodySlots.full && declaredLarge(c)) return busy(c)
     let principal: Principal
     try {
       principal = await client(token).auth.principal()
@@ -223,16 +238,16 @@ export function createMcpApp(options: McpAppOptions): Hono<McpEnv> {
   app.post(MCP_PATH, authenticate, async (c) => {
     const declared = declaredLength(c)
     if (declared !== undefined && declared > MAX_MCP_BODY_BYTES) return tooLarge(c)
-    if (!bodySlots.tryAcquire()) return busy(c)
-    let holding = true
-    const release = () => {
-      if (holding) bodySlots.release()
-      holding = false
+    let holding = false
+    const claim = () => {
+      if (!holding) holding = bodySlots.tryAcquire()
+      return holding
     }
     try {
-      const body = await readCapped(c.req.raw.body, MAX_MCP_BODY_BYTES)
-      if (body === undefined) return c.json({ error: 'payload_too_large' }, 413)
-      if (body.byteLength <= SMALL_BODY_BYTES) release()
+      if (declaredLarge(c) && !claim()) return busy(c)
+      const body = await readBody(c.req.raw.body, claim)
+      if (body === 'too_large') return c.json({ error: 'payload_too_large' }, 413)
+      if (body === 'busy') return c.json({ error: 'attachment_upload_busy' }, 429)
       const request = new Request(c.req.raw, { body, duplex: 'half' } as RequestInit)
       const philo = client(bearerToken(c.req.header('authorization')))
       // The role the API reported for this token: what tools/list shows.
@@ -246,7 +261,7 @@ export function createMcpApp(options: McpAppOptions): Hono<McpEnv> {
         await server.close()
       }
     } finally {
-      release()
+      if (holding) bodySlots.release()
     }
   })
 
