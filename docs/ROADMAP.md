@@ -30,15 +30,15 @@ reports and repeat-applicant awareness.
 
 ```mermaid
 flowchart LR
-  P1[1. Finish #83] --> P2[2. Rules read answers]
-  P1 --> P3[3. Next-step date]
-  P1 --> P4[4. Two-way email #82]
+  P1["1. Finish #83"] --> P2["2. Rules read answers"]
+  P1 --> P3["3. Next-step date"]
+  P1 --> P4["4. Two-way email #82"]
   P3 -.-> P4
-  P1 --> P5[5. Saved views + close reason]
-  P1 --> P6[6. Funnel reports]
+  P1 --> P5["5. Saved views + close reason"]
+  P1 --> P6["6. Funnel reports"]
   P5 -.-> P6
-  P7[7. Repeat-applicant hint]
-  P8[8. CSV import/export]
+  P7["7. Repeat-applicant hint"]
+  P8["8. CSV import/export"]
 ```
 
 Solid arrows are hard dependencies and dotted arrows are optional ones. Phases
