@@ -77,6 +77,8 @@ function declaredLength(c: Context): number | undefined {
  * The whole body, counted as it arrives rather than trusting Content-Length.
  * Once it passes `SMALL_MCP_BODY_BYTES` it needs a slot from `claim` to go on;
  * without one, or past `MAX_MCP_BODY_BYTES`, reading stops at that chunk.
+ * Bytes land in one growing buffer so a chunked body under the cap cannot pin a
+ * separate heap object per chunk until the stream ends.
  */
 async function readBody(
   body: ReadableStream<Uint8Array> | null,
@@ -84,17 +86,25 @@ async function readBody(
 ): Promise<Uint8Array | 'busy' | 'too_large'> {
   if (body === null) return new Uint8Array(0)
   const reader = body.getReader()
-  const chunks: Uint8Array[] = []
+  let buf = Buffer.alloc(0)
   let size = 0
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
-    size += value.byteLength
-    if (size > MAX_MCP_BODY_BYTES) return 'too_large'
-    if (size > SMALL_MCP_BODY_BYTES && !claim()) return 'busy'
-    chunks.push(value)
+    const next = size + value.byteLength
+    if (next > MAX_MCP_BODY_BYTES) return 'too_large'
+    if (next > SMALL_MCP_BODY_BYTES && !claim()) return 'busy'
+    if (buf.byteLength < next) {
+      const grown = Buffer.allocUnsafe(
+        Math.min(MAX_MCP_BODY_BYTES, Math.max(next, buf.byteLength * 2 || next)),
+      )
+      if (size > 0) buf.copy(grown, 0, 0, size)
+      buf = grown
+    }
+    buf.set(value, size)
+    size = next
   }
-  return Buffer.concat(chunks, size)
+  return size === buf.byteLength ? buf : buf.subarray(0, size)
 }
 
 /** Declared larger than may be read without a slot. */

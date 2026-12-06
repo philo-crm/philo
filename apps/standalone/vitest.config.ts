@@ -15,5 +15,8 @@ export default defineConfig({
   },
   test: {
     include: ['test/**/*.test.ts'],
+    // The chunked-body test collects garbage between samples. Without this,
+    // discarded chunks still count toward heapUsed and a fix looks like the bug.
+    execArgv: ['--expose-gc'],
   },
 })
