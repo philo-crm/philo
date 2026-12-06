@@ -103,7 +103,7 @@ can be routed by what it answered as well as by time.
 - [x] 3.1 Field-value conditions: service, runner, preview, REST, SDK, MCP
       (#113)
 - [x] 3.2 Checklist conditions, same layers (#114)
-- [x] 3.3 PWA rule editor support for both (#PRNUM)
+- [x] 3.3 PWA rule editor support for both (#115)
 
 ## Phase 4: next-step date (parallel with phase 3)
 
