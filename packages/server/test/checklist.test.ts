@@ -196,6 +196,11 @@ describe('checklist results', () => {
     const kept = await patchChecklist(testApp, auth, id, { nights: { result: 'flag' } })
     expect(kept.body.lead.checklist['nights']!.answer).toBe('Days only')
     expect(kept.body.lead.events!.filter((e) => e.type === 'checklist_updated')).toHaveLength(3)
+    expect(kept.body.lead.checklist['nights']!.answer).toBe('Days only')
+
+    // A new answer under the same result is still a change, recorded as from === to.
+    const reworded = await patchChecklist(testApp, auth, id, { nights: { result: 'flag', answer: 'Weekdays only' } })
+    expect(reworded.body.lead.events!.at(-1)).toMatchObject({ payload: { key: 'nights', from: 'flag', to: 'flag' } })
 
     const cleared = await patchChecklist(testApp, auth, id, { nights: null })
     expect(cleared.body.lead.checklist['nights']).toBeUndefined()
@@ -240,6 +245,21 @@ describe('checklist results', () => {
     expect(res.status).toBe(status)
     expect(res.body).toMatchObject({ error: 'invalid_checklist_item', key })
     expect((await getLead(testApp, auth, id)).checklist).toEqual({})
+  })
+
+  it('lets results be removed even past the size cap', async () => {
+    const testApp = createTestApp()
+    const auth = await setupAdmin(testApp)
+    await item(testApp, auth, 'licence')
+    const id = await submit(testApp, { email: 'dana@example.com' })
+    const stale = Object.fromEntries(
+      Array.from({ length: 300 }, (_, i) => [`old_${i}`, { result: 'flag', answer: 'x'.repeat(2000), at: '', by: 'system' }]),
+    )
+    testApp.db.update(leads).set({ checklist: JSON.stringify(stale) }).where(eq(leads.id, id)).run()
+    expect((await patchChecklist(testApp, auth, id, { licence: { result: 'pass' } })).status).toBe(400)
+    const removed = await patchChecklist(testApp, auth, id, { old_0: null })
+    expect(removed.status).toBe(200)
+    expect(Object.keys(removed.body.lead.checklist)).toHaveLength(299)
   })
 
   it('400s a checklist that is not an object', async () => {

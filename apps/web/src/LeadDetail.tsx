@@ -122,6 +122,9 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
       fieldDefinitions.refresh()
       checklistItems.refresh()
     }
+    // The overall checklist result is derived from the funnel's items on the
+    // server, so a change to the items changes the lead as read.
+    if (touched.length === 0 && events.some((event) => event.type === 'funnel.changed')) lead.refresh()
   })
 
   // A 401 anywhere wins over an earlier non-401, so a blip on the funnel

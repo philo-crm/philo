@@ -158,7 +158,9 @@ export function updateChecklistItem(
 
 /**
  * Deletes the item and nothing anyone recorded: results under its key stay on
- * the leads and are shown apart, as undefined field values are.
+ * the leads and are shown apart, as undefined field values are. An item added
+ * later under the same key picks them up again, as a field re-added under its
+ * old key finds its values: the key is the identity, not the question.
  */
 export function deleteChecklistItem(db: Db, funnelId: number, itemId: number): Result<ChecklistItem[], ChecklistError> {
   if (findItem(db, funnelId, itemId) === undefined) return err('item_not_found')

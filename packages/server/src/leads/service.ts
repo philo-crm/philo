@@ -992,7 +992,10 @@ export function updateLead(
       checklistChanges = mergedChecklist.changes
       if (checklistChanges.length > 0) {
         storedChecklist = JSON.stringify(mergedChecklist.checklist)
-        if (Buffer.byteLength(storedChecklist) > MAX_CHECKLIST_BYTES) return 'invalid_checklist' as const
+        // A patch that only removes results is always let through, so stale
+        // results piled up past the cap can still be cleared.
+        const onlyRemoves = [...resultsPatch.values()].every((entry) => entry === null)
+        if (!onlyRemoves && Buffer.byteLength(storedChecklist) > MAX_CHECKLIST_BYTES) return 'invalid_checklist' as const
       }
     }
 

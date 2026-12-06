@@ -186,7 +186,7 @@ function NewItemForm({
         <input
           value={question}
           maxLength={MAX_CHECKLIST_TEXT_LENGTH}
-          placeholder="Holds a valid licence?"
+          placeholder="Available weekends?"
           onChange={(event) => setQuestion(event.target.value)}
         />
       </label>

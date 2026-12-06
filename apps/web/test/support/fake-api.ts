@@ -1314,6 +1314,14 @@ function handle(
 
   const payload = (body ?? {}) as Record<string, unknown>
   if (method === 'PATCH' && action === undefined) {
+    // Refused before anything is written, as the server's one transaction is.
+    const checklistPatch = (payload['checklist'] ?? {}) as Record<string, { result: ChecklistResult; answer?: string | null } | null>
+    const items = api.checklistItems.filter((item) => item.funnelId === lead.funnelId)
+    for (const [key, entry] of Object.entries(checklistPatch)) {
+      if (entry !== null && !items.some((item) => item.key === key)) {
+        return jsonResponse(422, { error: 'invalid_checklist_item', key })
+      }
+    }
     const patch = (payload['details'] ?? {}) as Record<string, unknown>
     const details = new Map(Object.entries(lead.details))
     for (const [key, value] of Object.entries(patch)) {
@@ -1341,13 +1349,6 @@ function handle(
     if (valueKeys.length > 0) {
       pushEvent(lead, { type: 'fields_changed', payload: { keys: valueKeys }, actor: `user:${TEST_USER.id}` })
     }
-    const checklistPatch = (payload['checklist'] ?? {}) as Record<string, { result: ChecklistResult; answer?: string | null } | null>
-    const items = api.checklistItems.filter((item) => item.funnelId === lead.funnelId)
-    for (const [key, entry] of Object.entries(checklistPatch)) {
-      if (entry !== null && !items.some((item) => item.key === key)) {
-        return jsonResponse(422, { error: 'invalid_checklist_item', key })
-      }
-    }
     const results = new Map(Object.entries(lead.checklist))
     for (const [key, entry] of Object.entries(checklistPatch).toSorted(([a], [b]) => a.localeCompare(b))) {
       const before = results.get(key)
@@ -1357,7 +1358,8 @@ function handle(
         pushEvent(lead, { type: 'checklist_updated', payload: { key, from: before.result, to: null }, actor: `user:${TEST_USER.id}` })
         continue
       }
-      const answer = entry.answer === undefined ? (before?.answer ?? null) : entry.answer
+      const answer = entry.answer === undefined ? (before?.answer ?? null) : entry.answer?.trim() || null
+      if (before?.result === entry.result && before.answer === answer) continue
       results.set(key, { result: entry.result, answer, at: new Date().toISOString(), by: `user:${TEST_USER.id}` })
       pushEvent(lead, {
         type: 'checklist_updated',

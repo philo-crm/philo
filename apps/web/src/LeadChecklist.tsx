@@ -58,7 +58,11 @@ export function LeadChecklistPanel({ items, checklist, status, busy, currentUser
   }
 
   function setDraft(key: string, next: Partial<Draft>) {
-    setDrafts((existing) => ({ ...existing, [key]: { ...draftOf(key), ...next } }))
+    setDrafts((existing) => {
+      const stored = checklist[key]
+      const base = existing[key] ?? { result: stored?.result ?? '', answer: stored?.answer ?? '' }
+      return { ...existing, [key]: { ...base, ...next } }
+    })
   }
 
   const patch: Record<string, ChecklistPatchEntry | null> = {}

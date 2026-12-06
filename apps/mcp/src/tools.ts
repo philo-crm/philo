@@ -785,11 +785,12 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Adds a question to the end of a funnel\'s checklist. Its key is fixed once created: a slug ' +
         '(lowercase letters, digits, underscores, starting with a letter) unique in the funnel. Leads ' +
-        'that had passed every item turn pending until this one is answered. The checklist is the ' +
+        'that had passed every item turn pending until this one is answered. Results kept from a deleted ' +
+        'item with the same key count again. The checklist is the ' +
         'business\'s own screening aid; do not use it to build a regulated or compliance form.',
       inputSchema: {
         funnelId: FUNNEL_ID,
-        key: z.string().min(1).max(64).describe('e.g. "valid_licence". Fixed once created.'),
+        key: z.string().min(1).max(64).describe('e.g. "weekends". Fixed once created.'),
         question: z.string().min(1).max(MAX_CHECKLIST_TEXT_LENGTH).describe('What a person checks.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
