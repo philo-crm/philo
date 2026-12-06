@@ -1,6 +1,6 @@
 # 0016 — Stage rules that read typed field values and checklist results
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Amends:** [ADR-0014](0014-typed-fields-checklists-stage-timers.md)'s
   stage rules, which test only time in stage or time without contact. A rule

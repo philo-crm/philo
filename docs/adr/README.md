@@ -34,5 +34,5 @@ named `NNNN-short-kebab-title.md`.
 - [0011 — An optional auth header on webhook deliveries, beside the signature](0011-webhook-auth-header.md)
 - [0012 — Several users, with a user and an admin role](0012-several-users-with-roles.md)
 - [0013 — An opt-in operator host script in the PWA, with a top-bar slot](0013-operator-host-script.md)
-- [0014 — Typed fields, screening checklists and stage timers, defined per funnel](0014-typed-fields-checklists-stage-timers.md)
-- [0016 — Stage rules that read typed field values and checklist results](0016-rules-read-answers.md) (Proposed; amends 0014's stage rules)
+- [0014 — Typed fields, screening checklists and stage timers, defined per funnel](0014-typed-fields-checklists-stage-timers.md) (stage rules amended by 0016)
+- [0016 — Stage rules that read typed field values and checklist results](0016-rules-read-answers.md) (amends 0014's stage rules)
