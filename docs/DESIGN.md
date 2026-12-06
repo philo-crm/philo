@@ -451,8 +451,10 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
 - **Replies go to a real inbox.** The acknowledgment sets `Reply-To` to the
   configured business address. Philo does not receive inbound email yet:
   [ADR-0019](adr/0019-two-way-email.md) designs two-way email (messages on
-  the timeline, plus-addressed reply tokens, IMAP intake), and each ROADMAP
-  phase 5 slice updates this section as it lands.
+  the timeline, per-lead reply tokens) and
+  [ADR-0020](adr/0020-inbound-smtp-receiver.md) its intake (a built-in SMTP
+  receiver on a reply subdomain), and each ROADMAP phase 5 slice updates
+  this section as it lands.
 - **Templates live in the DB**, editable in the UI and via MCP. Engine:
   **Handlebars** (HTML-escaping by default). Variables: `{{lead.name}}`,
   `{{lead.email}}`, `{{lead.phone}}`, `{{lead.source}}`,

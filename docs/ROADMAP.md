@@ -201,10 +201,13 @@ Slices are ordered so that each one is useful alone. D1 and D2 were decided on
 - [ ] 5.2 Compose and send from Philo: messages table, `message_sent` event,
       `last_contact_at` moves; REST, SDK, MCP, PWA
 - [ ] 5.3 Inbound replies threaded onto the lead, an unmatched-reply review
-      queue, `last_reply_at`
+      queue, `last_reply_at`. Mail arrives through Philo's own SMTP receiver
+      on a reply subdomain ([ADR-0020](adr/0020-inbound-smtp-receiver.md),
+      decided 2026-12-06), not IMAP
 - [ ] 5.4 Approve-before-send drafts, including MCP draft tools, so an agent
       drafts and a person approves
 - [ ] 5.5 Import an existing thread, or forward one to a lead's address
+      (`<token>@<reply domain>`)
 - [ ] 5.6 Flag inbound content that looks sensitive, in the form D1 settles
 - [ ] SMS: its own ADR, honoring opt-outs only (D2). Not scheduled.
 

@@ -1,6 +1,8 @@
 # 0019 — Two-way email on the lead: messages, reply tokens, IMAP intake
 
-- **Status:** Accepted
+- **Status:** Accepted. Inbound transport and the reply token's form amended by
+  [0020](0020-inbound-smtp-receiver.md): a built-in SMTP receiver on a reply
+  subdomain replaces IMAP polling.
 - **Date:** 2026-12-06
 - **Amends:** [ADR-0014](0014-typed-fields-checklists-stage-timers.md)'s
   "moving sends nothing": a person moving a lead may confirm a stage email.
