@@ -117,7 +117,8 @@ intake has none of this as data Philo understands:
   website can capture it.
 - Phase 2 reads Meta's `lead_id` and `fbc` from the intake keys an admin
   names. A raw `fbclid` on the landing URL is not turned into `fbc`, so a
-  site without Meta's pixel cookie sends no click id.
+  website lead from a site without Meta's pixel cookie carries no click id.
+  (A lead from a Meta lead form still carries its `lead_id`.)
 
 Philo records what the website hands over at submission. It sets no cookies
 and does not follow visitors around a site.
