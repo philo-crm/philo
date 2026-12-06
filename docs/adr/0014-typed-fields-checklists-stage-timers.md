@@ -225,10 +225,14 @@ funnel. `no_contact` measures from `last_contact_at`, or from
 - **No loops by construction.** Every move resets `stage_entered_at`, so two
   rules that point at each other alternate at the pace of their timers, never
   in a tight loop, and each stage entry fires a rule at most once.
-- **Preview before enabling.** Creating or enabling a rule returns how many
-  leads it would move right now; the PWA shows the count and asks before
-  enabling. Without this a new 48-hour rule moves every old lead in the stage
-  at the next minute.
+- **A rule applies to leads already in the stage**, not only to leads that
+  enter it after the rule exists: a rule states what should be true of the
+  stage, and an old lead stuck there is the case it is for. A lead's clock is
+  its `stage_entered_at`, whenever that was.
+- **Preview before enabling.** Because of that, creating or enabling a rule
+  returns how many leads it would move right now; the PWA shows the count and
+  asks before enabling. Without this a new 48-hour rule would surprise the
+  operator by moving every old lead in the stage at the next minute.
 - Admins manage rules (`/funnels/{id}/rules`, MCP `list_stage_rules`,
   `create_stage_rule`, `update_stage_rule`, `delete_stage_rule`). Deleting a
   stage that a rule names deletes the rule with it.
