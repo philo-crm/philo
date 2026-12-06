@@ -214,16 +214,27 @@ export interface FieldAnswer {
   value?: string | number | boolean | string[] | undefined
 }
 
-export type AnswerCondition = FieldAnswer
+/** The overall checklist result — `pass`, `flag` or `pending` (`none` describes the funnel, not the lead). */
+export interface ChecklistAnswer {
+  checklist: Exclude<ChecklistStatus, 'none'>
+}
+
+/** One checklist item's result; `unknown` also matches an item with no result yet. */
+export interface CheckAnswer {
+  check: string
+  result: ChecklistResult
+}
+
+export type AnswerCondition = FieldAnswer | ChecklistAnswer | CheckAnswer
 
 /**
  * A stage rule — ADR-0014, amended by ADR-0016. A lead in `fromStageId` moves
  * to `toStageId` once every condition holds: the time condition, if any (after
  * `hours` in the stage for time_in_stage, or `hours` without contact counted
  * from the later of the last contact and the stage entry for no_contact), and
- * every one of `answers`. A rule with no time condition moves a lead at the
- * next sweep, within a minute. Created disabled; enabled only against a
- * preview's count.
+ * every one of `answers` (field values and checklist results). A rule with
+ * no time condition moves a lead at the next sweep, within a minute. Created
+ * disabled; enabled only against a preview's count.
  */
 export interface StageRule {
   id: number

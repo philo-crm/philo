@@ -491,7 +491,7 @@ describe('mcp lead tools', () => {
     })
   })
 
-  it('takes field conditions on a rule, and names the rules in a loop refusal — ADR-0016', async () => {
+  it('takes field and checklist conditions on a rule, and names the rules in refusals — ADR-0016', async () => {
     const testApp = createTestApp()
     const { key } = agentKey(testApp)
 
@@ -517,6 +517,18 @@ describe('mcp lead tools', () => {
       expect((await call('delete_field', { funnelId, fieldId })).data).toMatchObject({ error: 'field_in_use', rules: [rule.id, backId] })
       const wrong = await call('create_stage_rule', { funnelId, fromStageId: a, toStageId: b, answers: [{ field: 'years', op: 'before', value: '2027-01-01' }] })
       expect(wrong.data).toMatchObject({ error: 'invalid_answers' })
+
+      const item = await call('create_checklist_item', { funnelId, key: 'licence_ok', question: 'Licence checked?' })
+      const itemId = (item.data['item'] as { id: number }).id
+      const checked = await call('create_stage_rule', {
+        funnelId,
+        fromStageId: a,
+        toStageId: b,
+        answers: [{ checklist: 'flag' }, { check: 'licence_ok', result: 'flag' }],
+      })
+      const checkedId = (checked.data['rule'] as { id: number }).id
+      expect(checked.data['rule']).toMatchObject({ answers: [{ checklist: 'flag' }, { check: 'licence_ok', result: 'flag' }] })
+      expect((await call('delete_checklist_item', { funnelId, itemId })).data).toMatchObject({ error: 'checklist_item_in_use', rules: [checkedId] })
     })
   })
 

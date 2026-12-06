@@ -162,14 +162,15 @@ Full rationale for the generality decision:
 - **`stage_rules`** — a funnel's stage rules (ADR-0014, ADR-0016): `id`,
   `pipeline_id`, `from_stage_id`, `condition` (`time_in_stage` |
   `no_contact`, or null), `hours` (1 to 8,760, null with `condition`),
-  `answers` (JSON list of up to 10 field conditions), `to_stage_id`,
+  `answers` (JSON list of up to 10 conditions on field values and checklist
+  results), `to_stage_id`,
   `enabled`, `created_at`, `actor`. Up to 20 per funnel. A rule tests a time
   condition, answers, or both. Created disabled and enabled only against a
   preview's count; an in-process sweep every minute moves due leads as
   `rule:<id>`. Enabling a rule with no time condition that would close a loop
   of such rules is refused (`409 rule_cycle`). A stage a rule names will not
   delete (`409 stage_in_use`), nor will a field or select option it names
-  (`409 field_in_use`).
+  (`409 field_in_use`), nor a checklist item (`409 checklist_item_in_use`).
 - **`stages`** — `id`, `pipeline_id`, `name`, `position`, `is_terminal`.
   User-definable in the app: create, rename, reorder, delete-if-empty.
   Transitions are unrestricted — any stage to any stage. First boot seeds

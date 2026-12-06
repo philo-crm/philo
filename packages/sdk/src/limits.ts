@@ -90,6 +90,8 @@ export const FIELD_ANSWER_OPS = [
   'includes',
 ] as const
 export type FieldAnswerOp = (typeof FIELD_ANSWER_OPS)[number]
+/** The overall checklist results a rule may test; `none` describes the funnel, not the lead. */
+export const CHECKLIST_ANSWER_STATUSES = ['pass', 'flag', 'pending'] as const
 
 /** packages/server/src/leads/attachments.ts */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024

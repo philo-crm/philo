@@ -12,6 +12,7 @@ import {
   LEAD_SORTS,
   RULE_CONDITIONS,
   FIELD_ANSWER_OPS,
+  CHECKLIST_ANSWER_STATUSES,
   MAX_RULE_ANSWERS,
   MAX_ATTACHMENT_BYTES,
   MAX_AUTH_HEADER_NAME_LENGTH,
@@ -66,8 +67,8 @@ Two things worth knowing before you write anything:
   flag, unknown) in the lead's \`checklist\` with update_lead; \`checklistStatus\`
   is the overall result. It is a working aid for sorting candidates, not a
   compliance record. A funnel may also move leads by itself, after a time in a
-  stage or by the values of its typed fields (list_stage_rules); those moves
-  show actor rule:<id>. Anything else you
+  stage or by its typed field values and checklist results
+  (list_stage_rules); those moves show actor rule:<id>. Anything else you
   learn goes in
   \`details\` (update_lead) or as a file (add_lead_attachment).
   Both may hold sensitive personal data when the business needs it; the
@@ -842,7 +843,8 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       title: 'Delete a screening checklist item',
       description:
         'Deletes the item and answers with the items that remain. Results already recorded on leads ' +
-        'are kept and shown apart; they no longer count toward checklistStatus.',
+        'are kept and shown apart; they no longer count toward checklistStatus. Refused with ' +
+        'checklist_item_in_use, naming the rules, while a stage rule tests the item.',
       inputSchema: { funnelId: FUNNEL_ID, itemId: CHECKLIST_ITEM_ID },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
@@ -857,9 +859,9 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'The automatic moves a funnel defines. A lead in fromStageId moves to toStageId once every ' +
         'condition holds: the time condition if there is one (`hours` in the stage for time_in_stage, ' +
         'or `hours` without contact counted from the later of the last contact and the stage entry for ' +
-        'no_contact), and every one of `answers`, conditions on its typed field values. A rule with no ' +
-        'time condition moves a lead within a minute of its answers fitting. A move made by a rule ' +
-        'shows on the timeline with actor rule:<id>.',
+        'no_contact), and every one of `answers`, conditions on its typed field values and checklist ' +
+        'results. A rule with no time condition moves a lead within a minute of its answers fitting. ' +
+        'A move made by a rule shows on the timeline with actor rule:<id>.',
       inputSchema: { funnelId: FUNNEL_ID },
       annotations: { readOnlyHint: true },
     },
@@ -879,6 +881,16 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'of option values.',
     )
 
+  const CHECKLIST_ANSWER = z
+    .object({ checklist: z.enum(CHECKLIST_ANSWER_STATUSES) })
+    .describe('The overall checklist result: pass, flag or pending.')
+  const CHECK_ANSWER = z
+    .object({
+      check: z.string().describe('A checklist item key, from list_checklist_items.'),
+      result: z.enum(CHECKLIST_RESULTS),
+    })
+    .describe('One checklist item\'s result; unknown also matches an item with no result yet.')
+
   const RULE_SHAPE = {
     fromStageId: STAGE_ID.describe('The stage the rule watches.'),
     condition: z
@@ -887,9 +899,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       .describe('time_in_stage, or no_contact (no contact logged for `hours`). Null, or left out, for a rule that tests only answers.'),
     hours: z.number().int().min(1).max(MAX_RULE_HOURS).nullable().describe('With condition; null without it.'),
     answers: z
-      .array(FIELD_ANSWER)
+      .array(z.union([FIELD_ANSWER, CHECKLIST_ANSWER, CHECK_ANSWER]))
       .max(MAX_RULE_ANSWERS)
-      .describe('Conditions on typed field values, all of which must hold. A rule needs a time condition, answers, or both.'),
+      .describe(
+        'Conditions on typed field values and checklist results, all of which must hold. A rule needs a time condition, answers, or both.',
+      ),
     toStageId: STAGE_ID.describe('Where the lead moves. Another stage of the same funnel.'),
   }
 

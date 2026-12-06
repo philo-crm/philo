@@ -99,11 +99,11 @@ describe('rule sentences', () => {
     { id: 2, name: 'Declined' },
   ] as unknown as Parameters<typeof ruleSentence>[1]
 
-  it('says how many field conditions a rule tests, with or without a wait — ADR-0016', () => {
+  it('says how many answer conditions a rule tests, with or without a wait — ADR-0016', () => {
     const answers = [{ field: 'years', op: 'lt' as const, value: 2 }]
-    expect(ruleSentence(stageRule({ condition: null, hours: null, answers }), stages)).toBe('When 1 field condition holds in New, move to Declined.')
+    expect(ruleSentence(stageRule({ condition: null, hours: null, answers }), stages)).toBe('When 1 answer condition holds in New, move to Declined.')
     expect(ruleSentence(stageRule({ condition: 'time_in_stage', hours: 24, answers: [...answers, ...answers] }), stages)).toBe(
-      'After 24 hours in the stage in New, if 2 field conditions hold, move to Declined.',
+      'After 24 hours in the stage in New, if 2 answer conditions hold, move to Declined.',
     )
     expect(ruleSentence(stageRule(), stages)).toBe('After 48 hours with no contact in New, move to Declined.')
   })

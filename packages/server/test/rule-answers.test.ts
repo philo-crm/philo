@@ -5,9 +5,9 @@ import { MAX_RULE_ANSWERS } from '../src/rules/answers.ts'
 import { sweepRules } from '../src/rules/service.ts'
 import { cleanupTestApps, createTestApp, defaultFormKey, jsonPost, setupAdmin, type TestApp } from './support/app.ts'
 
-// ADR-0016, slice 3.1: stage rules that test typed field values, with or
-// without a time condition; no-wait cycles refused; fields and options a rule
-// names kept from being removed.
+// ADR-0016, slices 3.1 and 3.2: stage rules that test typed field values and
+// checklist results, with or without a time condition; no-wait cycles refused;
+// fields, options and checklist items a rule names kept from being removed.
 
 afterEach(() => {
   cleanupTestApps()
@@ -64,7 +64,21 @@ async function setup() {
     if (created.status !== 201) throw new Error(`field: ${created.status} ${JSON.stringify(created.body)}`)
     ids[field.key] = (created.body as unknown as { field: { id: number } }).field.id
   }
-  return { testApp, auth, fieldIds: ids }
+  const items: Record<string, number> = {}
+  for (const key of ['licence_ok', 'references']) {
+    const created = await call(testApp, auth, 'POST', '/checklist', { key, question: `${key}?` })
+    if (created.status !== 201) throw new Error(`item: ${created.status} ${JSON.stringify(created.body)}`)
+    items[key] = (created.body as unknown as { item: { id: number } }).item.id
+  }
+  return { testApp, auth, fieldIds: ids, itemIds: items }
+}
+
+/** Stores checklist results on a lead as given: item key to result. */
+function results(testApp: TestApp, id: number, byKey: Record<string, string>): void {
+  const checklist = Object.fromEntries(
+    Object.entries(byKey).map(([key, result]) => [key, { result, answer: null, at: new Date().toISOString(), by: 'user:1' }]),
+  )
+  testApp.db.update(leads).set({ checklist: JSON.stringify(checklist) }).where(eq(leads.id, id)).run()
 }
 
 async function createRule(testApp: TestApp, auth: string, body: Record<string, unknown>) {
@@ -137,7 +151,11 @@ describe('answer conditions on create', () => {
     ['an empty option list', [{ field: 'shifts', op: 'includes', value: [] }]],
     ['a repeated option', [{ field: 'licence', op: 'in', value: ['A', 'A'] }]],
     ['an extra key', [{ field: 'years', op: 'set', note: 'x' }]],
-    ['a checklist condition, which comes later', [{ checklist: 'pass' }]],
+    ['a checklist result of none', [{ checklist: 'none' }]],
+    ['an unknown checklist result', [{ checklist: 'done' }]],
+    ['an item the funnel lacks', [{ check: 'nope', result: 'pass' }]],
+    ['an item result it does not take', [{ check: 'licence_ok', result: 'pending' }]],
+    ['an item with an extra key', [{ check: 'licence_ok', result: 'pass', field: 'years' }]],
     ['too many', Array.from({ length: MAX_RULE_ANSWERS + 1 }, () => ({ field: 'years', op: 'set' }))],
     ['null', null],
   ])('refuses %s', async (_name, answers) => {
@@ -333,5 +351,62 @@ describe('fields a rule names', () => {
     // Removing an option no rule names, or relabelling, is fine.
     const kept = await call(testApp, auth, 'PATCH', `/fields/${fieldIds['licence']}`, { options: [{ value: 'A', label: 'Class A' }, 'B'] })
     expect(kept.status).toBe(200)
+  })
+})
+
+describe('checklist conditions', () => {
+  it.each([
+    ['overall pass', { checklist: 'pass' }, [{ licence_ok: 'pass', references: 'pass' }], [{ licence_ok: 'pass' }, { licence_ok: 'pass', references: 'flag' }, {}]],
+    ['overall flag', { checklist: 'flag' }, [{ licence_ok: 'flag' }, { licence_ok: 'pass', references: 'flag' }], [{ licence_ok: 'pass', references: 'pass' }, {}]],
+    ['overall pending', { checklist: 'pending' }, [{}, { licence_ok: 'pass' }, { licence_ok: 'unknown', references: 'pass' }], [{ licence_ok: 'flag' }, { licence_ok: 'pass', references: 'pass' }]],
+    ['one item pass', { check: 'licence_ok', result: 'pass' }, [{ licence_ok: 'pass' }, { licence_ok: 'pass', references: 'flag' }], [{ licence_ok: 'flag' }, {}]],
+    ['one item unknown', { check: 'references', result: 'unknown' }, [{}, { references: 'unknown' }, { licence_ok: 'flag' }], [{ references: 'pass' }, { references: 'flag' }]],
+  ])('%s', async (_name, answer, matching, other) => {
+    const { testApp, auth } = await setup()
+    const hits: number[] = []
+    for (const byKey of matching) {
+      const id = await lead(testApp, {})
+      results(testApp, id, byKey)
+      hits.push(id)
+    }
+    for (const byKey of other) results(testApp, await lead(testApp, {}), byKey)
+    const r = await rule(testApp, auth, { answers: [answer] })
+    const res = await call(testApp, auth, 'POST', `/rules/${r.id}/preview`, {})
+    expect((res.body as unknown as { leads: { id: number }[] }).leads.map((l) => l.id).toSorted()).toEqual(hits.toSorted())
+  })
+
+  it('moves a flagged lead at the next sweep, and mixes with field conditions', async () => {
+    const { testApp, auth } = await setup()
+    const flagged = await lead(testApp, { years: 1 })
+    const flaggedSenior = await lead(testApp, { years: 8 })
+    results(testApp, flagged, { licence_ok: 'flag' })
+    results(testApp, flaggedSenior, { licence_ok: 'flag' })
+    const r = await rule(testApp, auth, { answers: [{ checklist: 'flag' }, { field: 'years', op: 'lt', value: 2 }] })
+    expect(r.answers).toEqual([{ checklist: 'flag' }, { field: 'years', op: 'lt', value: 2 }])
+    await call(testApp, auth, 'POST', `/rules/${r.id}/enable`, { expectedCount: 1 })
+    expect(sweepRules(testApp.db, undefined).moved).toEqual([{ leadId: flagged, ruleId: r.id }])
+    expect(stageOf(testApp, flaggedSenior)).toBe(r.fromStageId)
+  })
+
+  it('reads a result recorded through the API', async () => {
+    const { testApp, auth } = await setup()
+    const id = await lead(testApp, {})
+    const r = await rule(testApp, auth, { answers: [{ check: 'references', result: 'flag' }] })
+    await call(testApp, auth, 'POST', `/rules/${r.id}/enable`, { expectedCount: 0 })
+    const res = await testApp.app.request(`/api/v1/leads/${id}`, send('PATCH', { checklist: { references: { result: 'flag' } } }, auth))
+    expect(res.status).toBe(200)
+    expect(sweepRules(testApp.db, undefined).moved).toEqual([{ leadId: id, ruleId: r.id }])
+  })
+
+  it('keeps an item a rule names from being deleted, but not items a rule on the overall result covers', async () => {
+    const { testApp, auth, itemIds } = await setup()
+    const one = await rule(testApp, auth, { answers: [{ check: 'licence_ok', result: 'pass' }] })
+    await rule(testApp, auth, { answers: [{ checklist: 'pass' }] })
+    const refused = await call(testApp, auth, 'DELETE', `/checklist/${itemIds['licence_ok']}`)
+    expect(refused.status).toBe(409)
+    expect(refused.body).toEqual({ error: 'checklist_item_in_use', rules: [one.id] })
+    expect((await call(testApp, auth, 'DELETE', `/checklist/${itemIds['references']}`)).status).toBe(200)
+    await call(testApp, auth, 'DELETE', `/rules/${one.id}`)
+    expect((await call(testApp, auth, 'DELETE', `/checklist/${itemIds['licence_ok']}`)).status).toBe(200)
   })
 })

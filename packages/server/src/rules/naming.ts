@@ -2,9 +2,9 @@ import { asc, eq } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { stageRules } from '../db/schema.ts'
 
-// What a rule names among a funnel's fields — ADR-0016. Kept apart from the
-// rest of the rules code, which reaches into leads and fields, so the fields
-// service can ask without an import cycle.
+// What a rule names among a funnel's fields and checklist items — ADR-0016.
+// Kept apart from the rest of the rules code, which reaches into leads, fields
+// and checklists, so those services can ask without an import cycle.
 
 /**
  * The rules of a funnel whose answer conditions name a field — or, with
@@ -12,13 +12,22 @@ import { stageRules } from '../db/schema.ts'
  * rule names cannot be removed until the rule is changed.
  */
 export function rulesNamingField(db: Pick<Db, 'select'>, funnelId: number, key: string, options?: readonly string[]): number[] {
+  return rulesWhere(db, funnelId, (answer) => names(answer, key, options))
+}
+
+/** The rules of a funnel with a condition on one checklist item. Testing the overall result names no item. */
+export function rulesNamingItem(db: Pick<Db, 'select'>, funnelId: number, key: string): number[] {
+  return rulesWhere(db, funnelId, (answer) => typeof answer === 'object' && answer !== null && (answer as { check?: unknown }).check === key)
+}
+
+function rulesWhere(db: Pick<Db, 'select'>, funnelId: number, test: (answer: unknown) => boolean): number[] {
   const rows = db
     .select({ id: stageRules.id, answers: stageRules.answers })
     .from(stageRules)
     .where(eq(stageRules.pipelineId, funnelId))
     .orderBy(asc(stageRules.id))
     .all()
-  return rows.filter((row) => answersOf(row.answers).some((answer) => names(answer, key, options))).map((row) => row.id)
+  return rows.filter((row) => answersOf(row.answers).some(test)).map((row) => row.id)
 }
 
 function answersOf(raw: string): unknown[] {

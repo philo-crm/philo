@@ -674,6 +674,7 @@ const CHECKLIST_MESSAGES: Record<string, string> = {
   item_fixed: 'An item\'s key cannot change. Add a new item instead.',
   too_many_items: 'That is as many items as one checklist can hold.',
   invalid_order: 'The checklist changed while that was in flight. Reload and try again.',
+  checklist_item_in_use: 'A rule tests this item. Change or delete the rule first.',
 }
 
 export function checklistErrorMessage(error: unknown): string {
@@ -711,8 +712,8 @@ const RULE_MESSAGES: Record<string, string> = {
   too_many_rules: 'That is as many rules as one funnel can hold.',
   rule_not_found: 'That rule no longer exists. Reload and try again.',
   preview_changed: 'More leads would move now than the preview showed. Check the new preview before turning it on.',
-  invalid_answers: 'One of the rule\'s field conditions does not fit its field.',
-  no_conditions: 'A rule needs a wait, a field condition, or both.',
+  invalid_answers: 'One of the rule\'s conditions does not fit this funnel\'s fields or checklist.',
+  no_conditions: 'A rule needs a wait, a condition on the lead\'s answers, or both.',
   rule_cycle: 'This rule and another with no wait would move leads back and forth. Give one of them a wait.',
 }
 

@@ -170,8 +170,10 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   \`{"field", "op", "value"}\`, where every type takes \`set\` and \`empty\`;
   text \`eq\`; number \`eq\`, \`gt\`, \`gte\`, \`lt\`, \`lte\`; date \`eq\`,
   \`before\`, \`onOrBefore\`, \`after\`, \`onOrAfter\`; boolean \`eq\`; select
-  \`in\` and multi_select \`includes\`, with a list of option values. A rule
-  must test something. A rule is created off.
+  \`in\` and multi_select \`includes\`, with a list of option values; or on
+  the checklist: \`{"checklist": "pass"|"flag"|"pending"}\` for the overall
+  result, \`{"check": "<item key>", "result": "pass"|"flag"|"unknown"}\` for
+  one item. A rule must test something. A rule is created off.
   \`preview\` answers \`{"total", "leads"}\`, who it would move now (a body
   with any of the five previews an unsaved edit); \`enable\` takes
   \`{"expectedCount"}\`, the total you showed the person, and is a 409
@@ -180,7 +182,8 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   such rules. Changing what an enabled rule tests takes \`expectedCount\` the
   same way; \`{"enabled": false}\` turns one off. Leads it moves show actor
   \`rule:<id>\`. A field, or a select option, that a rule names will not
-  delete: a 409 \`field_in_use\` naming \`rules\`.
+  delete: a 409 \`field_in_use\` naming \`rules\`; nor will a checklist item
+  one names (409 \`checklist_item_in_use\`).
 - GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&sort=&order=&limit=&offset=\`.
   Newest first, with a total. \`limit\` defaults to 50, maximum 200. \`spam\`
   defaults to false, so the quarantine is opt-in. \`inStageOver\` and

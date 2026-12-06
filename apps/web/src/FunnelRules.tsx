@@ -29,12 +29,13 @@ function hoursText(hours: number): string {
 }
 
 function answersText(count: number): string {
-  return count === 1 ? '1 field condition holds' : `${count} field conditions hold`
+  return count === 1 ? '1 answer condition holds' : `${count} answer conditions hold`
 }
 
 /**
  * "After 48 hours with no contact in New, move to Contacted." A rule with
- * field conditions (ADR-0016) says how many; the editor for them comes later.
+ * conditions on fields or the checklist (ADR-0016) says how many; the editor
+ * for them comes later.
  */
 export function ruleSentence(
   rule: Pick<StageRule, 'fromStageId' | 'toStageId' | 'condition' | 'hours'> & { answers?: StageRule['answers'] },

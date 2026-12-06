@@ -2,7 +2,8 @@ import { and, asc, eq, sql, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { funnelChecklistItems, leads, pipelines, stages } from '../db/schema.ts'
 import { FIELD_KEY_PATTERN, MAX_FIELD_TEXT_LENGTH } from '../fields/service.ts'
-import { err, ok, type Result } from '../result.ts'
+import { err, errRules, ok, type Result } from '../result.ts'
+import { rulesNamingItem } from '../rules/naming.ts'
 
 // Screening checklists a funnel defines — ADR-0014. Items are funnel
 // configuration (admins); results live on the lead in `checklist`, written by
@@ -37,6 +38,7 @@ export type ChecklistError =
   | 'item_fixed'
   | 'too_many_items'
   | 'invalid_order'
+  | 'checklist_item_in_use'
 
 export interface ChecklistItem {
   id: number
@@ -163,7 +165,11 @@ export function updateChecklistItem(
  * old key finds its values: the key is the identity, not the question.
  */
 export function deleteChecklistItem(db: Db, funnelId: number, itemId: number): Result<ChecklistItem[], ChecklistError> {
-  if (findItem(db, funnelId, itemId) === undefined) return err('item_not_found')
+  const item = findItem(db, funnelId, itemId)
+  if (item === undefined) return err('item_not_found')
+  // A rule is never left testing an item that is gone — ADR-0016.
+  const naming = rulesNamingItem(db, funnelId, item.key)
+  if (naming.length > 0) return errRules('checklist_item_in_use', naming)
   db.delete(funnelChecklistItems).where(eq(funnelChecklistItems.id, itemId)).run()
   return ok(checklistOf(db, funnelId))
 }

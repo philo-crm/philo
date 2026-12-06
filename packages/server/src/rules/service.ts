@@ -2,10 +2,11 @@ import { and, asc, eq, isNull, lte, or, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { leads, pipelines, stageRules, stages } from '../db/schema.ts'
 import type { ChangeFeed } from '../events/feed.ts'
-import { fieldsOf, type FieldDefinition } from '../fields/service.ts'
+import { checklistOf } from '../checklist/service.ts'
+import { fieldsOf } from '../fields/service.ts'
 import { moveLeadInTx } from '../leads/service.ts'
 import { err, ok, type Result } from '../result.ts'
-import { answerSql, parseAnswers, readAnswers, type AnswerCondition } from './answers.ts'
+import { answerContext, answerSql, parseAnswers, readAnswers, type AnswerCondition, type AnswerContext } from './answers.ts'
 
 // Stage rules — ADR-0014, amended by ADR-0016. One narrow kind: when a lead in
 // one stage meets the rule's conditions (an optional time condition and any
@@ -164,25 +165,27 @@ function isHours(raw: unknown): raw is number {
   return Number.isSafeInteger(raw) && (raw as number) >= 1 && (raw as number) <= MAX_RULE_HOURS
 }
 
-function fieldMap(db: Reader, funnelId: number): Map<string, FieldDefinition> {
-  return new Map(fieldsOf(db, funnelId).map((field) => [field.key, field]))
+/** The rule's funnel's fields and checklist items, as they stand now. */
+function contextOf(db: Reader, funnelId: number): AnswerContext {
+  return answerContext(fieldsOf(db, funnelId), checklistOf(db, funnelId))
 }
 
 /**
  * The leads a rule is due for at `now`: in its stage, not spam, past the time
- * condition if it has one, and meeting every answer condition. `no_contact`
+ * condition if it has one, and meeting every answer condition, field or
+ * checklist. `no_contact`
  * measures from the later of the last contact and the stage entry, so a lead
  * that just arrived is not "48 hours without contact" in its first minute —
- * ADR-0014. `fields` are the rule's funnel's, as they stand now.
+ * ADR-0014. `context` is the rule's funnel's fields and items, as they stand now.
  */
-function dueWhere(shape: RuleShape, now: Date, fields: ReadonlyMap<string, FieldDefinition>): SQL {
+function dueWhere(shape: RuleShape, now: Date, context: AnswerContext): SQL {
   const conditions: SQL[] = [eq(leads.currentStageId, shape.fromStageId), eq(leads.isSpam, false)]
   if (shape.condition !== null && shape.hours !== null) {
     const cutoff = new Date(now.getTime() - shape.hours * HOUR_MS)
     conditions.push(lte(leads.stageEnteredAt, cutoff))
     if (shape.condition === 'no_contact') conditions.push(or(isNull(leads.lastContactAt), lte(leads.lastContactAt, cutoff))!)
   }
-  for (const answer of shape.answers) conditions.push(answerSql(answer, fields))
+  for (const answer of shape.answers) conditions.push(answerSql(answer, context))
   return and(...conditions)!
 }
 
@@ -204,7 +207,7 @@ function previewShape(db: Reader, shape: RuleShape, now: Date): RulePreview {
   const rows = db
     .select({ id: leads.id, name: leads.name, stageEnteredAt: leads.stageEnteredAt, lastContactAt: leads.lastContactAt })
     .from(leads)
-    .where(dueWhere(shape, now, fieldMap(db, shape.funnelId)))
+    .where(dueWhere(shape, now, contextOf(db, shape.funnelId)))
     .orderBy(asc(leads.stageEnteredAt), asc(leads.id))
     .all()
   return {
@@ -250,7 +253,7 @@ function shapeOf(db: Reader, funnelId: number, base: Partial<StageRule>, input: 
   }
   let answers: AnswerCondition[] = base.answers ?? []
   if (input.answers !== undefined) {
-    const parsed = parseAnswers(input.answers, fieldsOf(db, funnelId))
+    const parsed = parseAnswers(input.answers, contextOf(db, funnelId))
     if (parsed === undefined) return err('invalid_answers')
     answers = parsed
   }
@@ -440,7 +443,7 @@ export function sweepRules(
     const due = db
       .select({ id: leads.id, stageEnteredAt: leads.stageEnteredAt, lastContactAt: leads.lastContactAt })
       .from(leads)
-      .where(dueWhere(rule, now, fieldMap(db, rule.funnelId)))
+      .where(dueWhere(rule, now, contextOf(db, rule.funnelId)))
       .all()
     for (const lead of due) {
       const at = deadline(rule, lead)
@@ -473,7 +476,7 @@ export function sweepRules(
         .select({ stageId: leads.currentStageId, stageName: stages.name, funnelId: stages.pipelineId })
         .from(leads)
         .innerJoin(stages, eq(stages.id, leads.currentStageId))
-        .where(and(eq(leads.id, leadId), dueWhere(live, now, fieldMap(tx, live.funnelId))))
+        .where(and(eq(leads.id, leadId), dueWhere(live, now, contextOf(tx, live.funnelId))))
         .limit(1)
         .all()
       if (still === undefined) return undefined
