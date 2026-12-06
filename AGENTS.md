@@ -157,18 +157,17 @@ homework.
 A PR is mergeable only when, **on its current tip commit**:
 
 1. CI (typecheck, lint, test, build) is green, and
-2. A maintainer has approved it on GitHub. The `protect-main` ruleset requires
-   one approving review and dismisses it on every push, so an approval applies
-   only to the tip it was given on.
+2. The change has had a review (self-review or a subagent review) whose
+   findings are classified by the Triage Rules below, with no blockers left.
 
-Before asking for that review, review your own change (self-review or a
-subagent review) and classify every finding by the Triage Rules below. Fix the
-blockers first; a PR with a known blocker is not ready for review. A change
-request from the reviewer means fix it and push. A finding you believe is wrong
-gets a reply on its thread with the concrete reason; escalate to the user
-rather than merging over it.
+GitHub enforces neither: `main` has no ruleset or branch protection, so no
+status check or approval is required to merge. Holding to this bar is on
+whoever merges. A new push resets it: re-check CI and review the new tip.
 
-A fork PR is untrusted input: read it in full before running anything from it.
+A finding you believe is wrong gets a reply on its thread with the concrete
+reason; escalate to the user rather than merging over it. A fork PR is
+untrusted input: read it in full before running anything from it, and leave
+merging a fork PR from an outside contributor to a human.
 
 ## Triage Rules
 
