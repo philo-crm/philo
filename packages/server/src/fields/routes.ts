@@ -28,6 +28,8 @@ const FIELD_STATUS: Record<FieldError, ContentfulStatusCode> = {
   field_fixed: 400,
   too_many_fields: 409,
   invalid_order: 400,
+  // ADR-0016: a rule names it; the body names the rules.
+  field_in_use: 409,
 }
 
 function parseId(raw: string | undefined): number | undefined {
@@ -43,7 +45,10 @@ function parseId(raw: string | undefined): number | undefined {
  */
 export function registerFieldRoutes(routes: Hono<AuthEnv>, deps: { db: Db; changes: ChangeFeed }): void {
   function respond<T>(c: Context<AuthEnv>, funnelId: number, result: Result<T, FieldError>, wrap: (value: T) => object, status: ContentfulStatusCode = 200) {
-    if (!result.ok) return c.json({ error: result.error }, FIELD_STATUS[result.error])
+    if (!result.ok) {
+      const body = result.rules === undefined ? { error: result.error } : { error: result.error, rules: result.rules }
+      return c.json(body, FIELD_STATUS[result.error])
+    }
     deps.changes.publish('funnel.changed', funnelId, actorOf(c))
     return c.json(wrap(result.value), status)
   }

@@ -11,6 +11,7 @@ import * as feed from '../src/events/feed.ts'
 import * as fields from '../src/fields/service.ts'
 import * as checklist from '../src/checklist/service.ts'
 import * as rules from '../src/rules/service.ts'
+import * as ruleAnswers from '../src/rules/answers.ts'
 import * as webhooks from '../src/webhooks/service.ts'
 import * as intake from '../src/intake/payload.ts'
 import * as people from '../src/users/routes.ts'
@@ -52,6 +53,8 @@ describe('limits mirror the server', () => {
       MAX_RULES: sdk.MAX_RULES,
       MAX_RULE_HOURS: sdk.MAX_RULE_HOURS,
       RULE_PREVIEW_LIMIT: sdk.RULE_PREVIEW_LIMIT,
+      MAX_RULE_ANSWERS: sdk.MAX_RULE_ANSWERS,
+      FIELD_ANSWER_OPS: sdk.FIELD_ANSWER_OPS,
       MAX_ATTACHMENT_BYTES: sdk.MAX_ATTACHMENT_BYTES,
       MAX_ATTACHMENT_FILENAME_LENGTH: sdk.MAX_ATTACHMENT_FILENAME_LENGTH,
       MAX_STAGE_NAME_LENGTH: sdk.MAX_STAGE_NAME_LENGTH,
@@ -102,6 +105,8 @@ describe('limits mirror the server', () => {
       MAX_RULES: rules.MAX_RULES,
       MAX_RULE_HOURS: rules.MAX_RULE_HOURS,
       RULE_PREVIEW_LIMIT: rules.RULE_PREVIEW_LIMIT,
+      MAX_RULE_ANSWERS: ruleAnswers.MAX_RULE_ANSWERS,
+      FIELD_ANSWER_OPS: ruleAnswers.FIELD_ANSWER_OPS,
       MAX_ATTACHMENT_BYTES: attachments.MAX_ATTACHMENT_BYTES,
       MAX_ATTACHMENT_FILENAME_LENGTH: attachments.MAX_ATTACHMENT_FILENAME_LENGTH,
       MAX_STAGE_NAME_LENGTH: stages.MAX_STAGE_NAME_LENGTH,

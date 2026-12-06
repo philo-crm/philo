@@ -22,12 +22,16 @@ const RULE_STATUS: Record<RuleError, ContentfulStatusCode> = {
   invalid_stage: 400,
   invalid_condition: 400,
   invalid_hours: 400,
+  invalid_answers: 400,
+  no_conditions: 400,
   invalid_enabled: 400,
   too_many_rules: 409,
   expected_count_required: 400,
   invalid_expected_count: 400,
   // More leads would move now than the caller was shown: preview again.
   preview_changed: 409,
+  // Enabling would close a loop of rules with no wait — ADR-0016.
+  rule_cycle: 409,
 }
 
 function parseId(raw: string | undefined): number | undefined {
@@ -43,9 +47,9 @@ function parseId(raw: string | undefined): number | undefined {
 export function registerRuleRoutes(routes: Hono<AuthEnv>, deps: { db: Db; changes: ChangeFeed }): void {
   function answer(c: Context<AuthEnv>, funnelId: number, result: RuleResult, status: ContentfulStatusCode = 200) {
     if (!result.ok) {
-      return 'count' in result
-        ? c.json({ error: result.error, count: result.count }, RULE_STATUS[result.error])
-        : c.json({ error: result.error }, RULE_STATUS[result.error])
+      if ('count' in result) return c.json({ error: result.error, count: result.count }, RULE_STATUS[result.error])
+      if ('rules' in result) return c.json({ error: result.error, rules: result.rules }, RULE_STATUS[result.error])
+      return c.json({ error: result.error }, RULE_STATUS[result.error])
     }
     deps.changes.publish('funnel.changed', funnelId, actorOf(c))
     return c.json({ rule: result.value }, status)
@@ -73,7 +77,7 @@ export function registerRuleRoutes(routes: Hono<AuthEnv>, deps: { db: Db; change
     return answer(c, funnelId, updateRule(deps.db, funnelId, ruleId, body))
   })
 
-  /** The dry run. The body may hold a draft's stages, condition or hours, to preview an edit before saving it. */
+  /** The dry run. The body may hold a draft's stages, time condition or answers, to preview an edit before saving it. */
   routes.post('/:id/rules/:ruleId/preview', async (c) => {
     const funnelId = parseId(c.req.param('id'))
     const ruleId = parseId(c.req.param('ruleId'))

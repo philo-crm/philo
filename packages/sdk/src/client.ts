@@ -347,11 +347,13 @@ export class PhiloClient {
     },
 
     /**
-     * A funnel's stage-timer rules — ADR-0014. Reading is open to everyone; the
-     * rest needs an admin. A rule is created disabled: preview it, show the
-     * person who would move, then enable it with the total they saw. `enable`
-     * fails with `preview_changed` (409, with the new `count`) when more leads
-     * would move than that.
+     * A funnel's stage rules — ADR-0014 and ADR-0016. Reading is open to
+     * everyone; the rest needs an admin. A rule is created disabled: preview
+     * it, show the person who would move, then enable it with the total they
+     * saw. `enable` fails with `preview_changed` (409, with the new `count`)
+     * when more leads would move than that, and with `rule_cycle` (409, naming
+     * the `rules`) when a rule with no time condition would close a loop of
+     * such rules.
      */
     rules: {
       list: async (funnelId: number, signal?: AbortSignal): Promise<StageRule[]> => {

@@ -485,7 +485,7 @@ function handleChecklist(api: FakeApi, method: string, path: string, body: unkno
 
 /** Who a rule would move now, as the server's preview counts them. */
 function ruleDue(api: FakeApi, rule: Pick<StageRule, 'fromStageId' | 'condition' | 'hours'>) {
-  const cutoff = Date.now() - rule.hours * 3_600_000
+  const cutoff = Date.now() - (rule.hours ?? 0) * 3_600_000
   return api.leads
     .filter(
       (lead) =>
@@ -517,6 +517,7 @@ function handleRules(api: FakeApi, method: string, path: string, body: unknown):
       toStageId: payload['toStageId'] as number,
       condition: payload['condition'] as StageRule['condition'],
       hours: payload['hours'] as number,
+      answers: [],
       enabled: false,
       createdAt: new Date().toISOString(),
       actor: `user:${api.user?.id ?? 0}`,

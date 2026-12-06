@@ -28,10 +28,24 @@ function hoursText(hours: number): string {
   return hours === 1 ? '1 hour' : `${hours.toLocaleString('en-US')} hours`
 }
 
-/** "After 48 hours with no contact in New, move to Contacted." */
-export function ruleSentence(rule: Pick<StageRule, 'fromStageId' | 'toStageId' | 'condition' | 'hours'>, stages: readonly StageRecord[]): string {
+function answersText(count: number): string {
+  return count === 1 ? '1 field condition holds' : `${count} field conditions hold`
+}
+
+/**
+ * "After 48 hours with no contact in New, move to Contacted." A rule with
+ * field conditions (ADR-0016) says how many; the editor for them comes later.
+ */
+export function ruleSentence(
+  rule: Pick<StageRule, 'fromStageId' | 'toStageId' | 'condition' | 'hours'> & { answers?: StageRule['answers'] },
+  stages: readonly StageRecord[],
+): string {
   const name = (id: number) => stages.find((stage) => stage.id === id)?.name ?? 'a deleted stage'
-  return `After ${hoursText(rule.hours)} ${CONDITION_LABELS[rule.condition]} in ${name(rule.fromStageId)}, move to ${name(rule.toStageId)}.`
+  const answers = rule.answers?.length ?? 0
+  const move = `move to ${name(rule.toStageId)}`
+  if (rule.condition === null || rule.hours === null) return `When ${answersText(answers)} in ${name(rule.fromStageId)}, ${move}.`
+  const when = `After ${hoursText(rule.hours)} ${CONDITION_LABELS[rule.condition]} in ${name(rule.fromStageId)}`
+  return answers === 0 ? `${when}, ${move}.` : `${when}, if ${answersText(answers)}, ${move}.`
 }
 
 /**

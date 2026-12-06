@@ -1,4 +1,4 @@
-import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, FieldType, LeadEventType, LeadSort, RuleCondition } from './limits.ts'
+import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, FieldAnswerOp, FieldType, LeadEventType, LeadSort, RuleCondition } from './limits.ts'
 
 // The REST shapes are the contract. Each one mirrors a response the server
 // builds; a change on either side lands in the same PR.
@@ -199,27 +199,53 @@ export interface ChecklistItem {
 }
 
 /**
- * A stage-timer rule — ADR-0014: after `hours` in `fromStageId` (time_in_stage),
- * or `hours` without contact counted from the later of the last contact and the
- * stage entry (no_contact), the lead moves to `toStageId`. Created disabled;
- * enabled only against a preview's count.
+ * One condition on a typed field — ADR-0016. Every type takes `set` and
+ * `empty` (no `value`; a blank text or an empty list is empty). Beyond those:
+ * `text` takes `eq` (exact); `number` takes `eq`, `gt`, `gte`, `lt`, `lte`;
+ * `date` takes `eq`, `before`, `onOrBefore`, `after`, `onOrAfter` against a
+ * `YYYY-MM-DD` day; `boolean` takes `eq`; `select` takes `in` and
+ * `multi_select` takes `includes` (any of), both against a list of option
+ * values. A stored value that does not fit its field never satisfies a
+ * comparison.
+ */
+export interface FieldAnswer {
+  field: string
+  op: FieldAnswerOp
+  value?: string | number | boolean | string[] | undefined
+}
+
+export type AnswerCondition = FieldAnswer
+
+/**
+ * A stage rule — ADR-0014, amended by ADR-0016. A lead in `fromStageId` moves
+ * to `toStageId` once every condition holds: the time condition, if any (after
+ * `hours` in the stage for time_in_stage, or `hours` without contact counted
+ * from the later of the last contact and the stage entry for no_contact), and
+ * every one of `answers`. A rule with no time condition moves a lead at the
+ * next sweep, within a minute. Created disabled; enabled only against a
+ * preview's count.
  */
 export interface StageRule {
   id: number
   funnelId: number
   fromStageId: number
-  condition: RuleCondition
-  hours: number
+  /** Null, with `hours`, when the rule tests only answers. */
+  condition: RuleCondition | null
+  hours: number | null
+  answers: AnswerCondition[]
   toStageId: number
   enabled: boolean
   createdAt: string
   actor: string
 }
 
+/** A rule must test something: a time condition, at least one answer, or both. */
 export interface NewStageRule {
   fromStageId: number
-  condition: RuleCondition
-  hours: number
+  /** Leave out, with `hours`, for a rule that tests only answers. */
+  condition?: RuleCondition | null | undefined
+  hours?: number | null | undefined
+  answers?: AnswerCondition[] | undefined
   toStageId: number
 }
 
@@ -233,8 +259,11 @@ export type StageRuleDraft = { [K in keyof NewStageRule]?: NewStageRule[K] | und
  */
 export interface StageRulePatch {
   fromStageId?: number | undefined
-  condition?: RuleCondition | undefined
-  hours?: number | undefined
+  /** `null` drops the time condition, and `hours` with it. */
+  condition?: RuleCondition | null | undefined
+  hours?: number | null | undefined
+  /** Replaces the whole list. */
+  answers?: AnswerCondition[] | undefined
   toStageId?: number | undefined
   enabled?: false | undefined
   expectedCount?: number | undefined

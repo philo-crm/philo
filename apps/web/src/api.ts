@@ -632,6 +632,7 @@ const FIELD_MESSAGES: Record<string, string> = {
   field_fixed: 'A field\'s key and type cannot change. Add a new field instead.',
   too_many_fields: 'That is as many fields as one funnel can hold.',
   invalid_order: 'The fields changed while that was in flight. Reload and try again.',
+  field_in_use: 'A rule tests this field or choice. Change or delete the rule first.',
 }
 
 export function fieldErrorMessage(error: unknown): string {
@@ -710,6 +711,9 @@ const RULE_MESSAGES: Record<string, string> = {
   too_many_rules: 'That is as many rules as one funnel can hold.',
   rule_not_found: 'That rule no longer exists. Reload and try again.',
   preview_changed: 'More leads would move now than the preview showed. Check the new preview before turning it on.',
+  invalid_answers: 'One of the rule\'s field conditions does not fit its field.',
+  no_conditions: 'A rule needs a wait, a field condition, or both.',
+  rule_cycle: 'This rule and another with no wait would move leads back and forth. Give one of them a wait.',
 }
 
 export function ruleErrorMessage(error: unknown): string {

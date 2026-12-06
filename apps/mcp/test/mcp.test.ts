@@ -491,6 +491,35 @@ describe('mcp lead tools', () => {
     })
   })
 
+  it('takes field conditions on a rule, and names the rules in a loop refusal — ADR-0016', async () => {
+    const testApp = createTestApp()
+    const { key } = agentKey(testApp)
+
+    await withMcpClient(testApp, key, async (call) => {
+      const funnelId = ((await call('list_funnels')).data['funnels'] as { id: number }[])[0]!.id
+      const [a, b] = ((await call('list_stages', { funnelId })).data['stages'] as { id: number }[]).map((s) => s.id)
+      const field = await call('create_field', { funnelId, key: 'years', label: 'Years', type: 'number' })
+      expect(field.isError).toBe(false)
+      const answers = [{ field: 'years', op: 'lt', value: 2 }]
+      const forth = await call('create_stage_rule', { funnelId, fromStageId: a, toStageId: b, answers })
+      const rule = forth.data['rule'] as { id: number; condition: unknown; hours: unknown; answers: unknown }
+      expect(rule).toMatchObject({ condition: null, hours: null, answers })
+      const back = await call('create_stage_rule', { funnelId, fromStageId: b, toStageId: a, answers: [{ field: 'years', op: 'set' }] })
+      const backId = (back.data['rule'] as { id: number }).id
+
+      expect((await call('preview_stage_rule', { funnelId, ruleId: rule.id, answers: [{ field: 'years', op: 'empty' }] })).data).toMatchObject({ total: 0 })
+      expect((await call('enable_stage_rule', { funnelId, ruleId: rule.id, expectedCount: 0 })).isError).toBe(false)
+      const loop = await call('enable_stage_rule', { funnelId, ruleId: backId, expectedCount: 0 })
+      expect(loop.isError).toBe(true)
+      expect(loop.data).toMatchObject({ error: 'rule_cycle', rules: [rule.id, backId] })
+
+      const fieldId = (field.data['field'] as { id: number }).id
+      expect((await call('delete_field', { funnelId, fieldId })).data).toMatchObject({ error: 'field_in_use', rules: [rule.id, backId] })
+      const wrong = await call('create_stage_rule', { funnelId, fromStageId: a, toStageId: b, answers: [{ field: 'years', op: 'before', value: '2027-01-01' }] })
+      expect(wrong.data).toMatchObject({ error: 'invalid_answers' })
+    })
+  })
+
   it('reads the spam quarantine only when asked, and refuses a date it cannot parse', async () => {
     const testApp = createTestApp()
     const { key } = agentKey(testApp)

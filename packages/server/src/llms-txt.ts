@@ -161,16 +161,26 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   sorting candidates, not a compliance record.
 - GET /funnels/{id}/rules, POST /funnels/{id}/rules, PATCH and DELETE
   /funnels/{id}/rules/{ruleId}, POST /funnels/{id}/rules/{ruleId}/preview,
-  POST /funnels/{id}/rules/{ruleId}/enable — stage-timer rules:
-  \`{"fromStageId", "condition", "hours", "toStageId"}\`. \`condition\` is
+  POST /funnels/{id}/rules/{ruleId}/enable — stage rules:
+  \`{"fromStageId", "condition", "hours", "answers", "toStageId"}\`. A lead in
+  \`fromStageId\` moves once every condition holds. \`condition\` is
   \`time_in_stage\` or \`no_contact\` (hours without contact, counted from the
-  later of the last contact and the stage entry). A rule is created off.
+  later of the last contact and the stage entry), or null with \`hours\` for no
+  wait. \`answers\` (up to 10) are conditions on typed fields:
+  \`{"field", "op", "value"}\`, where every type takes \`set\` and \`empty\`;
+  text \`eq\`; number \`eq\`, \`gt\`, \`gte\`, \`lt\`, \`lte\`; date \`eq\`,
+  \`before\`, \`onOrBefore\`, \`after\`, \`onOrAfter\`; boolean \`eq\`; select
+  \`in\` and multi_select \`includes\`, with a list of option values. A rule
+  must test something. A rule is created off.
   \`preview\` answers \`{"total", "leads"}\`, who it would move now (a body
-  with any of the four previews an unsaved edit); \`enable\` takes
+  with any of the five previews an unsaved edit); \`enable\` takes
   \`{"expectedCount"}\`, the total you showed the person, and is a 409
-  \`preview_changed\` with the new \`count\` if more would move now. Changing
-  what an enabled rule tests takes \`expectedCount\` the same way;
-  \`{"enabled": false}\` turns one off. Leads it moves show actor \`rule:<id>\`.
+  \`preview_changed\` with the new \`count\` if more would move now, or a 409
+  \`rule_cycle\` naming \`rules\` if a rule with no wait would close a loop of
+  such rules. Changing what an enabled rule tests takes \`expectedCount\` the
+  same way; \`{"enabled": false}\` turns one off. Leads it moves show actor
+  \`rule:<id>\`. A field, or a select option, that a rule names will not
+  delete: a 409 \`field_in_use\` naming \`rules\`.
 - GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&sort=&order=&limit=&offset=\`.
   Newest first, with a total. \`limit\` defaults to 50, maximum 200. \`spam\`
   defaults to false, so the quarantine is opt-in. \`inStageOver\` and
@@ -253,7 +263,7 @@ promoted out of spam), \`lead.updated\` (contact, details, a note or a file),
 \`lead.deleted\` (\`data.leadId\` only) and \`funnel.changed\` (its stages or
 name). Quarantined leads produce none. \`actor\` says who made the change, as
 the lead timeline does: \`user:<id>\`, \`api_key:<id>\`, \`oauth:<client_id>\`,
-\`form:<form_key>\` or \`rule:<id>\` (a stage-timer rule) — a receiver that writes back can skip its own changes by
+\`form:<form_key>\` or \`rule:<id>\` (a stage rule) — a receiver that writes back can skip its own changes by
 it. A body looks like:
 
     {"id":"<uuid>","type":"lead.stage_changed","occurredAt":"...","actor":"api_key:2",

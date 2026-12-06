@@ -11,6 +11,8 @@ import {
   LEAD_EVENT_TYPES,
   LEAD_SORTS,
   RULE_CONDITIONS,
+  FIELD_ANSWER_OPS,
+  MAX_RULE_ANSWERS,
   MAX_ATTACHMENT_BYTES,
   MAX_AUTH_HEADER_NAME_LENGTH,
   MAX_AUTH_HEADER_VALUE_LENGTH,
@@ -63,8 +65,9 @@ Two things worth knowing before you write anything:
   screening checklist (list_checklist_items): record each item's result (pass,
   flag, unknown) in the lead's \`checklist\` with update_lead; \`checklistStatus\`
   is the overall result. It is a working aid for sorting candidates, not a
-  compliance record. A funnel may also move leads by itself after a time in a
-  stage (list_stage_rules); those moves show actor rule:<id>. Anything else you
+  compliance record. A funnel may also move leads by itself, after a time in a
+  stage or by the values of its typed fields (list_stage_rules); those moves
+  show actor rule:<id>. Anything else you
   learn goes in
   \`details\` (update_lead) or as a file (add_lead_attachment).
   Both may hold sensitive personal data when the business needs it; the
@@ -715,7 +718,8 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Changes a field\'s label, options or intake keys; a part you leave out is unchanged. Key and ' +
         'type cannot change. Removing an option keeps the values that used it on leads, where they ' +
-        'show as not matching an option.',
+        'show as not matching an option. Removing an option a stage rule names is refused with ' +
+        'field_in_use, naming the rules.',
       inputSchema: {
         funnelId: FUNNEL_ID,
         fieldId: FIELD_ID,
@@ -747,7 +751,8 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       title: 'Delete a typed field',
       description:
         'Deletes the definition and answers with the fields that remain. Values already on leads are ' +
-        'kept and show as extras that can be cleared; nothing a person entered is deleted.',
+        'kept and show as extras that can be cleared; nothing a person entered is deleted. Refused with ' +
+        'field_in_use, naming the rules, while a stage rule tests the field.',
       inputSchema: { funnelId: FUNNEL_ID, fieldId: FIELD_ID },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
@@ -847,32 +852,62 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
   server.registerTool(
     'list_stage_rules',
     {
-      title: 'List a funnel\'s stage-timer rules',
+      title: 'List a funnel\'s stage rules',
       description:
-        'The automatic moves a funnel defines: after `hours` in fromStageId (time_in_stage), or `hours` ' +
-        'without contact counted from the later of the last contact and the stage entry (no_contact), ' +
-        'a lead moves to toStageId. A move made by a rule shows on the timeline with actor rule:<id>.',
+        'The automatic moves a funnel defines. A lead in fromStageId moves to toStageId once every ' +
+        'condition holds: the time condition if there is one (`hours` in the stage for time_in_stage, ' +
+        'or `hours` without contact counted from the later of the last contact and the stage entry for ' +
+        'no_contact), and every one of `answers`, conditions on its typed field values. A rule with no ' +
+        'time condition moves a lead within a minute of its answers fitting. A move made by a rule ' +
+        'shows on the timeline with actor rule:<id>.',
       inputSchema: { funnelId: FUNNEL_ID },
       annotations: { readOnlyHint: true },
     },
     (args) => call('rules', () => philo.funnels.rules.list(args.funnelId)),
   )
 
+  const FIELD_ANSWER = z
+    .object({
+      field: z.string().describe('A field key, from list_fields.'),
+      op: z.enum(FIELD_ANSWER_OPS),
+      value: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).optional(),
+    })
+    .describe(
+      'A condition on a typed field. Every type takes set and empty (no value). text: eq (exact). ' +
+        'number: eq, gt, gte, lt, lte. date: eq, before, onOrBefore, after, onOrAfter, with a ' +
+        'YYYY-MM-DD value. boolean: eq. select: in, multi_select: includes (any of), both with a list ' +
+        'of option values.',
+    )
+
   const RULE_SHAPE = {
     fromStageId: STAGE_ID.describe('The stage the rule watches.'),
-    condition: z.enum(RULE_CONDITIONS).describe('time_in_stage, or no_contact (no contact logged for `hours`).'),
-    hours: z.number().int().min(1).max(MAX_RULE_HOURS),
+    condition: z
+      .enum(RULE_CONDITIONS)
+      .nullable()
+      .describe('time_in_stage, or no_contact (no contact logged for `hours`). Null, or left out, for a rule that tests only answers.'),
+    hours: z.number().int().min(1).max(MAX_RULE_HOURS).nullable().describe('With condition; null without it.'),
+    answers: z
+      .array(FIELD_ANSWER)
+      .max(MAX_RULE_ANSWERS)
+      .describe('Conditions on typed field values, all of which must hold. A rule needs a time condition, answers, or both.'),
     toStageId: STAGE_ID.describe('Where the lead moves. Another stage of the same funnel.'),
   }
 
   server.registerTool(
     'create_stage_rule',
     {
-      title: 'Add a stage-timer rule',
+      title: 'Add a stage rule',
       description:
         'Adds a rule, always disabled. It applies to leads already in its stage, so before enabling it ' +
         'call preview_stage_rule and show the person who would move.',
-      inputSchema: { funnelId: FUNNEL_ID, ...RULE_SHAPE },
+      inputSchema: {
+        funnelId: FUNNEL_ID,
+        fromStageId: RULE_SHAPE.fromStageId,
+        condition: RULE_SHAPE.condition.optional(),
+        hours: RULE_SHAPE.hours.optional(),
+        answers: RULE_SHAPE.answers.optional(),
+        toStageId: RULE_SHAPE.toStageId,
+      },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     ({ funnelId, ...rule }) => call('rule', () => philo.funnels.rules.create(funnelId, rule)),
@@ -881,11 +916,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
   server.registerTool(
     'preview_stage_rule',
     {
-      title: 'Preview a stage-timer rule',
+      title: 'Preview a stage rule',
       description:
         'Who the rule would move right now: `total`, and the leads longest in the stage first. Changes ' +
-        'nothing. Pass any of fromStageId, condition, hours or toStageId to preview an edit before ' +
-        'saving it.',
+        'nothing. Pass any of fromStageId, condition, hours, answers or toStageId to preview an edit ' +
+        'before saving it.',
       inputSchema: { funnelId: FUNNEL_ID, ruleId: RULE_ID, ...partialShape() },
       annotations: { readOnlyHint: true },
     },
@@ -895,12 +930,13 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
   server.registerTool(
     'enable_stage_rule',
     {
-      title: 'Turn on a stage-timer rule',
+      title: 'Turn on a stage rule',
       description:
-        'Turns the rule on; it starts moving leads within a minute, including leads already past its ' +
-        'condition. Show the person the preview_stage_rule result first and pass its `total` as ' +
+        'Turns the rule on; it starts moving leads within a minute, including leads already meeting its ' +
+        'conditions. Show the person the preview_stage_rule result first and pass its `total` as ' +
         'expectedCount, once they agree. Refused with preview_changed (and the new count) if more leads ' +
-        'would move now than that: preview again.',
+        'would move now than that: preview again. Refused with rule_cycle (naming the rules) if a rule ' +
+        'with no time condition would close a loop of such rules: give one of them a time condition.',
       inputSchema: { funnelId: FUNNEL_ID, ruleId: RULE_ID, expectedCount: z.number().int().min(0) },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
@@ -910,11 +946,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
   server.registerTool(
     'update_stage_rule',
     {
-      title: 'Change or turn off a stage-timer rule',
+      title: 'Change or turn off a stage rule',
       description:
-        'Changes stages, condition or hours, or turns the rule off with enabled: false. To turn it on, ' +
-        'use enable_stage_rule. Changing what an enabled rule tests needs expectedCount, the total ' +
-        'preview_stage_rule showed for the edit.',
+        'Changes stages, the time condition (condition: null drops it) or answers (the whole list), or ' +
+        'turns the rule off with enabled: false. To turn it on, use enable_stage_rule. Changing what an ' +
+        'enabled rule tests needs expectedCount, the total preview_stage_rule showed for the edit.',
       inputSchema: {
         funnelId: FUNNEL_ID,
         ruleId: RULE_ID,
@@ -930,7 +966,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
   server.registerTool(
     'delete_stage_rule',
     {
-      title: 'Delete a stage-timer rule',
+      title: 'Delete a stage rule',
       description: 'Deletes the rule and answers with the rules that remain. Moves it already made stay.',
       inputSchema: { funnelId: FUNNEL_ID, ruleId: RULE_ID },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
@@ -943,6 +979,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       fromStageId: RULE_SHAPE.fromStageId.optional(),
       condition: RULE_SHAPE.condition.optional(),
       hours: RULE_SHAPE.hours.optional(),
+      answers: RULE_SHAPE.answers.optional(),
       toStageId: RULE_SHAPE.toStageId.optional(),
     }
   }
