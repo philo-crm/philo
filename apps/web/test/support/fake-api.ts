@@ -649,6 +649,7 @@ function handleConversions(api: FakeApi, method: string, path: string, body: unk
       enabled: false,
       config: { datasetId: config.datasetId, testEventCode: config.testEventCode ?? '' },
       hasSecret: token !== undefined,
+      credentialLabel: null,
       stageEvents: payload['stageEvents'] === undefined ? [] : stageEvents(payload['stageEvents']),
       clickIdKeys: {},
       sendContact: true,

@@ -12,6 +12,7 @@ function metaConnection(overrides: Partial<ConversionConnection> = {}): Conversi
     enabled: false,
     config: { datasetId: '987654321', testEventCode: '' },
     hasSecret: true,
+    credentialLabel: null,
     stageEvents: [],
     clickIdKeys: {},
     sendContact: true,

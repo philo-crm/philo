@@ -148,8 +148,8 @@ export const MAX_WEBHOOK_URL_LENGTH = 2_000
 export const MAX_AUTH_HEADER_NAME_LENGTH = 100
 export const MAX_AUTH_HEADER_VALUE_LENGTH = 4_000
 
-/** packages/server/src/conversions — ad-platform conversion tracking, ADR-0015. */
-export const CONVERSION_PROVIDERS = ['meta'] as const
+/** packages/server/src/conversions — ad-platform conversion tracking, ADR-0015 and ADR-0021. */
+export const CONVERSION_PROVIDERS = ['meta', 'google'] as const
 export type ConversionProvider = (typeof CONVERSION_PROVIDERS)[number]
 /** The intake keys a connection reads platform ids and consent from. */
 export const MAX_CONVERSION_INTAKE_KEY_LENGTH = 100

@@ -82,7 +82,7 @@ export function buildConversion(
     const email = normalizeEmail(lead.email)
     if (email !== undefined) emailHash = sha256Hex(provider.normalizeEmail?.(email) ?? email)
     const phone = normalizePhone(lead.phone, target.phoneCountryCode)
-    if (phone !== undefined) phoneHash = sha256Hex(phone)
+    if (phone !== undefined) phoneHash = sha256Hex(provider.normalizePhone?.(phone) ?? phone)
   }
   if (Object.keys(ids).length === 0 && emailHash === undefined && phoneHash === undefined) return undefined
 
@@ -210,7 +210,7 @@ export function startConversionDelivery(db: Db, feed: ChangeFeed, tuning: Conver
 /** The settings screen's Test: one call, no retries, answered with how it went. */
 export async function testConnection(db: Db, target: ConversionTarget, tuning: ConversionTuning = {}): Promise<SendOutcome> {
   const outcome = await target.provider
-    .test(target.config, target.secret, sendContext(tuning))
+    .test(target.config, target.secret, sendContext(tuning), [...target.stageEvents.values()])
     .catch((caught: unknown): SendOutcome => {
       const message = caught instanceof Error ? caught.message : String(caught)
       return { status: null, ok: false, permanent: false, error: message }

@@ -321,10 +321,14 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   its value.
 - GET /funnels/{id}/conversions, POST, PATCH and DELETE
   /funnels/{id}/conversions/{connectionId}, POST .../{connectionId}/test — a
-  funnel's ad-platform connections (Meta for now): \`{"provider": "meta",
+  funnel's ad-platform connections, Meta or Google: \`{"provider": "meta",
   "config": {"datasetId": "..."}, "secret": {"accessToken": "..."},
   "stageEvents": [{"stageId": n, "eventName": "..."}], "clickIdKeys":
-  {"lead_id": "<intake key>", "fbc": "<intake key>"}}\`. Created off; PATCH
+  {"lead_id": "<intake key>", "fbc": "<intake key>"}}\`, or
+  \`{"provider": "google", "config": {"customerId": "123-456-7890"},
+  "secret": {"serviceAccountKey": "<key file JSON>"}, "stageEvents":
+  [{"stageId": n, "eventName": "<conversion action ID>"}], "clickIdKeys":
+  {"gclid": "<intake key>"}}\`. Created off; PATCH
   \`{"enabled": true}\` turns one on. A lead entering a listed stage is sent
   as the platform's own ids and SHA-256 hashes of its email and phone, never
   its name, details or field values, and by default only if it carries an id

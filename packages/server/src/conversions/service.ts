@@ -10,12 +10,14 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { conversionConnections, pipelines, settings, stages } from '../db/schema.ts'
 import { err, ok, type Result } from '../result.ts'
+import { googleProvider } from './google.ts'
 import { metaProvider } from './meta.ts'
 import type { ConversionProvider } from './provider.ts'
 
 /** Every adapter this release ships. A connection can name nothing else. */
 export const PROVIDERS: Readonly<Record<string, ConversionProvider>> = {
   meta: metaProvider as unknown as ConversionProvider,
+  google: googleProvider as unknown as ConversionProvider,
 }
 export const PROVIDER_IDS = Object.keys(PROVIDERS)
 
@@ -58,6 +60,8 @@ export interface ConversionConnectionRecord {
   enabled: boolean
   config: Record<string, unknown>
   hasSecret: boolean
+  /** Who the credentials sign in as, where the platform has such a thing (Google's service account email). */
+  credentialLabel: string | null
   stageEvents: StageEvent[]
   clickIdKeys: Record<string, string>
   sendContact: boolean
@@ -139,6 +143,13 @@ function storedClickIdKeys(row: Row): Record<string, string> {
   return Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
 }
 
+function credentialLabelOf(row: Row): string | null {
+  const provider = PROVIDERS[row.provider]
+  if (provider?.credentialLabel === undefined || row.secret === null) return null
+  const secret = provider.parseSecret(parseJson<unknown>(row.secret, null, isObject))
+  return secret.ok ? provider.credentialLabel(secret.value) : null
+}
+
 function toRecord(db: Db, row: Row): ConversionConnectionRecord {
   const counts = countsOf(db, row.id)
   return {
@@ -148,6 +159,7 @@ function toRecord(db: Db, row: Row): ConversionConnectionRecord {
     enabled: row.enabled,
     config: parseJson<Record<string, unknown>>(row.config, {}, isObject),
     hasSecret: row.secret !== null,
+    credentialLabel: credentialLabelOf(row),
     stageEvents: storedStageEvents(row),
     clickIdKeys: storedClickIdKeys(row),
     sendContact: row.sendContact,

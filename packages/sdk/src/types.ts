@@ -862,11 +862,16 @@ export interface ConversionConnection {
   funnelId: number
   provider: ConversionProvider
   enabled: boolean
-  /** The adapter's non-secret settings. Meta: `{ datasetId, testEventCode }`. */
+  /**
+   * The adapter's non-secret settings. Meta: `{ datasetId, testEventCode }`.
+   * Google: `{ customerId, loginCustomerId, auth }`.
+   */
   config: Record<string, unknown>
   hasSecret: boolean
+  /** Who the credentials sign in as, where the platform has that (Google's service account email). */
+  credentialLabel: string | null
   stageEvents: ConversionStageEvent[]
-  /** The adapter's id type to the intake key in `fields` that holds it. Meta: `lead_id`, `fbc`. */
+  /** The adapter's id type to the intake key in `fields` that holds it. Meta: `lead_id`, `fbc`. Google: `gclid`, `gbraid`, `wbraid`. */
   clickIdKeys: Record<string, string>
   sendContact: boolean
   requirePlatformId: boolean
@@ -885,12 +890,16 @@ export interface ConversionConnection {
  * A connection's settings. On update a key left out keeps its value. A
  * connection is created off; turning it on needs credentials and a stage.
  * Changing the account in `config` clears stored credentials unless `secret`
- * comes with it. `eventName` left out names the event after the stage.
+ * comes with it. `eventName` left out names the event after the stage (Meta);
+ * Google needs a conversion action ID for each stage.
  */
 export interface ConversionConnectionInput {
   enabled?: boolean | undefined
   config?: Record<string, unknown> | undefined
-  /** Meta: `{ accessToken }`. Null clears it. Never answered back. */
+  /**
+   * Meta: `{ accessToken }`. Google: `{ serviceAccountKey }`, the key file's
+   * JSON. Null clears it. Never answered back.
+   */
   secret?: Record<string, unknown> | null | undefined
   stageEvents?: Array<{ stageId: number; eventName?: string | undefined }> | undefined
   clickIdKeys?: Record<string, string> | undefined

@@ -90,9 +90,9 @@ never field values.
 - [x] 2.2 PWA connection settings in funnel settings, with the last outcome
       and a test send, and docs saying that hashed contact details are
       personal data and that a sent event can't be taken back (#121)
-- [ ] 2.3 [ADR-0021](adr/0021-google-ads-conversions.md), Google Ads through
+- [x] 2.3 [ADR-0021](adr/0021-google-ads-conversions.md), Google Ads through
       the Data Manager API, with a service account key or a hosted Google
-      sign-in
+      sign-in (#141)
 - [ ] 2.4 Google Ads adapter with service account keys: token exchange,
       Google's normalization, batching per conversion action, a
       `validateOnly` test; the Ad tracking screen's Google form; DESIGN.md

@@ -73,7 +73,17 @@ export interface ConversionProvider<Config = Record<string, unknown>, Secret = R
   idsFromAttribution?(attribution: Attribution, filedAt: Date): Record<string, string>
   /** A stricter email normalization the platform defines, applied after the core's, before hashing. */
   normalizeEmail?(email: string): string
+  /**
+   * The platform's form of the core's E.164 digits (Google wants the `+`),
+   * applied before hashing — ADR-0021.
+   */
+  normalizePhone?(digits: string): string
+  /** Who the stored credentials sign in as, safe to show beside the connection (never the secret itself). */
+  credentialLabel?(secret: Secret): string
   send(conversions: Conversion[], config: Config, secret: Secret, context: SendContext): Promise<SendOutcome>
-  /** The settings screen's Test: the platform's test event where it has one, else a credentials check. */
-  test(config: Config, secret: Secret, context: SendContext): Promise<SendOutcome>
+  /**
+   * The settings screen's Test: the platform's test event where it has one, else a credentials check.
+   * `eventNames` are the connection's reported events (Google checks its conversion actions).
+   */
+  test(config: Config, secret: Secret, context: SendContext, eventNames?: readonly string[]): Promise<SendOutcome>
 }

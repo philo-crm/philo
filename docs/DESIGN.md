@@ -461,6 +461,24 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   "crm", lead_event_source: "Philo" }`, up to 1,000 per batch, at most 7 days
   old. Test sends a `PhiloTest` event when a test code is set, and otherwise
   checks the token can read the dataset.
+- **Google** (`google.ts`, [ADR-0021](adr/0021-google-ads-conversions.md)):
+  `config` is `{ customerId, loginCustomerId, auth }` (10-digit Google Ads ids,
+  dashes dropped; `auth` is `service_account` until the hosted sign-in, 2.5),
+  `secret` takes `{ serviceAccountKey }`, the key file's JSON, and keeps only
+  its `client_email` and `private_key` (RSA, PKCS #8); the connection answers
+  the email as `credentialLabel`. Each `stageEvents` entry must name a
+  conversion action ID. Ids are `gclid`, `wbraid`, `gbraid` (one per event, in
+  that order), from intake keys or `attribution`. Philo signs an RS256 JWT for
+  the `datamanager` scope, trades it at `oauth2.googleapis.com/token`, and
+  keeps the access token in memory until 5 minutes before it expires. Events
+  go to `datamanager.googleapis.com/<DATA_MANAGER_VERSION>/events:ingest`
+  with one destination per conversion action, `encoding: "HEX"`,
+  `eventSource: "OTHER"`, `transactionId` = the event id, hashes of the email
+  (Gmail dots and `+suffix` dropped) and the phone (E.164 with the `+`), and
+  `consent.adUserData` granted when a consent key is set. Up to 2,000 per
+  batch, at most 90 days old. A batch refused with 400 is resent one event at
+  a time. Test is a `validateOnly` call to each listed conversion action, or
+  only a sign-in when none is listed.
 - **The PWA** puts it under Funnel settings, Ad tracking: connect with a
   dataset ID and token, tick the stages to report and name their events, set
   the intake keys for Meta's ids, and turn it on through a confirm that says
