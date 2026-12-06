@@ -1,6 +1,6 @@
 # 0014 — Typed fields, screening checklists and stage timers, defined per funnel
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Amends:** [ADR-0003](0003-lead-entity-with-json-fields.md)'s rejection of
   a custom-field engine (its Option B) and DESIGN.md's deferral of one: a
