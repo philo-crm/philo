@@ -185,8 +185,8 @@ paper. It does not add an owner: ADR-0012's unowned leads stand.
   - what the timeline records: the date and the note, or only that it changed
   - the overdue reminder channel and when it goes out: a daily push and email
     digest, best-effort under ADR-0004
-- [ ] 4.1 Schema and service: migration, `update_lead`, a `nextStepDue`
-      filter and a sort; REST, SDK and MCP
+- [x] 4.1 Schema and service: migration, `update_lead`, a `nextStepDue`
+      filter and a sort; REST, SDK and MCP (#125)
 - [ ] 4.2 PWA: a list column, a control on the lead, an overdue badge
 - [ ] 4.3 Daily overdue digest
 
