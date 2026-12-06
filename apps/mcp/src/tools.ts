@@ -525,11 +525,26 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         leadId: LEAD_ID,
         stageId: z.number().int().positive().describe('Stage to move to.'),
         send_email: z.boolean().optional().describe("Send the stage's email to the lead. Default false."),
+        email_hash: z
+          .string()
+          .optional()
+          .describe(
+            'The hash from preview_stage_email. With it, the move is refused (stage_email_changed) unless ' +
+              'that exact email would still be sent.',
+          ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     (args) =>
-      call(null, () => philo.leads.move(args.leadId, args.stageId, args.send_email === true ? { sendEmail: true } : {})),
+      call(null, () =>
+        philo.leads.move(
+          args.leadId,
+          args.stageId,
+          args.send_email === true
+            ? { sendEmail: true, ...(args.email_hash === undefined ? {} : { emailHash: args.email_hash }) }
+            : {},
+        ),
+      ),
   )
 
   server.registerTool(

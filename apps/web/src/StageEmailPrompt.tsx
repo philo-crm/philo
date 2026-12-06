@@ -35,7 +35,7 @@ export interface StageEmailMover {
  */
 export function useStageEmailMover(): StageEmailMover {
   const [pending, setPending] = useState<Pending | undefined>(undefined)
-  const [notice, setNotice] = useState<string | undefined>(undefined)
+  const [notice, setNotice] = useState<{ text: string; ok: boolean } | undefined>(undefined)
 
   async function move(leadId: number, stageId: number, stageName: string): Promise<LeadDetail | undefined> {
     setNotice(undefined)
@@ -48,11 +48,13 @@ export function useStageEmailMover(): StageEmailMover {
     if (choice === 'cancel') return undefined
     if (choice === 'skip') return moveLeadStage(leadId, stageId)
 
-    const moved = await moveLeadAndEmail(leadId, stageId)
+    // Refused with 409 stage_email_changed if the email is no longer the one
+    // just read; the caller shows that, and nothing has moved.
+    const moved = await moveLeadAndEmail(leadId, stageId, email.hash)
     setNotice(
       moved.stageEmail.status === 'sending'
-        ? `Sending the ${stageName} email to ${moved.stageEmail.to}.`
-        : STAGE_EMAIL_SKIPPED[moved.stageEmail.reason],
+        ? { text: `Sending the ${stageName} email to ${moved.stageEmail.to}.`, ok: true }
+        : { text: STAGE_EMAIL_SKIPPED[moved.stageEmail.reason], ok: false },
     )
     return moved.lead
   }
@@ -60,8 +62,8 @@ export function useStageEmailMover(): StageEmailMover {
   const prompt = (
     <>
       {notice !== undefined && (
-        <p className="notice notice-ok" role="status">
-          {notice}
+        <p className={notice.ok ? 'notice notice-ok' : 'notice notice-warn'} role="status">
+          {notice.text}
         </p>
       )}
       {pending !== undefined && (

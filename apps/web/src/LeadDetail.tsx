@@ -264,7 +264,7 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
                 const stageName = stages.data?.find((stage) => stage.id === stageId)?.name ?? 'stage'
                 // Cancelled at the email prompt: nothing moved, and the select
                 // snaps back to the stage the record still names.
-                void run(async () => (await stageMover.move(leadId, stageId, stageName)) ?? record)
+                void run(async () => (await stageMover.move(leadId, stageId, stageName)) ?? fetchLead(leadId))
               }}
             >
               {/* Until the funnel loads, the only option is where the lead already is. */}

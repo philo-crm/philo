@@ -183,8 +183,10 @@ export class PhiloClient {
     /**
      * A move that may send the stage's email — ADR-0019. Nothing is sent
      * unless `sendEmail` is true; the answer says whether it is going out.
+     * With `emailHash` from `stageEmail`, the move is refused (409
+     * `stage_email_changed`) unless that exact email would still be sent.
      */
-    move: (id: number, stageId: number, options: { sendEmail?: boolean } = {}): Promise<StageMove> =>
+    move: (id: number, stageId: number, options: { sendEmail?: boolean; emailHash?: string } = {}): Promise<StageMove> =>
       this.#http.request('POST', `${API}/leads/${id}/stage`, { stageId, ...options }),
 
     /** What moving into `stageId` would offer to send this lead, or null and why not. */

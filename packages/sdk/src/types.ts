@@ -468,7 +468,7 @@ export type EmailSettingsPatch = Partial<
  * Why a requested stage email is not going out — ADR-0019. Mirrors
  * packages/server/src/email/stage.ts.
  */
-export type StageEmailSkip = 'not_requested' | 'unchanged' | 'no_template' | 'no_email' | 'not_configured'
+export type StageEmailSkip = 'not_requested' | 'unchanged' | 'no_template' | 'no_email' | 'not_configured' | 'spam'
 
 /** What a move says about its stage email. */
 export type StageEmailOutcome = { status: 'sending'; to: string } | { status: 'not_sent'; reason: StageEmailSkip }
@@ -479,6 +479,8 @@ export interface StageEmailPreview {
   subject: string
   /** HTML, as the template renders it. Frame it like a template preview. */
   body: string
+  /** Pass back as `emailHash` on the move, so only this exact email is sent. */
+  hash: string
 }
 
 /** A move, and what became of the stage email it asked for. */

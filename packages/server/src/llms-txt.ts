@@ -242,9 +242,11 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   \`"sendEmail": true\` to send the stage's email to the lead; nothing is sent
   otherwise. The answer's \`stageEmail\` is \`{"status": "sending", "to"}\` or
   \`{"status": "not_sent", "reason"}\` (\`not_requested\`, \`unchanged\`,
-  \`no_template\`, \`no_email\`, \`not_configured\`).
+  \`no_template\`, \`no_email\`, \`not_configured\`, \`spam\`). Pass the preview's
+  \`"emailHash"\` too and the move is refused (409 \`stage_email_changed\`)
+  unless that exact email would still go.
 - GET /leads/{id}/stage-email/{stageId} — what that move would offer to send:
-  \`{"email": {"to", "subject", "body"}, "reason": null}\` or \`{"email": null, "reason"}\`.
+  \`{"email": {"to", "subject", "body", "hash"}, "reason": null}\` or \`{"email": null, "reason"}\`.
 - POST /leads/{id}/notes — \`{"note": "..."}\`. Append-only. Add
   \`"contact": "call" | "email" | "text" | "meeting"\` when the note records
   reaching the lead; that moves \`lastContactAt\`. A contact note may take

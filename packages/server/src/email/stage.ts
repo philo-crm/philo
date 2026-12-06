@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { and, eq, isNull, lt, or } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { emailTemplates, leadEvents, leads, stages } from '../db/schema.ts'
@@ -35,6 +36,8 @@ export type StageEmailSkip =
   | 'no_email'
   /** SMTP is not set up. */
   | 'not_configured'
+  /** The lead is quarantined as spam. */
+  | 'spam'
 
 /** What a move says about its stage email. */
 export type StageEmailOutcome = { status: 'sending'; to: string } | { status: 'not_sent'; reason: StageEmailSkip }
@@ -44,6 +47,16 @@ export interface StageEmailPreview {
   to: string
   subject: string
   body: string
+  /**
+   * Names this exact email. A move that passes it back sends only if the
+   * email would still be the same, so the person sends what they read.
+   */
+  hash: string
+}
+
+/** Recipient, subject and body, so any change to what goes out changes it. */
+function hashOf(to: string, subject: string, body: string): string {
+  return createHash('sha256').update(`${to}\n${subject}\n${body}`).digest('hex').slice(0, 32)
 }
 
 interface StageEmailPlan extends StageEmailPreview {
@@ -71,7 +84,8 @@ export function planStageEmail(
   stageId: number,
 ): { ok: true; plan: StageEmailPlan } | { ok: false; reason: Exclude<StageEmailSkip, 'not_requested' | 'unchanged'> } {
   const lead = findLead(db, leadId)
-  if (lead === undefined || lead.isSpam) return { ok: false, reason: 'no_template' }
+  if (lead === undefined) return { ok: false, reason: 'no_template' }
+  if (lead.isSpam) return { ok: false, reason: 'spam' }
 
   const [template] = db
     .select({ subject: emailTemplates.subject, body: emailTemplates.body, enabled: emailTemplates.enabled })
@@ -101,7 +115,10 @@ export function planStageEmail(
   if (subject === undefined || body === undefined) return { ok: false, reason: 'no_template' }
 
   const [stage] = db.select({ name: stages.name }).from(stages).where(eq(stages.id, stageId)).limit(1).all()
-  return { ok: true, plan: { to, subject, body, config, stageName: stage?.name ?? 'stage' } }
+  return {
+    ok: true,
+    plan: { to, subject, body, hash: hashOf(to, subject, body), config, stageName: stage?.name ?? 'stage' },
+  }
 }
 
 /** For the PWA's confirm step: what would be sent, or null and why not. */
@@ -113,8 +130,8 @@ export function previewStageEmail(
 ): { email: StageEmailPreview; reason: null } | { email: null; reason: StageEmailSkip } {
   const planned = planStageEmail(db, appUrl, leadId, stageId)
   if (!planned.ok) return { email: null, reason: planned.reason }
-  const { to, subject, body } = planned.plan
-  return { email: { to, subject, body }, reason: null }
+  const { to, subject, body, hash } = planned.plan
+  return { email: { to, subject, body, hash }, reason: null }
 }
 
 /**
@@ -180,12 +197,26 @@ export async function sendStageEmail(
   leadId: number,
   stageId: number,
   actor: string,
+  /** The email the mover confirmed. A retry that would send anything else gives up instead. */
+  confirmed: string,
   attempt = 1,
 ): Promise<void> {
   let stageName = 'stage'
   try {
     const planned = planStageEmail(deps.db, deps.appUrl, leadId, stageId)
-    if (!planned.ok) return
+    if (!planned.ok || planned.plan.hash !== confirmed) {
+      // The first attempt was planned a moment ago by the route, so this is a
+      // retry finding things changed: the template, the address, SMTP. Said on
+      // the timeline, because the mover was told it was sending. An erased
+      // lead has no timeline to say it on, and needs nothing.
+      if (findLead(deps.db, leadId) !== undefined) {
+        const why = planned.ok ? 'the email changed after it was confirmed' : `it can no longer be sent (${planned.reason})`
+        const [stage] = deps.db.select({ name: stages.name }).from(stages).where(eq(stages.id, stageId)).limit(1).all()
+        const tried = Math.max(attempt - 1, 1)
+        logged(leadId, () => recordGaveUp(deps.db, leadId, stageId, stage?.name ?? stageName, tried, new Error(why)))
+      }
+      return
+    }
     const { plan } = planned
     stageName = plan.stageName
     const send = (deps.createSender ?? smtpSender)(plan.config)
@@ -205,7 +236,7 @@ export async function sendStageEmail(
       return
     }
     ;(deps.scheduleRetry ?? scheduleWithTimer)(() => {
-      void sendStageEmail(deps, leadId, stageId, actor, attempt + 1)
+      void sendStageEmail(deps, leadId, stageId, actor, confirmed, attempt + 1)
     }, retryDelayMs(attempt, deps.retry))
   }
 }

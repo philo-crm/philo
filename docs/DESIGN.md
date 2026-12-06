@@ -471,8 +471,10 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   seeded). Moving a lead into such a stage sends nothing unless the mover
   asks: `POST /leads/{id}/stage` takes `sendEmail: true`, and
   `GET /leads/{id}/stage-email/{stageId}` renders what would go so the PWA
-  can ask first, defaulting to "Move without sending". A rule's move never
-  sends. The send carries the funnel's reply-to, retries like the arrival
+  can ask first, defaulting to "Move without sending". The preview carries a
+  hash the move passes back as `emailHash`; if the email changed in between,
+  the move is refused (`409 stage_email_changed`), and a retry that finds it
+  changed or unsendable gives up with a note. A rule's move never sends. The send carries the funnel's reply-to, retries like the arrival
   emails (in memory only, so a restart mid-retry drops it), is recorded as
   `email_sent` by the person who asked, and moves `last_contact_at`.
 - **A submission, not every new row.** A lead *entered* through MCP or REST

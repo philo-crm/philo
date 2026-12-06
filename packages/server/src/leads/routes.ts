@@ -476,6 +476,15 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     // ADR-0019: a stage email goes only when the mover asks, in this call.
     const sendEmail = body['sendEmail']
     if (sendEmail !== undefined && typeof sendEmail !== 'boolean') return c.json({ error: 'invalid_request' }, 400)
+    // The preview's hash, when the mover read one: the email must still be
+    // the one they confirmed, or nothing moves and they are asked again.
+    const emailHash = body['emailHash']
+    if (emailHash !== undefined && typeof emailHash !== 'string') return c.json({ error: 'invalid_request' }, 400)
+    if (sendEmail === true && emailHash !== undefined && Number.isSafeInteger(body['stageId'])) {
+      if (findLead(deps.db, id) === undefined) return fail(c, 'not_found')
+      const planned = planStageEmail(deps.db, deps.stageEmail.appUrl, id, body['stageId'] as number)
+      if (!planned.ok || planned.plan.hash !== emailHash) return c.json({ error: 'stage_email_changed' }, 409)
+    }
     const before = findLead(deps.db, id)
     const result = moveLeadStage(deps.db, id, body['stageId'], actorOf(c))
     if (!result.ok) return fail(c, result.error)
@@ -494,7 +503,7 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
       const planned = planStageEmail(deps.db, deps.stageEmail.appUrl, id, result.value.stageId)
       if (planned.ok) {
         stageEmail = { status: 'sending', to: planned.plan.to }
-        void sendStageEmail(deps.stageEmail, id, result.value.stageId, actorOf(c))
+        void sendStageEmail(deps.stageEmail, id, result.value.stageId, actorOf(c), planned.plan.hash)
       } else stageEmail = { status: 'not_sent', reason: planned.reason }
     }
     return c.json({ lead: result.value, stageEmail })

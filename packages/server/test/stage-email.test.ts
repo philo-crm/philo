@@ -143,7 +143,12 @@ describe('GET /api/v1/leads/:id/stage-email/:stageId', () => {
     const res = await testApp.app.request(`/api/v1/leads/${leadId}/stage-email/${stage}`, { headers: { authorization: user } })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      email: { to: 'dana@example.com', subject: 'About your application, Dana', body: '<p>Hi Dana</p>' },
+      email: {
+        to: 'dana@example.com',
+        subject: 'About your application, Dana',
+        body: '<p>Hi Dana</p>',
+        hash: expect.stringMatching(/^[0-9a-f]{32}$/),
+      },
       reason: null,
     })
   })
@@ -230,6 +235,65 @@ describe('POST /api/v1/leads/:id/stage with sendEmail', () => {
     expect(body.stageEmail).toEqual({ status: 'not_sent', reason: 'no_template' })
     await settle()
     expect(sender.sent).toEqual([])
+  })
+
+  it('sends with the confirmed hash, and refuses to move when the email changed since', async () => {
+    const { testApp, sender, admin, user, stage, leadId } = await setup()
+    const offered = await testApp.app.request(`/api/v1/leads/${leadId}/stage-email/${stage}`, { headers: { authorization: user } })
+    const { email } = (await offered.json()) as { email: { hash: string } }
+    await saveStageTemplate(testApp, admin, stage, { body: '<p>Edited while the dialog was open</p>' })
+
+    const stale = await testApp.app.request(
+      `/api/v1/leads/${leadId}/stage`,
+      request('POST', { stageId: stage, sendEmail: true, emailHash: email.hash }, user),
+    )
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toEqual({ error: 'stage_email_changed' })
+    const [row] = testApp.db.select({ stage: leads.currentStageId }).from(leads).where(eq(leads.id, leadId)).all()
+    expect(row?.stage).not.toBe(stage)
+
+    const fresh = await testApp.app.request(`/api/v1/leads/${leadId}/stage-email/${stage}`, { headers: { authorization: user } })
+    const { email: current } = (await fresh.json()) as { email: { hash: string } }
+    const ok = await testApp.app.request(
+      `/api/v1/leads/${leadId}/stage`,
+      request('POST', { stageId: stage, sendEmail: true, emailHash: current.hash }, user),
+    )
+    expect(ok.status).toBe(200)
+    await settle()
+    expect(sender.sent[0]?.html).toBe('<p>Edited while the dialog was open</p>')
+  })
+
+  it('gives up, on the timeline, when a retry finds the email can no longer be sent', async () => {
+    let calls = 0
+    const scheduled: (() => void)[] = []
+    const sender = recordingSender({ failOn: () => calls++ === 0 })
+    const testApp = createTestApp({
+      createEmailSender: sender.factory,
+      emailRetry: { maxAttempts: 3 },
+      scheduleEmailRetry: (run) => scheduled.push(run),
+    })
+    const admin = await setupAdmin(testApp)
+    configureEmail(testApp)
+    const stage = stageIds(testApp)[1]!
+    await saveStageTemplate(testApp, admin, stage, { subject: 'S', body: 'B' })
+    const leadId = await createLead(testApp, admin)
+    await testApp.app.request(`/api/v1/leads/${leadId}/stage`, request('POST', { stageId: stage, sendEmail: true }, admin))
+    await settle()
+    expect(scheduled).toHaveLength(1)
+
+    await saveStageTemplate(testApp, admin, stage, { enabled: false })
+    scheduled[0]!()
+    await settle()
+
+    expect(sender.sent).toEqual([])
+    const notes = testApp.db
+      .select()
+      .from(leadEvents)
+      .where(eq(leadEvents.leadId, leadId))
+      .all()
+      .filter((event) => event.type === 'note_added')
+    expect(notes).toHaveLength(1)
+    expect(JSON.parse(notes[0]!.payload).note).toContain('no longer be sent (no_template)')
   })
 
   it('refuses a sendEmail that is not a boolean', async () => {

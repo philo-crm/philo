@@ -1008,16 +1008,15 @@ function stageEmailOffer(
   api: FakeApi,
   lead: FakeApi['leads'][number],
   stageId: number,
-): { email: { to: string; subject: string; body: string }; reason: null } | { email: null; reason: 'no_template' | 'no_email' } {
+): { email: { to: string; subject: string; body: string; hash: string }; reason: null } | { email: null; reason: 'no_template' | 'no_email' } {
   const templates =
     lead.funnelId === defaultFunnel(api) ? api.emailTemplates : (api.funnelTemplates[lead.funnelId] ?? [])
   const template = templates.find((row) => row.trigger === `stage_changed:${stageId}`)
   if (template === undefined || !template.enabled) return { email: null, reason: 'no_template' }
   if (lead.email === null) return { email: null, reason: 'no_email' }
-  return {
-    email: { to: lead.email, subject: renderFake(template.subject) ?? '', body: renderFake(template.body) ?? '' },
-    reason: null,
-  }
+  const subject = renderFake(template.subject) ?? ''
+  const body = renderFake(template.body) ?? ''
+  return { email: { to: lead.email, subject, body, hash: `${lead.email}|${subject}|${body}` }, reason: null }
 }
 
 /**
@@ -1671,6 +1670,10 @@ function handle(
   if (method === 'POST' && action === '/stage') {
     const stage = api.stages.find((row) => row.id === payload['stageId'])
     if (stage === undefined) return jsonResponse(422, { error: 'invalid_stage' })
+    if (payload['sendEmail'] === true && typeof payload['emailHash'] === 'string') {
+      const offered = stageEmailOffer(api, lead, stage.id)
+      if (offered.email?.hash !== payload['emailHash']) return jsonResponse(409, { error: 'stage_email_changed' })
+    }
     const moved = lead.stageId !== stage.id
     pushEvent(lead, {
       type: 'stage_changed',
