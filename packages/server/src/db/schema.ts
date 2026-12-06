@@ -128,8 +128,14 @@ export const stageRules = sqliteTable(
     fromStageId: integer('from_stage_id')
       .notNull()
       .references(() => stages.id, { onDelete: 'cascade' }),
-    condition: text('condition', { enum: ['time_in_stage', 'no_contact'] }).notNull(),
-    hours: integer('hours').notNull(),
+    /**
+     * The time condition, optional since ADR-0016: `condition` and `hours` are
+     * both set or both null, and a rule with neither tests only its answers.
+     */
+    condition: text('condition', { enum: ['time_in_stage', 'no_contact'] }),
+    hours: integer('hours'),
+    /** Answer conditions, all of which must hold — ADR-0016. A JSON list. */
+    answers: text('answers').notNull().default('[]'),
     toStageId: integer('to_stage_id')
       .notNull()
       .references(() => stages.id, { onDelete: 'cascade' }),
@@ -138,7 +144,12 @@ export const stageRules = sqliteTable(
     /** Who created it, in the timeline's words. */
     actor: text('actor').notNull(),
   },
-  (table) => [index('stage_rules_pipeline_idx').on(table.pipelineId), index('stage_rules_from_stage_idx').on(table.fromStageId)],
+  (table) => [
+    index('stage_rules_pipeline_idx').on(table.pipelineId),
+    index('stage_rules_from_stage_idx').on(table.fromStageId),
+    check('stage_rules_answers_json', sql`json_valid(${table.answers})`),
+    check('stage_rules_time_pair', sql`(${table.condition} IS NULL) = (${table.hours} IS NULL)`),
+  ],
 )
 
 export const intakeForms = sqliteTable('intake_forms', {

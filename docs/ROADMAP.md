@@ -100,7 +100,8 @@ can be routed by what it answered as well as by time.
 - [x] 3.0 [ADR-0016](adr/0016-rules-read-answers.md), amending ADR-0014
       (#111). Rules may move on answers alone, with no wait; a cycle of
       no-wait rules is refused. Answers are checked on the minute sweep only.
-- [ ] 3.1 Field-value conditions: service, runner, preview, REST, SDK, MCP
+- [x] 3.1 Field-value conditions: service, runner, preview, REST, SDK, MCP
+      (#113)
 - [ ] 3.2 Checklist conditions, same layers
 - [ ] 3.3 PWA rule editor support for both
 

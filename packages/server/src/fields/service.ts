@@ -1,7 +1,8 @@
 import { and, asc, eq, sql } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { funnelFields, leadEvents, leads, pipelines, stages } from '../db/schema.ts'
-import { err, ok, type Result } from '../result.ts'
+import { err, errRules, ok, type Result } from '../result.ts'
+import { rulesNamingField } from '../rules/naming.ts'
 
 // Typed fields a funnel defines — ADR-0014. Definitions are funnel
 // configuration (admins); values live on the lead in `field_values`, written by
@@ -36,6 +37,7 @@ export type FieldError =
   | 'field_fixed'
   | 'too_many_fields'
   | 'invalid_order'
+  | 'field_in_use'
 
 export interface FieldOption {
   value: string
@@ -237,6 +239,8 @@ export function updateField(
   if (patch.label !== undefined && nextLabel === undefined) return err('invalid_label')
   const nextOptions = patch.options === undefined ? undefined : options(patch.options, current.type)
   if (patch.options !== undefined && nextOptions === undefined) return err('invalid_options')
+  const optionRules = nextOptions === undefined ? [] : removedOptionsInUse(db, current, nextOptions)
+  if (optionRules.length > 0) return errRules('field_in_use', optionRules)
   const nextKeys = patch.intakeKeys === undefined ? undefined : intakeKeys(patch.intakeKeys)
   if (patch.intakeKeys !== undefined && nextKeys === undefined) return err('invalid_intake_keys')
 
@@ -253,6 +257,15 @@ export function updateField(
   return ok(findField(db, funnelId, fieldId)!)
 }
 
+/**
+ * The rules naming an option value that `next` would remove from the field —
+ * ADR-0016: a rule's option list never silently loses a value.
+ */
+export function removedOptionsInUse(db: Pick<Db, 'select'>, field: FieldDefinition, next: readonly FieldOption[]): number[] {
+  const removed = field.options.map((option) => option.value).filter((value) => !next.some((option) => option.value === value))
+  return removed.length === 0 ? [] : rulesNamingField(db, field.funnelId, field.key, removed)
+}
+
 /** The leads of a funnel, by their current stage. */
 function inFunnel(funnelId: number) {
   return sql`${leads.currentStageId} IN (SELECT ${stages.id} FROM ${stages} WHERE ${stages.pipelineId} = ${funnelId})`
@@ -267,6 +280,9 @@ function inFunnel(funnelId: number) {
 export function deleteField(db: Db, funnelId: number, fieldId: number): Result<FieldDefinition[], FieldError> {
   const current = findField(db, funnelId, fieldId)
   if (current === undefined) return err('field_not_found')
+  // A rule is never left testing a field that is gone — ADR-0016.
+  const naming = rulesNamingField(db, funnelId, current.key)
+  if (naming.length > 0) return errRules('field_in_use', naming)
   db.transaction((tx) => {
     tx.delete(funnelFields).where(eq(funnelFields.id, fieldId)).run()
     tx.update(leads)

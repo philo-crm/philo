@@ -63,7 +63,7 @@ export type ChecklistResult = (typeof CHECKLIST_RESULTS)[number]
 export const CHECKLIST_STATUSES = ['pass', 'flag', 'pending', 'none'] as const
 export type ChecklistStatus = (typeof CHECKLIST_STATUSES)[number]
 
-/** Stage-timer rules — packages/server/src/rules/service.ts, ADR-0014. */
+/** Stage rules — packages/server/src/rules/service.ts and answers.ts, ADR-0014 and ADR-0016. */
 export const RULE_CONDITIONS = ['time_in_stage', 'no_contact'] as const
 export type RuleCondition = (typeof RULE_CONDITIONS)[number]
 export const MAX_RULES = 20
@@ -71,6 +71,25 @@ export const MAX_RULES = 20
 export const MAX_RULE_HOURS = 8_760
 /** Leads a preview lists; its `total` counts them all. */
 export const RULE_PREVIEW_LIMIT = 200
+/** Answer conditions one rule may hold. */
+export const MAX_RULE_ANSWERS = 10
+/** What a field answer condition may test. Which apply depends on the field's type — see FieldAnswer. */
+export const FIELD_ANSWER_OPS = [
+  'set',
+  'empty',
+  'eq',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'before',
+  'onOrBefore',
+  'after',
+  'onOrAfter',
+  'in',
+  'includes',
+] as const
+export type FieldAnswerOp = (typeof FIELD_ANSWER_OPS)[number]
 
 /** packages/server/src/leads/attachments.ts */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
