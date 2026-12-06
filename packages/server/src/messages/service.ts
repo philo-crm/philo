@@ -313,6 +313,8 @@ export async function sendMessage(deps: MessageDeps, id: number, now = new Date(
   try {
     const [row] = deps.db.select().from(leadMessages).where(eq(leadMessages.id, id)).limit(1).all()
     if (row === undefined || row.status !== 'queued' || row.leadId === null) return
+    // A sweep may have picked this up just before another attempt pushed it back.
+    if (row.nextAttemptAt === null || row.nextAttemptAt.getTime() > now.getTime()) return
     const lead = findLead(deps.db, row.leadId)
     if (lead === undefined) return
     try {
