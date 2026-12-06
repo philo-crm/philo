@@ -55,6 +55,7 @@ import type {
   WebhookRecord,
   LeadMessage,
   LeadMessagePage,
+  UnmatchedMessagePage,
   StageEmailPreview,
   StageEmailSkip,
   StageMove,
@@ -658,6 +659,31 @@ export class PhiloClient {
         draft,
       )
       return body.to
+    },
+  }
+
+  /** The review queue: inbound mail that named no lead — ADR-0019. Any user. */
+  readonly messages = {
+    unmatched: (
+      query: { limit?: number | undefined; before?: number | undefined } = {},
+      signal?: AbortSignal,
+    ): Promise<UnmatchedMessagePage> => {
+      const params = new URLSearchParams()
+      if (query.limit !== undefined) params.set('limit', String(query.limit))
+      if (query.before !== undefined) params.set('before', String(query.before))
+      const qs = params.size === 0 ? '' : `?${params.toString()}`
+      return this.#http.request('GET', `${API}/messages/unmatched${qs}`, undefined, signal)
+    },
+
+    /** Files a queued message on a lead; its timers move as if it had come in with the token. */
+    assign: async (id: number, leadId: number): Promise<LeadMessage> => {
+      const answer = await this.#http.request<{ message: LeadMessage }>('POST', `${API}/messages/${id}/assign`, { leadId })
+      return answer.message
+    },
+
+    /** Deletes a queued message for good. */
+    discard: async (id: number): Promise<void> => {
+      await this.#http.request('DELETE', `${API}/messages/${id}`)
     },
   }
 

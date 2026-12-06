@@ -1,0 +1,217 @@
+import { and, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm'
+import type { Db } from '../db/index.ts'
+import { leadEvents, leadMessages, leads } from '../db/schema.ts'
+import { addAttachment, type AttachmentQuota } from '../leads/attachments.ts'
+import { INBOX_LOCAL_PART, isReplyToken, leadIdForToken } from './tokens.ts'
+
+/*
+ * Filing one inbound email — ADR-0019, ADR-0020. The receiver has already
+ * refused every recipient that is not ours; what reaches here is mail to a
+ * lead's token address or to the review queue's `inbox@`. Philo never files
+ * mail on a guess: a token, then a threading header naming a message Philo
+ * holds, else the queue.
+ */
+
+/** ADR-0019's ceilings for a stored inbound message. */
+export const MAX_INBOUND_SUBJECT_LENGTH = 300
+export const MAX_INBOUND_BODY_LENGTH = 100_000
+
+/** How long an unassigned message waits in the review queue — ADR-0019. */
+export const UNMATCHED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+
+export interface InboundAttachment {
+  filename: string | undefined
+  contentType: string
+  content: Buffer
+}
+
+/** What the receiver hands over once a message is parsed. */
+export interface InboundMail {
+  /** The envelope recipients the receiver accepted, lowercased. */
+  recipients: string[]
+  /** The reply domain they were accepted for. */
+  replyDomain: string
+  /** The author: the `From` header's address, else the envelope sender. Lowercased. */
+  from: string
+  subject: string
+  text: string
+  messageId: string | undefined
+  inReplyTo: string | undefined
+  references: string[]
+  /** The `Date` header, when it parses. */
+  date: Date | undefined
+  auto: boolean
+  /** Failed DMARC — filed anyway, labelled (ADR-0020). */
+  unverified: boolean
+  attachments: InboundAttachment[]
+}
+
+export type FileOutcome =
+  | { status: 'filed'; id: number; leadId: number | null }
+  /** The same Message-ID is already stored: a sender retrying after a lost 250. */
+  | { status: 'duplicate' }
+
+/** The lead a recipient address names by its token, if any. */
+function leadByToken(db: Db, mail: InboundMail): { leadId: number; to: string } | undefined {
+  for (const address of mail.recipients) {
+    const at = address.lastIndexOf('@')
+    if (at < 1 || address.slice(at + 1) !== mail.replyDomain) continue
+    const local = address.slice(0, at)
+    if (!isReplyToken(local)) continue
+    const leadId = leadIdForToken(db, local)
+    if (leadId !== undefined) return { leadId, to: address }
+  }
+  return undefined
+}
+
+/** A lead that holds a message the headers name — mail to `inbox@` that is a reply. */
+function leadByThread(db: Db, mail: InboundMail): number | undefined {
+  const ids = [mail.inReplyTo, ...mail.references].filter((id): id is string => id !== undefined && id !== '')
+  if (ids.length === 0) return undefined
+  const [row] = db
+    .select({ leadId: leadMessages.leadId })
+    .from(leadMessages)
+    .where(and(inArray(leadMessages.messageId, ids.slice(0, 50)), isNotNull(leadMessages.leadId)))
+    .limit(1)
+    .all()
+  return row?.leadId ?? undefined
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+/** A sender-supplied Message-ID kept only when it looks like one. */
+function cleanMessageId(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined
+  const id = raw.trim()
+  return id.length > 2 && id.length <= 998 && /^<[^<>\s]+>$/.test(id) ? id : undefined
+}
+
+/**
+ * Stores the message, and on a lead writes `message_received` and moves
+ * `last_reply_at` — all in one transaction, so the receiver's 250 means it is
+ * all there. Attachments on a matched lead follow as lead attachments under
+ * the usual limits; one that does not fit is named in the message instead.
+ * Throws on a database failure, which the receiver answers with a 451.
+ */
+export function fileInbound(db: Db, mail: InboundMail, quota: AttachmentQuota, now = new Date()): FileOutcome {
+  const byToken = leadByToken(db, mail)
+  const leadId = byToken?.leadId ?? leadByThread(db, mail)
+  const to = byToken?.to ?? mail.recipients.find((address) => address === `${INBOX_LOCAL_PART}@${mail.replyDomain}`) ?? mail.recipients[0] ?? ''
+  const messageId = cleanMessageId(mail.messageId) ?? `<${crypto.randomUUID()}@${mail.replyDomain || 'philo.invalid'}>`
+
+  let body = mail.text.replace(/\r\n?/g, '\n').trim()
+  const dropped: string[] = []
+  const files = mail.attachments.filter((file) => file.content.byteLength > 0)
+  if (leadId === undefined && files.length > 0) {
+    dropped.push(...files.map((file) => file.filename ?? 'unnamed'))
+  }
+
+  const outcome = db.transaction((tx) => {
+    const [existing] = tx
+      .select({ id: leadMessages.id })
+      .from(leadMessages)
+      .where(eq(leadMessages.messageId, messageId))
+      .limit(1)
+      .all()
+    if (existing !== undefined) return { status: 'duplicate' } as const
+
+    let lead: { createdAt: Date; lastReplyAt: Date | null } | undefined
+    if (leadId !== undefined) {
+      ;[lead] = tx
+        .select({ createdAt: leads.createdAt, lastReplyAt: leads.lastReplyAt })
+        .from(leads)
+        .where(eq(leads.id, leadId))
+        .limit(1)
+        .all()
+    }
+    const filedOn = lead === undefined ? null : (leadId ?? null)
+    // The sender's clock, kept between the lead's creation and now.
+    let sentAt = mail.date !== undefined && !Number.isNaN(mail.date.getTime()) ? mail.date : now
+    if (sentAt > now) sentAt = now
+    if (lead !== undefined && sentAt < lead.createdAt) sentAt = lead.createdAt
+
+    const flags = mail.unverified ? ['unverified'] : []
+    const [row] = tx
+      .insert(leadMessages)
+      .values({
+        leadId: filedOn,
+        direction: 'in',
+        status: filedOn === null ? 'unmatched' : 'received',
+        kind: 'reply',
+        fromAddr: clip(mail.from, 320),
+        toAddr: clip(to, 320),
+        subject: clip(mail.subject.replace(/\s+/g, ' ').trim(), MAX_INBOUND_SUBJECT_LENGTH),
+        bodyText: clip(body, MAX_INBOUND_BODY_LENGTH),
+        bodyHtml: null,
+        messageId,
+        inReplyTo: cleanMessageId(mail.inReplyTo) ?? null,
+        auto: mail.auto,
+        flags: JSON.stringify(flags),
+        actor: 'system',
+        createdAt: now,
+        sentAt,
+      })
+      .returning({ id: leadMessages.id })
+      .all()
+    if (row === undefined) throw new Error('inbound insert returned no row')
+
+    if (filedOn !== null && lead !== undefined) {
+      tx.insert(leadEvents)
+        .values({
+          leadId: filedOn,
+          type: 'message_received',
+          payload: JSON.stringify({ messageId: row.id, direction: 'in', kind: 'reply' }),
+          actor: 'system',
+          createdAt: now,
+        })
+        .run()
+      if (!mail.auto && (lead.lastReplyAt === null || lead.lastReplyAt < sentAt)) {
+        tx.update(leads).set({ lastReplyAt: sentAt }).where(eq(leads.id, filedOn)).run()
+      }
+    }
+    return { status: 'filed', id: row.id, leadId: filedOn } as const
+  })
+
+  if (outcome.status !== 'filed') return outcome
+
+  if (outcome.leadId !== null) {
+    for (const file of files) {
+      const added = addAttachment(
+        db,
+        outcome.leadId,
+        { filename: file.filename ?? 'attachment', contentType: file.contentType, data: file.content },
+        'system',
+        quota,
+      )
+      if (!added.ok) dropped.push(file.filename ?? 'unnamed')
+    }
+  }
+  if (dropped.length > 0) {
+    const reason =
+      outcome.leadId === null
+        ? 'attachments are not kept for mail in the review queue'
+        : 'over the size or storage limit'
+    body = `${body}\n\n[Philo did not keep ${dropped.length === 1 ? 'an attachment' : `${dropped.length} attachments`} (${reason}): ${dropped.join(', ')}]`
+    db.update(leadMessages)
+      .set({ bodyText: clip(body, MAX_INBOUND_BODY_LENGTH) })
+      .where(eq(leadMessages.id, outcome.id))
+      .run()
+  }
+  return outcome
+}
+
+/** Unassigned queue rows past their 30 days — ADR-0019. */
+export function purgeUnmatched(db: Db, now = new Date()): number {
+  return db
+    .delete(leadMessages)
+    .where(
+      and(
+        eq(leadMessages.status, 'unmatched'),
+        isNull(leadMessages.leadId),
+        lt(leadMessages.createdAt, new Date(now.getTime() - UNMATCHED_RETENTION_MS)),
+      ),
+    )
+    .run().changes
+}

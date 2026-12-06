@@ -19,6 +19,7 @@ import { startConversionDelivery } from './conversions/dispatch.ts'
 import { startRuleRunner } from './rules/service.ts'
 import { startDigestRunner } from './digest/service.ts'
 import { startMessageSender } from './messages/service.ts'
+import { startReceiver } from './inbound/receiver.ts'
 
 export { loadConfig, type Config } from './config.ts'
 export { VERSION } from './version.ts'
@@ -152,6 +153,7 @@ function onListening(config: Config, db: Db, emailDeps: EmailDeps): void {
   // in memory, so this is what carries the guarantee across a restart — but a
   // mail server that is down must not hold up serving.
   void sweepUnsentEmails(emailDeps)
+  startSmtpReceiver(config, db, emailSettings.replyDomain)
   for (const warning of configWarnings(config)) console.warn(`  note: ${warning}`)
   if (config.trustProxy) {
     // Worth stating positively: this is the setting that decides whether a header
@@ -170,4 +172,28 @@ function onListening(config: Config, db: Db, emailDeps: EmailDeps): void {
         'set PHILO_TRUSTED_PROXY=true so limits apply per caller instead of per deployment.',
     )
   }
+}
+
+/**
+ * ADR-0020: off unless PHILO_SMTP_LISTEN is set. A port that cannot be bound
+ * is reported and the rest keeps serving: replies then go to the funnel's
+ * reply-to, as on an instance with no receiver.
+ */
+function startSmtpReceiver(config: Config, db: Db, replyDomain: string): void {
+  const receiver = config.smtpReceiver
+  if (receiver === undefined) {
+    console.log('  replies:         not received (set PHILO_SMTP_LISTEN to run the receiver, ADR-0020)')
+    return
+  }
+  startReceiver({ db, quota: config.attachmentQuota, ...receiver }).then(
+    (running) => {
+      console.log(`  replies:         receiving on ${receiver.host}:${running.port}`)
+      if (replyDomain === '') {
+        console.warn('  note: no reply domain is set, so every recipient is refused. Set it in Server settings → Email.')
+      }
+    },
+    (error: unknown) => {
+      console.error(`  replies:         could not listen on ${receiver.host}:${receiver.port}:`, error instanceof Error ? error.message : error)
+    },
+  )
 }

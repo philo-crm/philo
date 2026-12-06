@@ -3,6 +3,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { currentUser, type AuthEnv } from '../auth/middleware.ts'
 import type { Db } from '../db/index.ts'
 import { parseFunnelParam, readFunnelEmailSettings, resolveFunnelId } from '../funnels/service.ts'
+import { isReceiving } from '../inbound/state.ts'
 import { ackReplyTo, sendTestEmail, type TestEmailError } from '../email/service.ts'
 import {
   readEmailSettings,
@@ -40,11 +41,13 @@ export interface SettingsRoutesDeps {
  */
 interface EmailSettingsResponse extends Omit<EmailSettings, 'smtpPassword'> {
   smtpPasswordSet: boolean
+  /** Whether the SMTP receiver is listening — ADR-0020. Read only. */
+  receiving: boolean
 }
 
 function toResponse(config: EmailSettings): EmailSettingsResponse {
   const { smtpPassword, ...rest } = config
-  return { ...rest, smtpPasswordSet: smtpPassword !== '' }
+  return { ...rest, smtpPasswordSet: smtpPassword !== '', receiving: isReceiving() }
 }
 
 const TEST_STATUS: Record<TestEmailError, ContentfulStatusCode> = {

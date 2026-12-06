@@ -1,3 +1,4 @@
+import { deleteUnmatchedFrom } from '../inbound/erasure.ts'
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import { truncateWal, type Db } from '../db/index.ts'
 import { leadAttachments, leadEvents, leads, stages } from '../db/schema.ts'
@@ -1380,7 +1381,13 @@ export function addLeadNote(
  * online backup) can keep that from completing, so it is retried until it does.
  */
 export function deleteLead(db: Db, id: number, actor: string): boolean {
-  const deleted = db.delete(leads).where(eq(leads.id, id)).run().changes > 0
+  const deleted = db.transaction((tx) => {
+    const [row] = tx.select({ email: leads.email }).from(leads).where(eq(leads.id, id)).limit(1).all()
+    if (row === undefined) return false
+    // Erasure reaches the review queue too — ADR-0019: mail from this address that named no lead.
+    deleteUnmatchedFrom(tx, row.email)
+    return tx.delete(leads).where(eq(leads.id, id)).run().changes > 0
+  })
   if (!deleted) return false
 
   console.log(`lead ${id} deleted by ${actor}`)

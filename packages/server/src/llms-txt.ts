@@ -254,6 +254,12 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 - POST /leads/{id}/messages — \`{"subject", "body"}\`, plain text. 201
   \`{"message"}\`, queued and sent at once, retried if the server is down.
   422 \`no_email\` or \`spam\`, 409 \`not_configured\`.
+- GET /messages/unmatched — the review queue: inbound mail that named no
+  lead, newest first, each with \`suggestedLeadIds\` (leads with the
+  sender's email). Paged like the thread.
+- POST /messages/{id}/assign — \`{"leadId": n}\`: files a queued message on
+  the lead. 404 \`message_not_found\` or \`lead_not_found\`.
+- DELETE /messages/{id} — discards a queued message. 204.
 - POST /leads/{id}/notes — \`{"note": "..."}\`. Append-only. Add
   \`"contact": "call" | "email" | "text" | "meeting"\` when the note records
   reaching the lead; that moves \`lastContactAt\`. A contact note may take

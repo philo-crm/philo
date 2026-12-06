@@ -33,6 +33,7 @@ const KEYS = {
   fromName: 'email.from_name',
   fromAddress: 'email.from_address',
   replyTo: 'email.reply_to',
+  replyDomain: 'email.reply_domain',
   businessName: 'business.name',
 } as const
 
@@ -59,6 +60,11 @@ export interface EmailSettings {
   fromAddress: string
   /** Where replies to the acknowledgment land — DESIGN.md (Email). */
   replyTo: string
+  /**
+   * The subdomain whose MX points at Philo's own receiver — ADR-0020. Empty
+   * until the operator sets it; replies then go to `reply_to` as before.
+   */
+  replyDomain: string
   businessName: string
 }
 
@@ -72,6 +78,7 @@ export const DEFAULT_EMAIL_SETTINGS: EmailSettings = {
   fromName: '',
   fromAddress: '',
   replyTo: '',
+  replyDomain: '',
   businessName: '',
 }
 
@@ -84,6 +91,7 @@ export type EmailSettingsError =
   | 'invalid_from_name'
   | 'invalid_from_address'
   | 'invalid_reply_to'
+  | 'invalid_reply_domain'
   | 'invalid_business_name'
 
 /**
@@ -130,6 +138,7 @@ export function readEmailSettings(db: Db): EmailSettings {
     fromName: text(KEYS.fromName),
     fromAddress: text(KEYS.fromAddress),
     replyTo: text(KEYS.replyTo),
+    replyDomain: text(KEYS.replyDomain),
     businessName: text(KEYS.businessName),
   }
 }
@@ -157,6 +166,16 @@ function optionalAddress(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   if (raw.trim() === '') return ''
   return normalizeEmailAddress(raw)
+}
+
+const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/
+
+/** An optional host name with at least two labels; empty clears it. */
+function optionalDomain(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const domain = raw.trim().toLowerCase().replace(/\.$/, '')
+  if (domain === '') return ''
+  return DOMAIN.test(domain) ? domain : undefined
 }
 
 /**
@@ -216,6 +235,11 @@ export function validateEmailSettings(
     if (address === undefined) return err('invalid_reply_to')
     next.replyTo = address
   }
+  if ('replyDomain' in patch) {
+    const domain = optionalDomain(patch['replyDomain'])
+    if (domain === undefined) return err('invalid_reply_domain')
+    next.replyDomain = domain
+  }
   if ('businessName' in patch) {
     const name = optionalText(patch['businessName'], MAX_NAME_LENGTH)
     if (name === undefined) return err('invalid_business_name')
@@ -265,6 +289,7 @@ export function writeEmailSettings(db: Db, config: EmailSettings): void {
     { key: KEYS.fromName, value: config.fromName },
     { key: KEYS.fromAddress, value: config.fromAddress },
     { key: KEYS.replyTo, value: config.replyTo },
+    { key: KEYS.replyDomain, value: config.replyDomain },
     { key: KEYS.businessName, value: config.businessName },
   ]
 

@@ -56,7 +56,31 @@ describe('loadConfig', () => {
       webHost: { scriptUrl: undefined, config: {}, tokenResources: [] },
       webAssetOrigins: [],
       attachmentQuota: { leadBytes: 50 * 1024 * 1024, totalBytes: 2048 * 1024 * 1024 },
+      smtpReceiver: undefined,
     })
+  })
+
+  it('runs the SMTP receiver only when PHILO_SMTP_LISTEN is set (ADR-0020)', () => {
+    expect(loadConfig({}).smtpReceiver).toBeUndefined()
+    expect(loadConfig({ PHILO_SMTP_LISTEN: '' }).smtpReceiver).toBeUndefined()
+    expect(loadConfig({ PHILO_SMTP_LISTEN: '0.0.0.0:2525', PHILO_SMTP_SENDER_HOURLY: '5' }).smtpReceiver).toEqual({
+      host: '0.0.0.0',
+      port: 2525,
+      tlsCert: undefined,
+      tlsKey: undefined,
+      maxClients: undefined,
+      senderHourly: 5,
+    })
+    expect(loadConfig({ PHILO_SMTP_LISTEN: '[::]:25' }).smtpReceiver?.host).toBe('::')
+  })
+
+  it.each(['2525', 'host:', 'host:70000', ':25'])('refuses PHILO_SMTP_LISTEN %j', (raw) => {
+    expect(() => loadConfig({ PHILO_SMTP_LISTEN: raw })).toThrow(/PHILO_SMTP_LISTEN/)
+  })
+
+  it('takes the receiver certificate and key together, and only with the listener', () => {
+    expect(() => loadConfig({ PHILO_SMTP_LISTEN: '0.0.0.0:2525', PHILO_SMTP_TLS_CERT: '/c.pem' })).toThrow(/together/)
+    expect(() => loadConfig({ PHILO_SMTP_TLS_CERT: '/c.pem', PHILO_SMTP_TLS_KEY: '/k.pem' })).toThrow(/PHILO_SMTP_LISTEN/)
   })
 
   it('caps stored attachments at the defaults unless told otherwise', () => {

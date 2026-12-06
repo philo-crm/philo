@@ -52,6 +52,8 @@ VOLUME /data
 
 USER node
 EXPOSE 3000
+# Philo's own SMTP receiver for replies, when PHILO_SMTP_LISTEN=0.0.0.0:2525 (ADR-0020).
+EXPOSE 2525
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
   CMD wget -qO- "http://127.0.0.1:${PHILO_PORT}/version" || exit 1
 CMD ["node", "apps/standalone/dist/index.js"]

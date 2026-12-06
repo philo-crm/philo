@@ -149,6 +149,30 @@ thread and the timeline if the last attempt fails. A sent email counts as
 contact. Replies still go to your Reply-to inbox for now; threading them
 onto the lead comes next.
 
+### Receiving replies
+
+Philo can receive the leads' replies itself, so they land on the lead's
+thread instead of in your inbox. It needs a reply subdomain pointed at Philo
+and port 25 open; [DEPLOYMENT.md](DEPLOYMENT.md#receiving-replies) has the
+steps. Once the **Reply domain** is set and the receiver is running, every
+email to a lead goes out with that lead's own reply address, and:
+
+- **A reply** shows in the lead's thread and on the timeline as "Reply
+  received", and moves the lead's last-reply time. An out-of-office or other
+  automatic reply is filed but does not count as a reply.
+- **Attachments** become the lead's attachments, within the usual size and
+  storage limits; one that does not fit is named in the message instead.
+- **Mail to `inbox@<reply domain>`** that is not a reply to something Philo
+  sent waits in the review queue, where anyone can file it on a lead or
+  discard it. Philo suggests leads with the sender's address but never files
+  on a guess. Queued mail is deleted after 30 days. Its attachments are not
+  kept yet.
+- **Mail that fails DMARC** (the sender's domain does not vouch for it) is
+  still filed, with a warning on the message.
+
+Without a reply domain, or with the receiver off, replies go to the Reply-to
+address as before.
+
 ### When the mail server is down
 
 A failed send gets five attempts in all — the first, then four retries waiting

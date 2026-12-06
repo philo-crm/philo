@@ -1,3 +1,4 @@
+import { createMessageQueueRoutes } from './inbound/routes.ts'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { cors } from 'hono/cors'
@@ -103,6 +104,9 @@ export const USER_API_ROUTES: readonly RouteKey[] = [
   ['GET', `${API_PREFIX}/leads/:id/stage-email/:stageId`],
   ['GET', `${API_PREFIX}/leads/:id/messages`],
   ['POST', `${API_PREFIX}/leads/:id/messages`],
+  ['GET', `${API_PREFIX}/messages/unmatched`],
+  ['POST', `${API_PREFIX}/messages/:id/assign`],
+  ['DELETE', `${API_PREFIX}/messages/:id`],
   ['POST', `${API_PREFIX}/leads/:id/notes`],
   ['POST', `${API_PREFIX}/leads/:id/not-spam`],
   ['POST', `${API_PREFIX}/leads/:id/attachments`],
@@ -344,6 +348,7 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
     `${API_PREFIX}/webhooks`,
     createWebhookRoutes({ db: options.db, deliveryTuning: options.webhookTuning }),
   )
+  app.route(`${API_PREFIX}/messages`, createMessageQueueRoutes({ db: options.db, changes }))
   app.route(`${API_PREFIX}/users`, createUserRoutes(people))
   app.route(`${API_PREFIX}/account`, createAccountRoutes(people))
   app.route(

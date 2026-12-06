@@ -129,8 +129,12 @@ Full rationale for the generality decision:
   ([ADR-0008](adr/0008-lead-details-and-attachments.md)). Two timers
   ([ADR-0014](adr/0014-typed-fields-checklists-stage-timers.md)):
   `stage_entered_at`, set with every insert and stage change, and
-  `last_contact_at`, moved forward only by a note logged as a contact (`call`,
-  `email`, `text`, `meeting`), which may be backdated. A next step
+  `last_contact_at`, moved forward by a note logged as a contact (`call`,
+  `email`, `text`, `meeting`), which may be backdated, and by an email sent
+  from Philo; and `last_reply_at`, moved forward by a matched inbound email
+  that is not an auto-reply ([ADR-0019](adr/0019-two-way-email.md)).
+  `reply_token`, unique, is the local part of the lead's reply address,
+  made on first use. A next step
   ([ADR-0017](adr/0017-next-step-date.md)): `next_step_at`, local wall-clock
   text in the instance's time zone (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`), and
   `next_step_note` (200 characters), both null when nothing is owed. Any user
@@ -147,17 +151,20 @@ Full rationale for the generality decision:
   (`created` | `stage_changed` | `note_added` | `email_sent` |
   `details_changed` | `fields_changed` | `checklist_updated` | `attachment_added` |
   `attachment_removed` | `next_step_changed` | `message_sent` |
-  `message_failed`), `payload`
+  `message_failed` | `message_received`), `payload`
   (JSON), `actor` (user/API key/OAuth client/form/rule), `created_at`. Written in the same
   transaction as the mutation it records. Events are a log, never the source
   of truth — nothing replays them; on disagreement the lead row wins.
 - **`lead_messages`** — the lead's email thread
-  ([ADR-0019](adr/0019-two-way-email.md)): `id`, `lead_id` (cascades),
-  `direction` (`out` | `in`), `status` (`queued` | `sent` | `failed`), `kind`
-  (`composed` | `stage_email`), `from_addr`, `to_addr`, `subject`,
-  `body_text`, `body_html` (null for plain text), `message_id` (unique, our
-  `Message-ID`), `attempts`, `next_attempt_at`, `last_error`, `actor`,
-  `created_at`, `sent_at`. It is also the outbound queue: a send is a row
+  ([ADR-0019](adr/0019-two-way-email.md)): `id`, `lead_id` (cascades; null
+  while an inbound message waits in the review queue), `direction` (`out` |
+  `in`), `status` (`queued` | `sent` | `failed` | `received` | `unmatched`),
+  `kind` (`composed` | `stage_email` | `reply`), `from_addr`, `to_addr`,
+  `subject`, `body_text`, `body_html` (outbound template HTML only; inbound
+  HTML is never kept), `message_id` (unique: ours, or the sender's, so a
+  redelivery is not filed twice), `in_reply_to`, `auto` (an auto-reply or
+  bulk mail), `flags` (JSON list: `unverified`), `attempts`,
+  `next_attempt_at`, `last_error`, `actor`, `created_at`, `sent_at`. It is also the outbound queue: a send is a row
   first and an SMTP call second, so retries survive a restart. No funnel
   column, because a lead can change funnels; the sender comes from the
   lead's funnel at queue time.
@@ -245,7 +252,8 @@ Full rationale for the generality decision:
 
 `DELETE /api/v1/leads/{id}` is a hard delete, open to any user's credential
 (ADR-0007, ADR-0012) — an erasure request does not wait for an admin. `lead_events`, `lead_messages`, `lead_attachments` and `lead_attachment_blobs`
-cascade from `leads`, and `leads_fts_delete` drops the search row. Nothing is
+cascade from `leads`, review-queue mail from the lead's address is deleted
+with it, and `leads_fts_delete` drops the search row. Nothing is
 written in its place — a timeline entry or tombstone that named the person
 would keep the thing that was asked to go; the server log gets the id and the
 actor only. No soft delete, undo window, bulk delete or retention schedule.
@@ -461,13 +469,25 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   identity, reply-to), with a test-send button. Quick-start docs walk
   through Resend (`smtp.resend.com`); any SMTP provider works without code
   changes. SPF/DKIM/domain verification is provider-side — a docs section.
-- **Replies go to a real inbox.** The acknowledgment, stage emails and
-  composed emails set `Reply-To` to the configured business address. Philo does not receive inbound email yet:
-  [ADR-0019](adr/0019-two-way-email.md) designs two-way email (messages on
-  the timeline, per-lead reply tokens) and
-  [ADR-0020](adr/0020-inbound-smtp-receiver.md) its intake (a built-in SMTP
-  receiver on a reply subdomain), and each ROADMAP phase 5 slice updates
-  this section as it lands.
+- **Replies come back to Philo** when it receives
+  ([ADR-0019](adr/0019-two-way-email.md),
+  [ADR-0020](adr/0020-inbound-smtp-receiver.md)). With `PHILO_SMTP_LISTEN`
+  set and a **reply domain** saved in the email settings, the
+  acknowledgment, stage emails and composed emails set
+  `Reply-To: <reply_token>@<reply domain>`; otherwise they set the configured
+  business address as before. The receiver (smtp-server, mailparser,
+  mailauth; in process, off by default) accepts only `inbox@` and token
+  addresses that name a lead, refusing the rest with 550 at RCPT; caps
+  connections (10), messages per sender per hour (30) and size (25 MB);
+  answers 250 only after the message is committed, 451 on a write failure.
+  Matching: the token, then `In-Reply-To`/`References` against stored
+  Message-IDs, else the review queue. A matched message writes
+  `message_received` and moves `last_reply_at` (not for auto-replies);
+  attachments become lead attachments under ADR-0008's limits. DMARC
+  failures are filed with an `unverified` flag. The review queue
+  (`GET /messages/unmatched`, `POST /messages/{id}/assign`,
+  `DELETE /messages/{id}`, any user) keeps mail 30 days; its attachments are
+  not kept yet.
 - **Templates live in the DB**, editable in the UI and via MCP. Engine:
   **Handlebars** (HTML-escaping by default). Variables: `{{lead.name}}`,
   `{{lead.email}}`, `{{lead.phone}}`, `{{lead.source}}`,

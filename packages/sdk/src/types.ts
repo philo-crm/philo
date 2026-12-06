@@ -456,12 +456,16 @@ export interface EmailSettings {
   fromName: string
   fromAddress: string
   replyTo: string
+  /** The reply subdomain whose MX points at Philo — ADR-0020. Empty when unset. */
+  replyDomain: string
   businessName: string
+  /** Whether this instance's SMTP receiver is listening (`PHILO_SMTP_LISTEN`). Read only. */
+  receiving: boolean
 }
 
 /** Patch semantics: a key left out keeps its stored value. */
 export type EmailSettingsPatch = Partial<
-  Omit<EmailSettings, 'smtpPasswordSet'> & { smtpPassword: string }
+  Omit<EmailSettings, 'smtpPasswordSet' | 'receiving'> & { smtpPassword: string }
 >
 
 /**
@@ -486,22 +490,41 @@ export interface StageEmailPreview {
 /** An email to (or, from 5.3, from) a lead — ADR-0019. Mirrors packages/server/src/messages/service.ts. */
 export interface LeadMessage {
   id: number
-  leadId: number
+  /** Null while an inbound message waits in the review queue. */
+  leadId: number | null
   direction: 'out' | 'in'
-  /** `queued` until it goes; `failed` after the last attempt. */
-  status: 'queued' | 'sent' | 'failed'
-  kind: 'composed' | 'stage_email'
+  /**
+   * Outbound: `queued` until it goes, `failed` after the last attempt.
+   * Inbound: `received` on a lead, `unmatched` in the review queue.
+   */
+  status: 'queued' | 'sent' | 'failed' | 'received' | 'unmatched'
+  kind: 'composed' | 'stage_email' | 'reply'
   from: string
   to: string
   subject: string
+  /** Plain text. Inbound HTML is never kept. */
   bodyText: string
-  /** A stage email's rendered HTML; null for a composed message. Frame it like a template preview. */
+  /** A stage email's rendered HTML; null otherwise. Frame it like a template preview. */
   bodyHtml: string | null
   attempts: number
   lastError: string | null
+  /** Inbound: an auto-reply or bulk mail, which does not count as a reply. */
+  auto: boolean
+  /** Labels: `unverified` when the mail failed DMARC (ADR-0020). */
+  flags: string[]
   actor: string
   createdAt: string
   sentAt: string | null
+}
+
+/** A message in the review queue, with leads whose email is the sender's. */
+export interface UnmatchedMessage extends LeadMessage {
+  suggestedLeadIds: number[]
+}
+
+export interface UnmatchedMessagePage {
+  messages: UnmatchedMessage[]
+  nextBefore: number | null
 }
 
 export interface LeadMessagePage {

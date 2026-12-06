@@ -202,6 +202,18 @@ export const leads = sqliteTable(
      */
     lastContactAt: timestamp('last_contact_at'),
     /**
+     * The latest reply from the lead — ADR-0019: the date of a matched inbound
+     * message that is not an auto-reply, clamped to now and to the lead's
+     * creation, never moved backwards.
+     */
+    lastReplyAt: timestamp('last_reply_at'),
+    /**
+     * The local part of the lead's reply address — ADR-0019, ADR-0020: 10
+     * random base32 characters, made when the first email with it is sent and
+     * never reused. Goes with the row, so mail to a deleted lead is refused.
+     */
+    replyToken: text('reply_token'),
+    /**
      * The next thing promised to the lead — ADR-0017: local wall-clock text in
      * the instance's time zone, `YYYY-MM-DD` (a day) or `YYYY-MM-DDTHH:MM` (a
      * time that day). Null when nothing is owed. ISO text sorts as stored.
@@ -240,6 +252,8 @@ export const leads = sqliteTable(
     index('leads_current_stage_idx').on(table.currentStageId),
     index('leads_stage_entered_at_idx').on(table.stageEnteredAt),
     index('leads_last_contact_at_idx').on(table.lastContactAt),
+    index('leads_last_reply_at_idx').on(table.lastReplyAt),
+    uniqueIndex('leads_reply_token_idx').on(table.replyToken),
     index('leads_next_step_at_idx').on(table.nextStepAt),
     index('leads_created_at_idx').on(table.createdAt),
     index('leads_email_idx').on(table.email),
@@ -276,6 +290,7 @@ export const leadEvents = sqliteTable(
         'next_step_changed',
         'message_sent',
         'message_failed',
+        'message_received',
       ],
     }).notNull(),
     payload: text('payload').notNull().default('{}'),
@@ -304,16 +319,27 @@ export const leadMessages = sqliteTable(
     id: id(),
     leadId: integer('lead_id').references(() => leads.id, { onDelete: 'cascade' }),
     direction: text('direction', { enum: ['out', 'in'] }).notNull(),
-    status: text('status', { enum: ['queued', 'sent', 'failed'] }).notNull(),
-    kind: text('kind', { enum: ['composed', 'stage_email'] }).notNull(),
+    /** `received` is inbound filed on a lead; `unmatched` waits in the review queue with no lead. */
+    status: text('status', { enum: ['queued', 'sent', 'failed', 'received', 'unmatched'] }).notNull(),
+    kind: text('kind', { enum: ['composed', 'stage_email', 'reply'] }).notNull(),
     fromAddr: text('from_addr').notNull(),
     toAddr: text('to_addr').notNull(),
     subject: text('subject').notNull(),
     bodyText: text('body_text').notNull(),
     /** Outbound from a template only: the HTML the operator wrote, rendered. Never inbound HTML. */
     bodyHtml: text('body_html'),
-    /** The RFC 5322 Message-ID Philo set, angle brackets included. */
+    /**
+     * The RFC 5322 Message-ID, angle brackets included: the one Philo set, or
+     * the sender's on inbound mail. A second copy of an inbound Message-ID is
+     * the same mail delivered again, and is not filed twice.
+     */
     messageId: text('message_id').notNull(),
+    /** Inbound: the `In-Reply-To` header as received, for threading. */
+    inReplyTo: text('in_reply_to'),
+    /** Inbound: an auto-reply or bulk mail, which never moves `last_reply_at`. */
+    auto: integer('auto', { mode: 'boolean' }).notNull().default(false),
+    /** JSON list of labels on the message: `unverified` (failed DMARC, ADR-0020). */
+    flags: text('flags').notNull().default('[]'),
     attempts: integer('attempts').notNull().default(0),
     nextAttemptAt: timestamp('next_attempt_at'),
     lastError: text('last_error'),

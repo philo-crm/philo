@@ -67,7 +67,9 @@ describe('GET /api/v1/settings/email', () => {
       fromName: '',
       fromAddress: '',
       replyTo: '',
+      replyDomain: '',
       businessName: '',
+      receiving: false,
     })
   })
 

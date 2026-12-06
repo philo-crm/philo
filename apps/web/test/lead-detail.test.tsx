@@ -221,6 +221,38 @@ describe('LeadDetail', () => {
     expect((within(form).getByLabelText('Subject') as HTMLInputElement).value).toBe('')
   })
 
+  it("shows the lead's reply in the thread, and warns when it failed DMARC (ADR-0020)", async () => {
+    installFakeApi({
+      leads: [applicant()],
+      messages: [
+        {
+          id: 1,
+          leadId: 5,
+          direction: 'in',
+          status: 'received',
+          kind: 'reply',
+          from: 'lead5@example.com',
+          to: 'abcdefghij@reply.example.com',
+          subject: 'Re: Your interview',
+          bodyText: 'Tuesday works.',
+          bodyHtml: null,
+          attempts: 0,
+          lastError: null,
+          auto: false,
+          flags: ['unverified'],
+          actor: 'system',
+          createdAt: '2026-12-06T10:00:00.000Z',
+          sentAt: '2026-12-06T10:00:00.000Z',
+        },
+      ],
+    })
+    renderDetail()
+    fireEvent.click(await screen.findByRole('button', { name: /Re: Your interview/ }))
+    expect(screen.getByText(/Reply from lead5@example\.com/)).toBeDefined()
+    expect(screen.getByText('Tuesday works.')).toBeDefined()
+    expect(screen.getByText(/failed DMARC/)).toBeDefined()
+  })
+
   it('promotes a quarantined lead and drops the spam banner', async () => {
     const api = installFakeApi({ leads: [makeLead({ id: 5, name: 'Bot', isSpam: true })] })
     renderDetail()

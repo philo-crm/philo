@@ -25,6 +25,7 @@ const UNCONFIGURED: StoredEmailSettings = {
   fromName: '',
   fromAddress: '',
   replyTo: '',
+  replyDomain: '',
   businessName: '',
 }
 

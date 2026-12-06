@@ -15,6 +15,8 @@ const STATUS_LABELS: Record<LeadMessage['status'], string> = {
   queued: 'Sending…',
   sent: 'Sent',
   failed: 'Not sent',
+  received: 'Received',
+  unmatched: 'Waiting to be filed',
 }
 
 /** How soon a queued message is looked at again, while one is on screen. */
@@ -134,12 +136,19 @@ export function LeadMessagesPanel({ leadId, email, version, currentUserId, peopl
                 aria-expanded={open === message.id}
                 onClick={() => setOpen(open === message.id ? undefined : message.id)}
               >
-                <span className="message-subject">{message.subject}</span>
+                <span className="message-subject">{message.subject === '' ? '(no subject)' : message.subject}</span>
                 <span className="muted">
-                  {STATUS_LABELS[message.status]} · {actorLabel(message.actor, currentUserId, people)} ·{' '}
-                  {formatDateTime(message.sentAt ?? message.createdAt)}
+                  {message.direction === 'in'
+                    ? `${message.auto ? 'Automatic reply' : 'Reply'} from ${message.from}`
+                    : `${STATUS_LABELS[message.status]} · ${actorLabel(message.actor, currentUserId, people)}`}{' '}
+                  · {formatDateTime(message.sentAt ?? message.createdAt)}
                 </span>
               </button>
+              {message.flags.includes('unverified') && (
+                <p className="notice notice-warn">
+                  The sender's domain did not vouch for this email (it failed DMARC), so it may not be from who it says.
+                </p>
+              )}
               {message.status === 'failed' && message.lastError !== null && (
                 <p className="notice notice-error">Gave up after {message.attempts} attempts: {message.lastError}</p>
               )}

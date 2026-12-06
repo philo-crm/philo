@@ -162,7 +162,7 @@ export const TEST_PEOPLE: Person[] = [
 export const TEST_PASSWORD = 'correct horse battery'
 
 /** What the server stores. `smtpPasswordSet` is derived on the way out, never held. */
-export type StoredEmailSettings = Omit<EmailSettings, 'smtpPasswordSet'> & { smtpPassword: string }
+export type StoredEmailSettings = Omit<EmailSettings, 'smtpPasswordSet' | 'receiving'> & { smtpPassword: string }
 
 export const TEST_EMAIL_SETTINGS: StoredEmailSettings = {
   smtpHost: 'smtp.example.com',
@@ -173,6 +173,7 @@ export const TEST_EMAIL_SETTINGS: StoredEmailSettings = {
   fromName: 'Example Co',
   fromAddress: 'no-reply@example.com',
   replyTo: 'hello@example.com',
+  replyDomain: '',
   businessName: 'Example Co',
 }
 
@@ -834,7 +835,7 @@ function handleFunnels(api: FakeApi, method: string, path: string, body: unknown
 
 function toSettingsResponse(stored: StoredEmailSettings): EmailSettings {
   const { smtpPassword, ...rest } = stored
-  return { ...rest, smtpPasswordSet: smtpPassword !== '' }
+  return { ...rest, smtpPasswordSet: smtpPassword !== '', receiving: false }
 }
 
 /**
@@ -884,7 +885,7 @@ function handleEmailSettings(api: FakeApi, method: string, path: string, body: u
     for (const key of Object.keys(stored) as (keyof StoredEmailSettings)[]) {
       if (!(key in payload)) continue
       const value = payload[key]
-      if (key === 'fromAddress' || key === 'replyTo') {
+      if (key === 'fromAddress' || key === 'replyTo' || key === 'replyDomain') {
         stored[key] = String(value).trim().toLowerCase()
       } else if (key === 'smtpPort') {
         stored.smtpPort = value as number
@@ -1603,6 +1604,8 @@ function handle(
         bodyHtml: null,
         attempts: 1,
         lastError: null,
+        auto: false,
+        flags: [],
         actor: `user:${TEST_USER.id}`,
         createdAt: now,
         sentAt: now,

@@ -44,6 +44,23 @@ export interface Config {
    * how many file bytes one lead, and the whole instance, may hold.
    */
   attachmentQuota: AttachmentQuota
+  /**
+   * `PHILO_SMTP_LISTEN` (`host:port`) — ADR-0020: Philo's own receiver for
+   * replies. Undefined, the default, means no listener.
+   */
+  smtpReceiver: SmtpReceiverConfig | undefined
+}
+
+export interface SmtpReceiverConfig {
+  host: string
+  port: number
+  /** `PHILO_SMTP_TLS_CERT` / `PHILO_SMTP_TLS_KEY`: PEM paths for STARTTLS, set together. */
+  tlsCert: string | undefined
+  tlsKey: string | undefined
+  /** `PHILO_SMTP_MAX_CLIENTS`, default 10. */
+  maxClients: number | undefined
+  /** `PHILO_SMTP_SENDER_HOURLY`: messages per sending address per hour, default 30. */
+  senderHourly: number | undefined
 }
 
 /** ADR-0013. Environment only: a script URL is code execution in every person's browser. */
@@ -596,6 +613,42 @@ function parseAttachmentQuota(env: NodeJS.ProcessEnv): AttachmentQuota {
   }
 }
 
+function parseCount(name: string, raw: string | undefined, max: number): number | undefined {
+  if (raw === undefined || raw === '') return undefined
+  const value = Number(raw)
+  if (!/^\d+$/.test(raw) || value < 1 || value > max) {
+    throw new ConfigError(`${name} must be a whole number from 1 to ${max}, got ${JSON.stringify(raw)}`)
+  }
+  return value
+}
+
+/** ADR-0020. `host:port`, or `[v6]:port`; unset or empty means no receiver. */
+export function parseSmtpReceiver(env: NodeJS.ProcessEnv): SmtpReceiverConfig | undefined {
+  const raw = env['PHILO_SMTP_LISTEN']
+  const cert = env['PHILO_SMTP_TLS_CERT'] || undefined
+  const key = env['PHILO_SMTP_TLS_KEY'] || undefined
+  if ((cert === undefined) !== (key === undefined)) {
+    throw new ConfigError('PHILO_SMTP_TLS_CERT and PHILO_SMTP_TLS_KEY must be set together, or neither')
+  }
+  if (raw === undefined || raw === '') {
+    if (cert !== undefined) throw new ConfigError('PHILO_SMTP_TLS_CERT needs PHILO_SMTP_LISTEN: it applies only to the receiver')
+    return undefined
+  }
+  const match = /^(?:\[([0-9a-fA-F:.]+)\]|([^:[\]]+)):(\d{1,5})$/.exec(raw)
+  const port = match === null ? Number.NaN : Number(match[3])
+  if (match === null || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new ConfigError(`PHILO_SMTP_LISTEN must be host:port, such as 0.0.0.0:2525, got ${JSON.stringify(raw)}`)
+  }
+  return {
+    host: match[1] ?? match[2] ?? '',
+    port,
+    tlsCert: cert,
+    tlsKey: key,
+    maxClients: parseCount('PHILO_SMTP_MAX_CLIENTS', env['PHILO_SMTP_MAX_CLIENTS'], 1000),
+    senderHourly: parseCount('PHILO_SMTP_SENDER_HOURLY', env['PHILO_SMTP_SENDER_HOURLY'], 100_000),
+  }
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = parsePort(env['PHILO_PORT'])
   // An empty value counts as unset — `-e PHILO_DATA_DIR=` or an unexpanded
@@ -616,6 +669,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webHost: parseWebHost(env, { publicBaseUrl, mcpUrl }, externalIdp),
     webAssetOrigins: parseAssetOrigins(env['PHILO_WEB_ASSET_ORIGINS']),
     attachmentQuota: parseAttachmentQuota(env),
+    smtpReceiver: parseSmtpReceiver(env),
   }
 }
 

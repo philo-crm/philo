@@ -2,6 +2,7 @@ import { and, asc, eq, gte } from 'drizzle-orm'
 import { activeAdmins, ROLES_ON_ACCOUNTS, type AccessPolicy } from '../auth/access.ts'
 import { readFunnelEmailSettings, type FunnelEmailSettings } from '../funnels/service.ts'
 import type { Db } from '../db/index.ts'
+import { replyToFor } from '../inbound/tokens.ts'
 import { emailTemplates, leadEvents, leads } from '../db/schema.ts'
 import { getLead, CREATED_VIA_API, type LeadDetail, type LeadEventRecord } from '../leads/service.ts'
 import type { LeadCreatedHook } from '../notify.ts'
@@ -210,7 +211,7 @@ function plansFor(
       // A lead reachable only by phone gets no acknowledgment, which is not a
       // failure — intake accepts either contact method.
       to: deliverable([lead.email]),
-      replyTo: ackReplyTo(config),
+      replyTo: replyToFor(deps.db, lead.id, config),
     },
   ]
 }

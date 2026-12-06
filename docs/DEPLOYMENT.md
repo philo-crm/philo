@@ -100,6 +100,34 @@ stages, email templates) lives in the database and is edited in the app.
 | `PHILO_ATTACHMENT_LEAD_LIMIT_MB` | `20` | Megabytes of files one lead may hold, whatever uploaded them. Each file is also capped at 10 MB. A whole number from 1 up; anything else is a startup error. |
 | `PHILO_ATTACHMENT_TOTAL_LIMIT_MB` | `30` | Megabytes of files the whole instance may hold. Files live in the same SQLite database as everything else, so keep this well under the free space on the data dir's disk: a full disk stops intake too. Uploads past either limit are refused with `413 attachment_quota_exceeded`. |
 
+| `PHILO_SMTP_LISTEN` | unset | Runs Philo's own receiver for replies on `host:port`, such as `0.0.0.0:2525` ([ADR-0020](adr/0020-inbound-smtp-receiver.md)). Unset, Philo sends but does not receive. See [Receiving replies](#receiving-replies). |
+| `PHILO_SMTP_TLS_CERT` / `PHILO_SMTP_TLS_KEY` | unset | PEM files for the receiver's STARTTLS, set together. Unset, a built-in self-signed pair is offered; senders rarely check an MX's certificate. |
+| `PHILO_SMTP_MAX_CLIENTS` | `10` | Connections the receiver takes at once. |
+| `PHILO_SMTP_SENDER_HOURLY` | `30` | Messages one sending address may deliver per hour before being asked to retry later. |
+
+### Receiving replies
+
+With `PHILO_SMTP_LISTEN` set, Philo receives the leads' replies itself on a
+**reply subdomain** whose mail comes to this host, while the business's own
+mail stays where it is:
+
+1. Pick a subdomain, such as `reply.example.com`, and add an MX record for
+   it pointing at this host (an `A`/`AAAA` record for the host name the MX
+   names, too).
+2. Publish port 25 to the container's listener: `-e PHILO_SMTP_LISTEN=0.0.0.0:2525 -p 25:2525`.
+   The container runs as a non-root user, so it listens above 1024. An HTTP
+   reverse proxy does not carry SMTP; the port is published directly. Open
+   port 25 in the host's firewall; some cloud providers block it until asked.
+3. In Server settings → Email, set the **Reply domain** to that subdomain.
+
+From then on every email to a lead carries `Reply-To: <token>@<reply domain>`,
+a per-lead address, and a reply lands on the lead's thread. The From address
+does not change, so the reply domain needs no SPF or DKIM. Mail sent to
+`inbox@<reply domain>` goes to the review queue unless it is a reply to a
+message Philo sent. Every other address is refused during the SMTP
+conversation, so nothing is stored for it. Mail that fails DMARC is filed
+with a warning, not refused.
+
 ### `PHILO_PUBLIC_BASE_URL` earns its keep
 
 Every absolute link Philo builds comes from it: the lead links in notification
