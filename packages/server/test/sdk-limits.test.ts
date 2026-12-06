@@ -6,6 +6,7 @@ import * as templates from '../src/email/templates.ts'
 import * as funnels from '../src/funnels/service.ts'
 import * as attachments from '../src/leads/attachments.ts'
 import * as leads from '../src/leads/service.ts'
+import * as nextStep from '../src/leads/next-step.ts'
 import * as stages from '../src/stages/service.ts'
 import * as feed from '../src/events/feed.ts'
 import * as fields from '../src/fields/service.ts'
@@ -37,6 +38,9 @@ describe('limits mirror the server', () => {
       MAX_TIMER_HOURS: sdk.MAX_TIMER_HOURS,
       LEAD_EVENT_TYPES: sdk.LEAD_EVENT_TYPES,
       LEAD_SORTS: sdk.LEAD_SORTS,
+      MAX_NEXT_STEP_NOTE_LENGTH: sdk.MAX_NEXT_STEP_NOTE_LENGTH,
+      MAX_NEXT_STEP_YEARS: sdk.MAX_NEXT_STEP_YEARS,
+      NEXT_STEP_FILTERS: sdk.NEXT_STEP_FILTERS,
       MAX_FIELD_VALUES_BYTES: sdk.MAX_FIELD_VALUES_BYTES,
       FIELD_TYPES: sdk.FIELD_TYPES,
       MAX_FIELDS: sdk.MAX_FIELDS,
@@ -93,6 +97,9 @@ describe('limits mirror the server', () => {
       MAX_TIMER_HOURS: leads.MAX_TIMER_HOURS,
       LEAD_EVENT_TYPES: leads.LEAD_EVENT_TYPES,
       LEAD_SORTS: leads.LEAD_SORTS,
+      MAX_NEXT_STEP_NOTE_LENGTH: nextStep.MAX_NEXT_STEP_NOTE_LENGTH,
+      MAX_NEXT_STEP_YEARS: nextStep.MAX_NEXT_STEP_YEARS,
+      NEXT_STEP_FILTERS: nextStep.NEXT_STEP_FILTERS,
       MAX_FIELD_VALUES_BYTES: leads.MAX_FIELD_VALUES_BYTES,
       FIELD_TYPES: fields.FIELD_TYPES,
       MAX_FIELDS: fields.MAX_FIELDS,

@@ -13,6 +13,8 @@ import {
   FIELD_TYPES,
   LEAD_EVENT_TYPES,
   LEAD_SORTS,
+  MAX_NEXT_STEP_NOTE_LENGTH,
+  NEXT_STEP_FILTERS,
   RULE_CONDITIONS,
   FIELD_ANSWER_OPS,
   CHECKLIST_ANSWER_STATUSES,
@@ -159,6 +161,20 @@ const STAGE_NAME = z.string().min(1).max(MAX_STAGE_NAME_LENGTH).describe('The st
 /** A typed field's value: text, number, `YYYY-MM-DD` date, boolean, option value, or option values. */
 const FIELD_VALUE = z.union([z.string(), z.number(), z.boolean(), z.array(z.string())])
 
+/** A lead's next step — ADR-0017. */
+const NEXT_STEP = z
+  .object({
+    at: z
+      .string()
+      .describe(
+        'YYYY-MM-DD for a day, or YYYY-MM-DDTHH:MM for a time that day, on the business\'s own clock ' +
+          '(its time zone setting). No seconds or offset.',
+      ),
+    note: z.string().max(MAX_NEXT_STEP_NOTE_LENGTH).nullable().optional().describe('What is owed, e.g. "Call back about start date".'),
+  })
+  .nullable()
+  .describe('The next thing promised to the lead, or null to clear it (done, or no longer owed).')
+
 const FIELD_VALUES = z
   .record(z.string().min(1), FIELD_VALUE)
   .describe('Typed values by field key, e.g. {"years": 6, "cdl_class": "a", "endorsements": ["hazmat"]}.')
@@ -234,8 +250,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Leads newest first, with a total for paging. Filters combine. `search` is a ' +
         'full-text search over name, email, phone and the values in `fields` and `details`; it matches ' +
         'whole words and word prefixes, and is not a query language — type the words, not operators. ' +
-        'Each lead carries `stageEnteredAt` (time in stage is now minus it) and `lastContactAt` (null ' +
-        'until someone logs a contact note).',
+        'Each lead carries `stageEnteredAt` (time in stage is now minus it), `lastContactAt` (null ' +
+        'until someone logs a contact note) and `nextStep` (what is promised to the lead next, with ' +
+        '`overdue` and `due` worked out in the business\'s time zone). nextStep=due with sort=nextStep ' +
+        'is today\'s follow-up list.',
       inputSchema: {
         funnelId: FUNNEL_ID.optional().describe('Only leads in this funnel. Defaults to every funnel.'),
         stageId: z.number().int().positive().optional().describe('Only leads in this stage.'),
@@ -264,8 +282,15 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         sort: z
           .enum(LEAD_SORTS)
           .optional()
-          .describe('created (default), stageEntered or lastContact. Leads never contacted sort last either way.'),
-        order: z.enum(['asc', 'desc']).optional().describe('desc (default) or asc.'),
+          .describe(
+            'created (default), stageEntered, lastContact or nextStep. Leads with no value for the sort ' +
+              '(never contacted, no next step) sort last either way.',
+          ),
+        order: z.enum(['asc', 'desc']).optional().describe('desc (default; asc for sort=nextStep) or asc.'),
+        nextStep: z
+          .enum(NEXT_STEP_FILTERS)
+          .optional()
+          .describe('overdue (past due), due (due today or overdue), set (has a next step) or none.'),
         fieldFilters: z
           .array(FIELD_FILTER)
           .optional()
@@ -330,6 +355,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           sortField: args.sortField,
           checklist: args.checklist,
           checks: args.checks,
+          nextStep: args.nextStep,
           limit: args.limit ?? DEFAULT_PAGE_SIZE,
           offset: args.offset ?? 0,
         }),
@@ -431,7 +457,8 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'YYYY-MM-DD for a date, an option value for a select — or the call fails with ' +
         'invalid_field_value naming the key. `checklist` records screening results by item key ' +
         '(list_checklist_items): {"result": "pass" | "flag" | "unknown", "answer": "what you found"}, ' +
-        'or null to remove one; an answer left out keeps the one stored. The submitted answers in ' +
+        'or null to remove one; an answer left out keeps the one stored. `nextStep` sets what is promised ' +
+        'to the lead next, or null clears it. The submitted answers in ' +
         '`fields` are not editable — they are the record of what the lead actually sent.',
       inputSchema: {
         leadId: LEAD_ID,
@@ -458,6 +485,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           )
           .optional()
           .describe('Checklist results to record, or null to remove, by item key.'),
+        nextStep: NEXT_STEP.optional(),
       },
       // Destructive by the spec's meaning, which is "not additive": the old
       // name, email, phone and detail values are overwritten in place and no
@@ -491,7 +519,9 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'edited or removed afterwards. When the note records reaching the lead — a call, email, ' +
         'text or meeting — set `contact`, which moves the lead\'s `lastContactAt`. For a contact ' +
         'that happened earlier, set `contactedAt` too; it cannot be in the future or before the ' +
-        'lead was created. A plain note is not a contact.',
+        'lead was created. A plain note is not a contact. When the note keeps or moves a promise ' +
+        '("called, call back Thursday"), set `nextStep` in the same call: null if it is done, or the new ' +
+        'one. Philo never clears a next step by itself.',
       inputSchema: {
         leadId: LEAD_ID,
         note: z.string().min(1).max(MAX_NOTE_LENGTH).describe('The note, as plain text.'),
@@ -503,6 +533,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
             'When the contact happened, if not now: ISO 8601 with a zone, or YYYY-MM-DD for some time ' +
               'that day (today works). Needs `contact`.',
           ),
+        nextStep: NEXT_STEP.optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },

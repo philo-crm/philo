@@ -202,6 +202,14 @@ export const leads = sqliteTable(
      */
     lastContactAt: timestamp('last_contact_at'),
     /**
+     * The next thing promised to the lead — ADR-0017: local wall-clock text in
+     * the instance's time zone, `YYYY-MM-DD` (a day) or `YYYY-MM-DDTHH:MM` (a
+     * time that day). Null when nothing is owed. ISO text sorts as stored.
+     */
+    nextStepAt: text('next_step_at'),
+    /** A short note on the next step, up to 200 characters. Null without `next_step_at`. */
+    nextStepNote: text('next_step_note'),
+    /**
      * Typed values for the fields the lead's funnel defines, keyed by field key
      * — ADR-0014. The service checks types; the database only that it is JSON.
      * Its `json_valid` CHECK is on the column itself, written by hand in
@@ -225,6 +233,7 @@ export const leads = sqliteTable(
     index('leads_current_stage_idx').on(table.currentStageId),
     index('leads_stage_entered_at_idx').on(table.stageEnteredAt),
     index('leads_last_contact_at_idx').on(table.lastContactAt),
+    index('leads_next_step_at_idx').on(table.nextStepAt),
     index('leads_created_at_idx').on(table.createdAt),
     index('leads_email_idx').on(table.email),
     index('leads_is_spam_idx').on(table.isSpam),
@@ -257,6 +266,7 @@ export const leadEvents = sqliteTable(
         'attachment_removed',
         'fields_changed',
         'checklist_updated',
+        'next_step_changed',
       ],
     }).notNull(),
     payload: text('payload').notNull().default('{}'),
