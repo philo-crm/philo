@@ -28,6 +28,79 @@ function metaConnection(overrides: Partial<ConversionConnection> = {}): Conversi
   }
 }
 
+function googleConnection(overrides: Partial<ConversionConnection> = {}): ConversionConnection {
+  return metaConnection({
+    id: 2,
+    provider: 'google',
+    config: { customerId: '1234567890', loginCustomerId: '', auth: 'service_account' },
+    credentialLabel: 'philo@example-project.iam.gserviceaccount.com',
+    ...overrides,
+  })
+}
+
+const KEY_FILE = JSON.stringify({
+  type: 'service_account',
+  client_email: 'philo@example-project.iam.gserviceaccount.com',
+  private_key: '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n',
+})
+
+describe('Google Ads ad tracking', () => {
+  it('connects with a pasted key, and shows only which service account it signs in as', async () => {
+    const api = installFakeApi()
+    render(<FunnelSettings section="tracking" onSessionExpired={vi.fn()} />)
+    const form = await screen.findByRole('form', { name: 'Connect Google Ads' })
+    fireEvent.change(within(form).getByLabelText(/^Customer ID/), { target: { value: '123-456-7890' } })
+    fireEvent.change(within(form).getByLabelText('Service account key'), { target: { value: KEY_FILE } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Connect' }))
+
+    expect(await screen.findByText('Connected to Google Ads. Pick the stages to report, then turn it on.')).toBeDefined()
+    expect(api.conversions).toMatchObject([{ provider: 'google', enabled: false, config: { customerId: '1234567890' } }])
+    expect(api.conversionSecrets[1]).toBe(KEY_FILE)
+    expect(await screen.findByText('Signs in as philo@example-project.iam.gserviceaccount.com.')).toBeDefined()
+    expect(document.body.textContent).not.toContain('PRIVATE KEY')
+    // Meta can still be connected beside it.
+    expect(screen.getByRole('form', { name: 'Connect Meta' })).toBeDefined()
+  })
+
+  it('reports stages as conversion action IDs and keeps the key out of the save', async () => {
+    const api = installFakeApi({ conversions: [googleConnection()] })
+    render(<FunnelSettings section="tracking" onSessionExpired={vi.fn()} />)
+    const form = await screen.findByRole('form', { name: 'Google Ads settings' })
+    fireEvent.click(within(form).getByLabelText('Contacted'))
+    const action = within(form).getByLabelText('Conversion action ID for Contacted') as HTMLInputElement
+    expect(action.value).toBe('')
+    fireEvent.change(action, { target: { value: '987654321' } })
+    fireEvent.change(within(form).getByLabelText(/^Form field with the Google click ID/), { target: { value: 'gclid' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Saved.')).toBeDefined()
+    expect(api.conversions[0]).toMatchObject({
+      stageEvents: [{ stageId: 2, eventName: '987654321' }],
+      clickIdKeys: { gclid: 'gclid' },
+      hasSecret: true,
+    })
+    const patch = api.calls.find((call) => call.method === 'PATCH')!.body as Record<string, unknown>
+    expect(patch).not.toHaveProperty('secret')
+  })
+
+  it('warns that a new customer ID clears the saved key', async () => {
+    installFakeApi({ conversions: [googleConnection()] })
+    render(<FunnelSettings section="tracking" onSessionExpired={vi.fn()} />)
+    const form = await screen.findByRole('form', { name: 'Google Ads settings' })
+    fireEvent.change(within(form).getByLabelText(/^Customer ID/), { target: { value: '9999999999' } })
+    expect(within(form).getByText('A new Google Ads account needs its key added again. The saved one will be cleared.')).toBeDefined()
+  })
+
+  it('turns on only after saying what goes to Google, and explains a refusal in Google terms', async () => {
+    installFakeApi({ conversions: [googleConnection()] })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<FunnelSettings section="tracking" onSessionExpired={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('sent to Google Ads: the click IDs Google issued'))
+    expect(await screen.findByText('It needs a service account key and at least one stage before it can be on.')).toBeDefined()
+  })
+})
+
 describe('funnel ad tracking settings', () => {
   it('connects Meta off, without ever showing the token back', async () => {
     const api = installFakeApi()

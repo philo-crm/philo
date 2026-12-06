@@ -637,19 +637,33 @@ function handleConversions(api: FakeApi, method: string, path: string, body: unk
     if (method === 'GET') return jsonResponse(200, { connections: ofFunnel() })
     if (method !== 'POST') return undefined
     if (ofFunnel().some((row) => row.provider === payload['provider'])) return jsonResponse(409, { error: 'provider_exists' })
-    const config = (payload['config'] ?? {}) as { datasetId?: string; testEventCode?: string }
-    if (!/^\d+$/.test(config.datasetId ?? '')) return jsonResponse(400, { error: 'invalid_config' })
+    const google = payload['provider'] === 'google'
+    const config = (payload['config'] ?? {}) as Record<string, string | undefined>
+    if (google ? !/^\d{10}$/.test((config['customerId'] ?? '').replace(/-/g, '')) : !/^\d+$/.test(config['datasetId'] ?? '')) {
+      return jsonResponse(400, { error: 'invalid_config' })
+    }
     const id = api.conversions.reduce((next, row) => Math.max(next, row.id + 1), 1)
-    const token = (payload['secret'] as { accessToken?: string } | undefined)?.accessToken
+    const secretInput = payload['secret'] as { accessToken?: string; serviceAccountKey?: string } | undefined
+    const token = google ? secretInput?.serviceAccountKey : secretInput?.accessToken
+    let credentialLabel: string | null = null
+    if (google && token !== undefined) {
+      try {
+        credentialLabel = (JSON.parse(token) as { client_email: string }).client_email
+      } catch {
+        return jsonResponse(400, { error: 'invalid_secret' })
+      }
+    }
     if (token !== undefined) api.conversionSecrets[id] = token
     const connection: ConversionConnection = {
       id,
       funnelId,
-      provider: 'meta',
+      provider: google ? 'google' : 'meta',
       enabled: false,
-      config: { datasetId: config.datasetId, testEventCode: config.testEventCode ?? '' },
+      config: google
+        ? { customerId: (config['customerId'] ?? '').replace(/-/g, ''), loginCustomerId: config['loginCustomerId'] ?? '', auth: 'service_account' }
+        : { datasetId: config['datasetId'], testEventCode: config['testEventCode'] ?? '' },
       hasSecret: token !== undefined,
-      credentialLabel: null,
+      credentialLabel,
       stageEvents: payload['stageEvents'] === undefined ? [] : stageEvents(payload['stageEvents']),
       clickIdKeys: {},
       sendContact: true,
@@ -681,10 +695,11 @@ function handleConversions(api: FakeApi, method: string, path: string, body: unk
   const next = structuredClone(connection)
   if (payload['config'] !== undefined) {
     const config = { ...next.config, ...(payload['config'] as Record<string, unknown>) }
-    if (config['datasetId'] !== next.config['datasetId']) next.hasSecret = false
+    const accountKey = next.provider === 'google' ? 'customerId' : 'datasetId'
+    if (config[accountKey] !== next.config[accountKey]) next.hasSecret = false
     next.config = config
   }
-  const secret = payload['secret'] as { accessToken?: string } | null | undefined
+  const secret = payload['secret'] as { accessToken?: string; serviceAccountKey?: string } | null | undefined
   if (secret === null) next.hasSecret = false
   else if (secret !== undefined) next.hasSecret = true
   if (payload['stageEvents'] !== undefined) next.stageEvents = stageEvents(payload['stageEvents'])
@@ -692,7 +707,9 @@ function handleConversions(api: FakeApi, method: string, path: string, body: unk
     if (payload[key] !== undefined) (next as unknown as Record<string, unknown>)[key] = payload[key]
   }
   if (next.enabled && (!next.hasSecret || next.stageEvents.length === 0)) return jsonResponse(422, { error: 'incomplete' })
-  if (secret?.accessToken !== undefined) api.conversionSecrets[connection.id] = secret.accessToken
+  const savedSecret = secret?.accessToken ?? secret?.serviceAccountKey
+  if (savedSecret !== undefined) api.conversionSecrets[connection.id] = savedSecret
+  if (!next.hasSecret) next.credentialLabel = null
   Object.assign(connection, next)
   return jsonResponse(200, { connection })
 }
