@@ -190,7 +190,7 @@ describe('attachment uploads through MCP', () => {
           controller.close()
         },
       })
-      third = testApp.app.request('/mcp', {
+      third = Promise.resolve(testApp.app.request('/mcp', {
         method: 'POST',
         headers: {
           authorization: `Bearer ${key}`,
@@ -199,7 +199,7 @@ describe('attachment uploads through MCP', () => {
         },
         body,
         duplex: 'half',
-      })
+      }))
       const outcome = await Promise.race([
         third.then((res) => ({ kind: 'response' as const, res })),
         sleep(1_000).then(() => ({ kind: 'blocked' as const })),
@@ -234,7 +234,7 @@ function createGatedApp(held: (url: string) => boolean): { testApp: TestApp; wai
     apiBaseUrl: TEST_PUBLIC_BASE_URL,
     publicUrl: `${TEST_PUBLIC_BASE_URL}/mcp`,
     fetch: async (input, init) => {
-      const url = input instanceof Request ? input.url : String(input)
+      const url = String(input)
       if (held(url)) {
         waiting += 1
         await gate.promise

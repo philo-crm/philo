@@ -76,11 +76,11 @@ async function createLead(testApp: TestApp, authorization: string, email: string
 }
 
 function upload(testApp: TestApp, authorization: string, id: number, data: Uint8Array, filename: string): Promise<Response> {
-  return testApp.app.request(`/api/v1/leads/${id}/attachments?filename=${encodeURIComponent(filename)}`, {
+  return Promise.resolve(testApp.app.request(`/api/v1/leads/${id}/attachments?filename=${encodeURIComponent(filename)}`, {
     method: 'POST',
     headers: { authorization, 'content-type': 'application/octet-stream' },
     body: data,
-  })
+  }))
 }
 
 /**
@@ -107,7 +107,7 @@ function uploadDeclared(
       return hold === undefined ? Promise.resolve(produce()) : hold.then(produce)
     },
   })
-  return testApp.app.request(`/api/v1/leads/${id}/attachments?filename=${encodeURIComponent(filename)}`, {
+  return Promise.resolve(testApp.app.request(`/api/v1/leads/${id}/attachments?filename=${encodeURIComponent(filename)}`, {
     method: 'POST',
     headers: {
       authorization,
@@ -116,7 +116,7 @@ function uploadDeclared(
     },
     body,
     duplex: 'half',
-  })
+  }))
 }
 
 /** No Content-Length, so the size is known only by reading. */
@@ -127,12 +127,12 @@ function uploadChunked(testApp: TestApp, authorization: string, id: number, data
       controller.close()
     },
   })
-  return testApp.app.request(`/api/v1/leads/${id}/attachments?filename=${encodeURIComponent(filename)}`, {
+  return Promise.resolve(testApp.app.request(`/api/v1/leads/${id}/attachments?filename=${encodeURIComponent(filename)}`, {
     method: 'POST',
     headers: { authorization, 'content-type': 'application/octet-stream' },
     body,
     duplex: 'half',
-  })
+  }))
 }
 
 async function fill(testApp: TestApp, authorization: string, id: number, bytes: number, name: string): Promise<void> {
@@ -467,12 +467,12 @@ function uploadBroken(testApp: TestApp, authorization: string, id: number): Prom
       controller.error(new Error('client went away'))
     },
   })
-  return testApp.app.request(`/api/v1/leads/${id}/attachments?filename=broken.bin`, {
+  return Promise.resolve(testApp.app.request(`/api/v1/leads/${id}/attachments?filename=broken.bin`, {
     method: 'POST',
     headers: { authorization, 'content-type': 'application/octet-stream' },
     body,
     duplex: 'half',
-  })
+  }))
 }
 
 /** A chunked body that counts how many times it was read. */
@@ -490,12 +490,12 @@ function uploadCounted(
       controller.close()
     },
   }, { highWaterMark: 0 })
-  const response = testApp.app.request(path, {
+  const response = Promise.resolve(testApp.app.request(path, {
     method: 'POST',
     headers: { authorization, 'content-type': 'application/octet-stream' },
     body,
     duplex: 'half',
-  })
+  }))
   return { response, pulls: () => pulls }
 }
 
