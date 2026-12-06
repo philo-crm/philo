@@ -14,6 +14,8 @@ import {
   type AccountPatch,
   type ApiKeyRecord,
   type ChangeEvent,
+  type ChecklistItem,
+  type ChecklistPatchEntry,
   type EmailSettings,
   type EmailSettingsPatch,
   type EmailTemplate,
@@ -58,6 +60,11 @@ export type {
   Role,
   ChangeEvent,
   ChangeType,
+  ChecklistEntry,
+  ChecklistItem,
+  ChecklistPatchEntry,
+  ChecklistResult,
+  ChecklistStatus,
   NewLead,
   NewWebhookResult,
   WebhookDelivery,
@@ -113,8 +120,10 @@ export const BOARD_COLUMN_SIZE = 25
 
 export {
   CHANGE_TYPES,
+  CHECKLIST_RESULTS,
   CONTACT_KINDS,
   FIELD_KEY_PATTERN,
+  MAX_CHECKLIST_TEXT_LENGTH,
   FIELD_TYPES,
   MAX_FIELD_TEXT_LENGTH,
   MAX_OPTION_LENGTH,
@@ -144,6 +153,8 @@ const MESSAGES: Record<string, string> = {
   invalid_contacted_at: 'A contact cannot be dated in the future, or before the lead came in.',
   invalid_field_value: 'That value does not fit the field. Check the highlighted field and try again.',
   invalid_field_values: 'Those field values could not be saved.',
+  invalid_checklist_item: 'That checklist item is no longer on this funnel\'s checklist. Reload and try again.',
+  invalid_checklist: 'Those checklist results could not be saved.',
   invalid_contact: 'Those contact details are not valid.',
   email_or_phone_required: 'A lead needs either an email address or a phone number.',
   invalid_details: 'Those details could not be saved — a name may be too long, or the lead holds too much already.',
@@ -285,6 +296,11 @@ export function updateLeadDetails(id: number, details: Record<string, unknown>):
 /** Typed values by key; `null` clears one — ADR-0014. */
 export function updateLeadFieldValues(id: number, fieldValues: Record<string, FieldValue | null>): Promise<LeadDetail> {
   return philo.leads.update(id, { fieldValues })
+}
+
+/** Results by checklist item key; `null` removes one — ADR-0014. */
+export function updateLeadChecklist(id: number, checklist: Record<string, ChecklistPatchEntry | null>): Promise<LeadDetail> {
+  return philo.leads.update(id, { checklist })
 }
 
 export function uploadAttachment(id: number, file: File): Promise<LeadDetail> {
@@ -637,4 +653,41 @@ export function reorderFields(funnelId: number, fieldIds: number[]): Promise<Fie
 
 export function fillFieldFromIntake(funnelId: number, fieldId: number): Promise<FieldFillResult> {
   return philo.funnels.fields.fillFromIntake(funnelId, fieldId)
+}
+
+const CHECKLIST_MESSAGES: Record<string, string> = {
+  invalid_key: 'A key starts with a lowercase letter and uses only lowercase letters, digits and underscores.',
+  key_taken: 'This checklist already has an item with that key.',
+  invalid_question: 'An item needs a question of up to 2,000 characters.',
+  item_fixed: 'An item\'s key cannot change. Add a new item instead.',
+  too_many_items: 'That is as many items as one checklist can hold.',
+  invalid_order: 'The checklist changed while that was in flight. Reload and try again.',
+}
+
+export function checklistErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const message = CHECKLIST_MESSAGES[error.code]
+    if (message !== undefined) return message
+  }
+  return apiErrorMessage(error)
+}
+
+export function fetchChecklist(funnelId: number, signal?: AbortSignal): Promise<ChecklistItem[]> {
+  return philo.funnels.checklist.list(funnelId, signal)
+}
+
+export function createChecklistItem(funnelId: number, item: { key: string; question: string }): Promise<ChecklistItem> {
+  return philo.funnels.checklist.create(funnelId, item)
+}
+
+export function updateChecklistItem(funnelId: number, itemId: number, question: string): Promise<ChecklistItem> {
+  return philo.funnels.checklist.update(funnelId, itemId, { question })
+}
+
+export function deleteChecklistItem(funnelId: number, itemId: number): Promise<ChecklistItem[]> {
+  return philo.funnels.checklist.delete(funnelId, itemId)
+}
+
+export function reorderChecklistItems(funnelId: number, itemIds: number[]): Promise<ChecklistItem[]> {
+  return philo.funnels.checklist.reorder(funnelId, itemIds)
 }

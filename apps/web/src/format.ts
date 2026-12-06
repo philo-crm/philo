@@ -182,6 +182,17 @@ export function describeEvent(event: LeadEventRecord): EventSummary {
       body: undefined,
     }
   }
+  if (event.type === 'checklist_updated') {
+    const key = text(payload['key'])
+    const to = text(payload['to'])
+    const words: Record<string, string> = { pass: 'passed', flag: 'flagged', unknown: 'not sure' }
+    return {
+      label: 'Checklist updated',
+      detail:
+        key === undefined ? undefined : `${humanizeKey(key)}: ${to === undefined ? 'cleared' : (words[to] ?? to)}`,
+      body: undefined,
+    }
+  }
   if (event.type === 'attachment_added' || event.type === 'attachment_removed') {
     return {
       label: event.type === 'attachment_added' ? 'File attached' : 'File removed',

@@ -3,6 +3,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { actorOf, type AuthEnv } from '../auth/middleware.ts'
 import type { Db } from '../db/index.ts'
 import type { ChangeFeed } from '../events/feed.ts'
+import { registerChecklistRoutes } from '../checklist/routes.ts'
 import { registerFieldRoutes } from '../fields/routes.ts'
 import { readJsonBody } from '../json-body.ts'
 import type { Result } from '../result.ts'
@@ -103,6 +104,7 @@ export function createFunnelRoutes(deps: FunnelRoutesDeps): Hono<AuthEnv> {
   })
 
   registerFieldRoutes(routes, deps)
+  registerChecklistRoutes(routes, deps)
 
   return routes
 }

@@ -3,6 +3,8 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import {
   ApiError,
   CHANGE_TYPES,
+  CHECKLIST_RESULTS,
+  CHECKLIST_STATUSES,
   CONTACT_KINDS,
   DEFAULT_PAGE_SIZE,
   FIELD_TYPES,
@@ -11,6 +13,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_AUTH_HEADER_NAME_LENGTH,
   MAX_AUTH_HEADER_VALUE_LENGTH,
+  MAX_CHECKLIST_TEXT_LENGTH,
   MAX_ATTACHMENT_FILENAME_LENGTH,
   MAX_CONTACT_FIELD_LENGTH,
   MAX_DETAIL_KEY_LENGTH,
@@ -54,7 +57,11 @@ Two things worth knowing before you write anything:
 - What a lead submitted is in \`fields\` and never changes. A funnel may define
   typed fields (list_fields); their values are in \`fieldValues\`, filled from
   intake where a form asks for them and set with update_lead. \`fieldIssues\`
-  lists fields whose intake answer did not fit. Anything else you learn goes in
+  lists fields whose intake answer did not fit. A funnel may also define a
+  screening checklist (list_checklist_items): record each item's result (pass,
+  flag, unknown) in the lead's \`checklist\` with update_lead; \`checklistStatus\`
+  is the overall result. It is a working aid for sorting candidates, not a
+  compliance record. Anything else you learn goes in
   \`details\` (update_lead) or as a file (add_lead_attachment).
   Both may hold sensitive personal data when the business needs it; the
   timeline records which detail keys changed, never their values.
@@ -170,6 +177,8 @@ function toFieldFilter(filter: z.infer<typeof FIELD_FILTER>): FieldFilter {
 
 const FIELD_ID = z.number().int().positive().describe('The field id, from list_fields.')
 
+const CHECKLIST_ITEM_ID = z.number().int().positive().describe('The item id, from list_checklist_items.')
+
 const FIELD_OPTIONS = z
   .array(
     z.union([
@@ -260,6 +269,20 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .string()
           .optional()
           .describe('Sort by this typed field\'s value instead of `sort`; empties last. Within one funnel, as fieldFilters.'),
+        checklist: z
+          .enum(CHECKLIST_STATUSES)
+          .optional()
+          .describe(
+            'The overall checklist result: flag (any item flagged), pass (every item passed), pending, ' +
+              'or none (the funnel has no checklist).',
+          ),
+        checks: z
+          .array(z.object({ key: z.string().min(1).describe('The item key, from list_checklist_items.'), result: z.enum(CHECKLIST_RESULTS) }))
+          .optional()
+          .describe(
+            'One item\'s result each, all of which must hold; unknown also matches an item not yet answered. ' +
+              'Within one funnel, as fieldFilters; an item the checklist lacks is refused with unknown_checklist_item.',
+          ),
         limit: z
           .number()
           .int()
@@ -293,6 +316,8 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           fields: args.fieldFilters?.map(toFieldFilter),
           fieldIssues: args.fieldIssues,
           sortField: args.sortField,
+          checklist: args.checklist,
+          checks: args.checks,
           limit: args.limit ?? DEFAULT_PAGE_SIZE,
           offset: args.offset ?? 0,
         }),
@@ -392,7 +417,9 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'key: name only the keys you are setting, or null to remove one. `fieldValues` merges the same ' +
         'way, and each value must fit its typed field (list_fields): a number for a number, ' +
         'YYYY-MM-DD for a date, an option value for a select — or the call fails with ' +
-        'invalid_field_value naming the key. The submitted answers in ' +
+        'invalid_field_value naming the key. `checklist` records screening results by item key ' +
+        '(list_checklist_items): {"result": "pass" | "flag" | "unknown", "answer": "what you found"}, ' +
+        'or null to remove one; an answer left out keeps the one stored. The submitted answers in ' +
         '`fields` are not editable — they are the record of what the lead actually sent.',
       inputSchema: {
         leadId: LEAD_ID,
@@ -407,6 +434,18 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .record(z.string().min(1), FIELD_VALUE.nullable())
           .optional()
           .describe('Typed values to set, or null to clear, by field key.'),
+        checklist: z
+          .record(
+            z.string().min(1),
+            z
+              .object({
+                result: z.enum(CHECKLIST_RESULTS),
+                answer: z.string().max(MAX_CHECKLIST_TEXT_LENGTH).nullable().optional(),
+              })
+              .nullable(),
+          )
+          .optional()
+          .describe('Checklist results to record, or null to remove, by item key.'),
       },
       // Destructive by the spec's meaning, which is "not additive": the old
       // name, email, phone and detail values are overwritten in place and no
@@ -726,6 +765,80 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
   )
 
   server.registerTool(
+    'list_checklist_items',
+    {
+      title: 'List a funnel\'s screening checklist',
+      description:
+        'The screening checklist items a funnel defines, in order: key and question. Leads in the ' +
+        'funnel carry their results in `checklist` by key, and `checklistStatus` rolls them up. A ' +
+        'funnel starts with none.',
+      inputSchema: { funnelId: FUNNEL_ID },
+      annotations: { readOnlyHint: true },
+    },
+    (args) => call('items', () => philo.funnels.checklist.list(args.funnelId)),
+  )
+
+  server.registerTool(
+    'create_checklist_item',
+    {
+      title: 'Add a screening checklist item',
+      description:
+        'Adds a question to the end of a funnel\'s checklist. Its key is fixed once created: a slug ' +
+        '(lowercase letters, digits, underscores, starting with a letter) unique in the funnel. Leads ' +
+        'that had passed every item turn pending until this one is answered. The checklist is the ' +
+        'business\'s own screening aid; do not use it to build a regulated or compliance form.',
+      inputSchema: {
+        funnelId: FUNNEL_ID,
+        key: z.string().min(1).max(64).describe('e.g. "valid_licence". Fixed once created.'),
+        question: z.string().min(1).max(MAX_CHECKLIST_TEXT_LENGTH).describe('What a person checks.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    ({ funnelId, ...item }) => call('item', () => philo.funnels.checklist.create(funnelId, item)),
+  )
+
+  server.registerTool(
+    'update_checklist_item',
+    {
+      title: 'Reword a screening checklist item',
+      description: 'Changes an item\'s question. Its key cannot change. Results already recorded stay.',
+      inputSchema: {
+        funnelId: FUNNEL_ID,
+        itemId: CHECKLIST_ITEM_ID,
+        question: z.string().min(1).max(MAX_CHECKLIST_TEXT_LENGTH),
+      },
+      annotations: { readOnlyHint: false, idempotentHint: true },
+    },
+    ({ funnelId, itemId, question }) => call('item', () => philo.funnels.checklist.update(funnelId, itemId, { question })),
+  )
+
+  server.registerTool(
+    'reorder_checklist_items',
+    {
+      title: 'Reorder a funnel\'s checklist',
+      description:
+        'Sets the order of all of a funnel\'s checklist items. Pass every item id, each once, in the new ' +
+        'order; a partial list is refused with invalid_order and nothing moves.',
+      inputSchema: { funnelId: FUNNEL_ID, itemIds: z.array(CHECKLIST_ITEM_ID).min(1) },
+      annotations: { readOnlyHint: false, idempotentHint: true },
+    },
+    (args) => call('items', () => philo.funnels.checklist.reorder(args.funnelId, args.itemIds)),
+  )
+
+  server.registerTool(
+    'delete_checklist_item',
+    {
+      title: 'Delete a screening checklist item',
+      description:
+        'Deletes the item and answers with the items that remain. Results already recorded on leads ' +
+        'are kept and shown apart; they no longer count toward checklistStatus.',
+      inputSchema: { funnelId: FUNNEL_ID, itemId: CHECKLIST_ITEM_ID },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    (args) => call('items', () => philo.funnels.checklist.delete(args.funnelId, args.itemId)),
+  )
+
+  server.registerTool(
     'list_email_templates',
     {
       title: 'List email templates',
@@ -823,6 +936,10 @@ export const ADMIN_TOOLS: ReadonlySet<string> = new Set([
   'reorder_fields',
   'delete_field',
   'fill_field_from_intake',
+  'create_checklist_item',
+  'update_checklist_item',
+  'reorder_checklist_items',
+  'delete_checklist_item',
   'list_email_templates',
   'get_email_template',
   'update_email_template',

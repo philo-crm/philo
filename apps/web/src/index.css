@@ -1669,6 +1669,28 @@ main {
   margin: 0 0 0.2rem;
 }
 
+/* A lead's screening checklist — ADR-0014. */
+.checklist {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.checklist-item input:not([type='radio']) {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.tag.checklist-pass {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tag.checklist-flag {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
 /* An intake answer that did not fit its field: worth a second look, not an error. */
 .field-issue {
   color: var(--warn);

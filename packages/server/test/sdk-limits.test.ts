@@ -9,6 +9,7 @@ import * as leads from '../src/leads/service.ts'
 import * as stages from '../src/stages/service.ts'
 import * as feed from '../src/events/feed.ts'
 import * as fields from '../src/fields/service.ts'
+import * as checklist from '../src/checklist/service.ts'
 import * as webhooks from '../src/webhooks/service.ts'
 import * as intake from '../src/intake/payload.ts'
 import * as people from '../src/users/routes.ts'
@@ -41,6 +42,11 @@ describe('limits mirror the server', () => {
       MAX_INTAKE_KEYS: sdk.MAX_INTAKE_KEYS,
       MAX_INTAKE_KEY_LENGTH: sdk.MAX_INTAKE_KEY_LENGTH,
       FIELD_KEY_PATTERN: sdk.FIELD_KEY_PATTERN.source,
+      MAX_CHECKLIST_ITEMS: sdk.MAX_CHECKLIST_ITEMS,
+      MAX_CHECKLIST_TEXT_LENGTH: sdk.MAX_CHECKLIST_TEXT_LENGTH,
+      MAX_CHECKLIST_BYTES: sdk.MAX_CHECKLIST_BYTES,
+      CHECKLIST_RESULTS: sdk.CHECKLIST_RESULTS,
+      CHECKLIST_STATUSES: sdk.CHECKLIST_STATUSES,
       MAX_ATTACHMENT_BYTES: sdk.MAX_ATTACHMENT_BYTES,
       MAX_ATTACHMENT_FILENAME_LENGTH: sdk.MAX_ATTACHMENT_FILENAME_LENGTH,
       MAX_STAGE_NAME_LENGTH: sdk.MAX_STAGE_NAME_LENGTH,
@@ -82,6 +88,11 @@ describe('limits mirror the server', () => {
       MAX_INTAKE_KEYS: fields.MAX_INTAKE_KEYS,
       MAX_INTAKE_KEY_LENGTH: fields.MAX_INTAKE_KEY_LENGTH,
       FIELD_KEY_PATTERN: fields.FIELD_KEY_PATTERN.source,
+      MAX_CHECKLIST_ITEMS: checklist.MAX_CHECKLIST_ITEMS,
+      MAX_CHECKLIST_TEXT_LENGTH: checklist.MAX_CHECKLIST_TEXT_LENGTH,
+      MAX_CHECKLIST_BYTES: checklist.MAX_CHECKLIST_BYTES,
+      CHECKLIST_RESULTS: checklist.CHECKLIST_RESULTS,
+      CHECKLIST_STATUSES: checklist.CHECKLIST_STATUSES,
       MAX_ATTACHMENT_BYTES: attachments.MAX_ATTACHMENT_BYTES,
       MAX_ATTACHMENT_FILENAME_LENGTH: attachments.MAX_ATTACHMENT_FILENAME_LENGTH,
       MAX_STAGE_NAME_LENGTH: stages.MAX_STAGE_NAME_LENGTH,

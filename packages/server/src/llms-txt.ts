@@ -33,7 +33,9 @@ What a lead submitted is in \`fields\` and never changes. What is learned
 afterwards goes in \`details\` or as an attachment. A funnel may also define
 typed fields; their values are in \`fieldValues\`, filled from the intake
 answers a definition names, and \`fieldIssues\` lists the keys whose answer
-did not fit (the answer stays in \`fields\`). All of these may hold sensitive
+did not fit (the answer stays in \`fields\`). A funnel may define a screening
+checklist; each lead's results are in \`checklist\` by item key, and
+\`checklistStatus\` rolls them up. All of these may hold sensitive
 personal data when the business needs it; the timeline records which keys
 changed, never their values.
 
@@ -76,7 +78,7 @@ the API unchanged, so what one refuses the other refuses too.
 
 Every person on the instance is a **user** or an **admin**, and a credential
 acts with its person's role. A user works leads: everything under /leads, reading
-/funnels (fields included) and /stages, their own /api-keys and push devices, and /auth. Everything
+/funnels (fields and checklists included) and /stages, their own /api-keys and push devices, and /auth. Everything
 else needs an admin — funnel and stage changes, all of /settings (email
 settings and templates, reads included) and all of /webhooks. A call that needs
 an admin answers 403 \`{"error":"admin_required"}\`; GET /auth/principal says
@@ -113,14 +115,16 @@ email and webhook tools are for admins):
   \`delete_funnel\`. Stage and template tools take an optional \`funnelId\`.
 - Leads: \`list_leads\` (funnel, stage, form, spam, date and typed field
   filters and a full-text \`search\`), \`get_lead\` (record, attachments and
-  whole timeline), \`create_lead\`, \`update_lead\` (contact, \`details\`
-  and \`fieldValues\`),
+  whole timeline), \`create_lead\`, \`update_lead\` (contact, \`details\`,
+  \`fieldValues\` and \`checklist\`),
   \`move_lead_stage\`, \`add_lead_note\`, \`delete_lead\` (permanent, no
   undo)
 - Attachments: \`add_lead_attachment\`, \`get_lead_attachment\`,
   \`remove_lead_attachment\`
 - Fields: \`list_fields\`, \`create_field\`, \`update_field\`,
   \`reorder_fields\`, \`delete_field\`, \`fill_field_from_intake\`
+- Checklist: \`list_checklist_items\`, \`create_checklist_item\`,
+  \`update_checklist_item\`, \`reorder_checklist_items\`, \`delete_checklist_item\`
 - Funnel: \`list_stages\`, \`create_stage\`, \`update_stage\`,
   \`reorder_stages\`, \`delete_stage\`
 - Email: \`list_email_templates\`, \`get_email_template\`,
@@ -148,6 +152,11 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 - POST /funnels/{id}/fields/{fieldId}/fill — fills the field from intake
   answers on the funnel's leads that have no value for it; answers
   \`{"filled", "issues"}\`.
+- GET /funnels/{id}/checklist, POST /funnels/{id}/checklist, PATCH and DELETE
+  /funnels/{id}/checklist/{itemId}, POST /funnels/{id}/checklist/reorder — a
+  funnel's screening checklist: \`{"key", "question"}\`; \`key\` never changes.
+  Deleting an item keeps the results already on leads. A working aid for
+  sorting candidates, not a compliance record.
 - GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&sort=&order=&limit=&offset=\`.
   Newest first, with a total. \`limit\` defaults to 50, maximum 200. \`spam\`
   defaults to false, so the quarantine is opt-in. \`inStageOver\` and
@@ -159,9 +168,12 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   as \`f.<key>=value\` (a multi-select: holds that choice), \`f.<key>.gte=\` and
   \`f.<key>.lte=\` (numbers and dates), \`f.<key>.in=a,b\` (choices) and
   \`f.<key>.empty=true|false\`; \`fieldIssues=true\` keeps leads with an answer
-  that did not fit; \`sort=field:<key>\` sorts by one, empties last. Field
+  that did not fit; \`sort=field:<key>\` sorts by one, empties last.
+  \`checklist=pass|flag|pending|none\` filters by the overall result (\`none\`:
+  the funnel has no checklist) and \`check.<key>=pass|flag|unknown\` by one
+  item (\`unknown\` includes not yet answered). Field and item
   filters act on one funnel, \`funnel\` or the default; a key it does not
-  define is a 400 \`unknown_field\` naming the key. A filter that does
+  define is a 400 \`unknown_field\` (\`unknown_checklist_item\`) naming the key. A filter that does
   not parse is a 400, never a filter silently dropped.
 - POST /leads — files a lead by hand: \`name\`, \`email\`, \`phone\`, \`source\`,
   \`funnelId\`, \`stageId\`, \`fields\`, \`fieldValues\`. At least one of email
@@ -170,10 +182,13 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 - GET /leads/{id}/events — the timeline alone, newest first and paged:
   \`?types=note_added,stage_changed&limit=&offset=\`, with a total.
 - PATCH /leads/{id} — \`name\`, \`email\`, \`phone\`, \`details\`,
-  \`fieldValues\`. Null clears a field; the lead must still have an email or a
+  \`fieldValues\`, \`checklist\`. Null clears a field; the lead must still have an email or a
   phone afterwards. \`details\` and \`fieldValues\` merge by key, null removing
   one; a value that does not fit its field is a 422 \`invalid_field_value\`
-  naming the key. The submitted \`fields\` are the record of
+  naming the key. \`checklist\` takes \`{"<key>": {"result": "pass" | "flag" |
+  "unknown", "answer": "..."}}\` or null to remove one; an answer left out
+  keeps the stored one; an item the checklist lacks is a 422
+  \`invalid_checklist_item\`. The submitted \`fields\` are the record of
   what the lead sent and are not editable.
 - DELETE /leads/{id} — erases the lead with its timeline, details and files.
   204, or 404 if there is no such lead. Permanent: there is no undo, and

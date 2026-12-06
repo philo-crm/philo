@@ -28,6 +28,7 @@ export const LEAD_EVENT_TYPES = [
   'attachment_added',
   'attachment_removed',
   'fields_changed',
+  'checklist_updated',
 ] as const
 export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
 /** The orders the lead list offers. */
@@ -49,6 +50,18 @@ export const MAX_INTAKE_KEYS = 20
 export const MAX_INTAKE_KEY_LENGTH = 100
 /** What a field key must look like: what filters and the API address it by. */
 export const FIELD_KEY_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
+
+/** Screening checklists — ADR-0014. Item keys follow FIELD_KEY_PATTERN. */
+export const MAX_CHECKLIST_ITEMS = 100
+/** A question, and an answer. */
+export const MAX_CHECKLIST_TEXT_LENGTH = 2_000
+export const MAX_CHECKLIST_BYTES = 512_000
+/** One item's result on a lead. */
+export const CHECKLIST_RESULTS = ['pass', 'flag', 'unknown'] as const
+export type ChecklistResult = (typeof CHECKLIST_RESULTS)[number]
+/** The overall result, derived: `none` when the funnel has no items. */
+export const CHECKLIST_STATUSES = ['pass', 'flag', 'pending', 'none'] as const
+export type ChecklistStatus = (typeof CHECKLIST_STATUSES)[number]
 
 /** packages/server/src/leads/attachments.ts */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024

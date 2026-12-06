@@ -4,6 +4,7 @@ import {
   apiErrorMessage,
   deleteLead,
   downloadAttachment,
+  fetchChecklist,
   fetchFields,
   fetchLead,
   fetchPeople,
@@ -11,6 +12,7 @@ import {
   moveLeadStage,
   promoteLead,
   removeAttachment,
+  updateLeadChecklist,
   updateLeadDetails,
   updateLeadFieldValues,
   uploadAttachment,
@@ -34,6 +36,7 @@ import {
   leadTitle,
 } from './format.ts'
 import { useFunnels } from './FunnelPicker.tsx'
+import { LeadChecklistPanel } from './LeadChecklist.tsx'
 import { LeadFieldsPanel } from './LeadFields.tsx'
 import { Link, navigate } from './router.tsx'
 import { useLiveChanges } from './live.ts'
@@ -98,6 +101,11 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
     [funnelId],
   )
   const fieldDefinitions = useResource(loadFields)
+  const loadChecklist = useCallback(
+    (signal: AbortSignal) => (funnelId === undefined ? Promise.resolve(undefined) : fetchChecklist(funnelId, signal)),
+    [funnelId],
+  )
+  const checklistItems = useResource(loadChecklist)
   const funnels = useFunnels()
   const people = usePeopleNames()
   const [deletedElsewhere, setDeletedElsewhere] = useState(false)
@@ -112,12 +120,13 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
       stages.refresh()
       funnels.refresh()
       fieldDefinitions.refresh()
+      checklistItems.refresh()
     }
   })
 
   // A 401 anywhere wins over an earlier non-401, so a blip on the funnel
   // request cannot leave the reader stranded on an authenticated screen.
-  const error = firstFailure(lead.error, stages.error, funnels.error, fieldDefinitions.error, actionError)
+  const error = firstFailure(lead.error, stages.error, funnels.error, fieldDefinitions.error, checklistItems.error, actionError)
   useSessionGuard(error, onSessionExpired)
 
   /** Every mutation answers with the whole lead, so the screen updates from the response. */
@@ -321,6 +330,16 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
         issues={record.fieldIssues}
         busy={busy}
         onSave={(fieldValues) => run(() => updateLeadFieldValues(leadId, fieldValues))}
+      />
+
+      <LeadChecklistPanel
+        items={checklistItems.data}
+        checklist={record.checklist}
+        status={record.checklistStatus}
+        busy={busy}
+        currentUserId={currentUserId}
+        people={people}
+        onSave={(checklist) => run(() => updateLeadChecklist(leadId, checklist))}
       />
 
       <div className="panels">

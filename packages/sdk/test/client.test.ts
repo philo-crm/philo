@@ -174,6 +174,30 @@ describe('PhiloClient', () => {
     ])
   })
 
+  it('sends the checklist filters and manages a funnel\'s checklist — ADR-0014', async () => {
+    const { calls, fetch } = recorder(() => json({ leads: [], total: 0, limit: 50, offset: 0, item: { id: 4 }, items: [] }))
+    const client = new PhiloClient({ fetch })
+    await client.leads.list({ funnelId: 2, checklist: 'flag', checks: [{ key: 'licence', result: 'pass' }] })
+    expect([...new URL(calls[0]!.url, 'http://x').searchParams]).toEqual([
+      ['funnel', '2'],
+      ['checklist', 'flag'],
+      ['check.licence', 'pass'],
+    ])
+    const checklist = client.funnels.checklist
+    await checklist.list(2)
+    await checklist.create(2, { key: 'licence', question: 'Valid licence?' })
+    await checklist.update(2, 4, { question: 'Licence?' })
+    await checklist.reorder(2, [4])
+    await checklist.delete(2, 4)
+    expect(calls.slice(1).map((call) => `${call.init?.method ?? 'GET'} ${call.url}`)).toEqual([
+      'GET /api/v1/funnels/2/checklist',
+      'POST /api/v1/funnels/2/checklist',
+      'PATCH /api/v1/funnels/2/checklist/4',
+      'POST /api/v1/funnels/2/checklist/reorder',
+      'DELETE /api/v1/funnels/2/checklist/4',
+    ])
+  })
+
   it('throws ApiError with the code, detail and retry hint the server sent', async () => {
     const { fetch } = recorder(() => json({ error: 'send_failed', detail: '535 nope', retryAfterSeconds: 4 }, 502))
     const failure = await new PhiloClient({ fetch }).emailSettings.sendTest('a@example.com').catch((e) => e)

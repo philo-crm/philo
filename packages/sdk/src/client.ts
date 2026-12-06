@@ -2,6 +2,7 @@ import { Transport, type TransportOptions } from './http.ts'
 import type {
   Account,
   AccountPatch,
+  ChecklistItem,
   InviteResult,
   PeopleList,
   Person,
@@ -78,6 +79,8 @@ function leadQueryString(query: LeadQuery): string {
     else params.set(`f.${filter.key}.empty`, String(filter.empty))
   }
   if (query.fieldIssues !== undefined) params.set('fieldIssues', String(query.fieldIssues))
+  if (query.checklist !== undefined) params.set('checklist', query.checklist)
+  for (const check of query.checks ?? []) params.set(`check.${check.key}`, check.result)
   if (query.sortField !== undefined) params.set('sort', `field:${query.sortField}`)
   else if (query.sort !== undefined) params.set('sort', query.sort)
   if (query.order !== undefined) params.set('order', query.order)
@@ -289,6 +292,53 @@ export class PhiloClient {
       /** Fills the field from intake answers on the funnel's leads that have no value for it. */
       fillFromIntake: (funnelId: number, fieldId: number): Promise<FieldFillResult> =>
         this.#http.request('POST', `${API}/funnels/${funnelId}/fields/${fieldId}/fill`),
+    },
+
+    /** A funnel's screening checklist — ADR-0014. Reading is open to everyone; the rest needs an admin. */
+    checklist: {
+      list: async (funnelId: number, signal?: AbortSignal): Promise<ChecklistItem[]> => {
+        const body = await this.#http.request<{ items: ChecklistItem[] }>(
+          'GET',
+          `${API}/funnels/${funnelId}/checklist`,
+          undefined,
+          signal,
+        )
+        return body.items
+      },
+
+      create: async (funnelId: number, item: { key: string; question: string }): Promise<ChecklistItem> => {
+        const body = await this.#http.request<{ item: ChecklistItem }>('POST', `${API}/funnels/${funnelId}/checklist`, item)
+        return body.item
+      },
+
+      /** The question only; `key` cannot change. */
+      update: async (funnelId: number, itemId: number, patch: { question: string }): Promise<ChecklistItem> => {
+        const body = await this.#http.request<{ item: ChecklistItem }>(
+          'PATCH',
+          `${API}/funnels/${funnelId}/checklist/${itemId}`,
+          patch,
+        )
+        return body.item
+      },
+
+      /** The item only: results already recorded on leads stay. Answers with the remaining items. */
+      delete: async (funnelId: number, itemId: number): Promise<ChecklistItem[]> => {
+        const body = await this.#http.request<{ items: ChecklistItem[] }>(
+          'DELETE',
+          `${API}/funnels/${funnelId}/checklist/${itemId}`,
+        )
+        return body.items
+      },
+
+      /** Every item of the funnel, in the new order. */
+      reorder: async (funnelId: number, itemIds: number[]): Promise<ChecklistItem[]> => {
+        const body = await this.#http.request<{ items: ChecklistItem[] }>(
+          'POST',
+          `${API}/funnels/${funnelId}/checklist/reorder`,
+          { itemIds },
+        )
+        return body.items
+      },
     },
   }
 

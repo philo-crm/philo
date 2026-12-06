@@ -88,6 +88,29 @@ export const funnelFields = sqliteTable(
   ],
 )
 
+/**
+ * A screening checklist item a funnel defines — ADR-0014. `key` is fixed once
+ * created; the question and position can change. Results live on the lead, in
+ * `leads.checklist`, keyed by `key`.
+ */
+export const funnelChecklistItems = sqliteTable(
+  'funnel_checklist_items',
+  {
+    id: id(),
+    pipelineId: integer('pipeline_id')
+      .notNull()
+      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    question: text('question').notNull(),
+    position: integer('position').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex('funnel_checklist_items_pipeline_key_idx').on(table.pipelineId, table.key),
+    index('funnel_checklist_items_pipeline_position_idx').on(table.pipelineId, table.position),
+  ],
+)
+
 export const intakeForms = sqliteTable('intake_forms', {
   id: id(),
   name: text('name').notNull(),
@@ -147,6 +170,13 @@ export const leads = sqliteTable(
     fieldValues: text('field_values').notNull().default('{}'),
     /** JSON array of field keys whose intake answer did not fit the field's type. No values. */
     fieldIssues: text('field_issues').notNull().default('[]'),
+    /**
+     * Checklist results by item key — ADR-0014: `{ result, answer, at, by }`.
+     * The overall result is derived from the funnel's current items, never
+     * stored. Not searched. Its `json_valid` CHECK is on the column, written by
+     * hand in its migration, for the reason given on `field_values`.
+     */
+    checklist: text('checklist').notNull().default('{}'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -185,6 +215,7 @@ export const leadEvents = sqliteTable(
         'attachment_added',
         'attachment_removed',
         'fields_changed',
+        'checklist_updated',
       ],
     }).notNull(),
     payload: text('payload').notNull().default('{}'),

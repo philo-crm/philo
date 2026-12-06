@@ -115,7 +115,12 @@ Full rationale for the generality decision:
   the funnel's field definitions and filled from intake answers where a
   definition names them; **`field_issues` (JSON list)** holds the keys whose
   answer did not fit its type, cleared when someone writes that key
-  ([ADR-0014](adr/0014-typed-fields-checklists-stage-timers.md)); **`details` (JSON)** holds what users and agents add
+  ([ADR-0014](adr/0014-typed-fields-checklists-stage-timers.md));
+  **`checklist` (JSON object)** holds screening results by item key,
+  `{result: pass | flag | unknown, answer, at, by}`, not searched; the
+  overall result (`flag`, `pass`, `pending`, or `none` for a funnel with no
+  items) is derived from the funnel's current items on every read, never
+  stored; **`details` (JSON)** holds what users and agents add
   as the lead moves through the funnel, sensitive data included
   ([ADR-0008](adr/0008-lead-details-and-attachments.md)). Two timers
   ([ADR-0014](adr/0014-typed-fields-checklists-stage-timers.md)):
@@ -130,7 +135,7 @@ Full rationale for the generality decision:
   accepted at intake.
 - **`lead_events`** — append-only unified timeline: `id`, `lead_id`, `type`
   (`created` | `stage_changed` | `note_added` | `email_sent` |
-  `details_changed` | `fields_changed` | `attachment_added` |
+  `details_changed` | `fields_changed` | `checklist_updated` | `attachment_added` |
   `attachment_removed`), `payload`
   (JSON), `actor` (user/API key/OAuth client/form), `created_at`. Written in the same
   transaction as the mutation it records. Events are a log, never the source
@@ -149,6 +154,11 @@ Full rationale for the generality decision:
   answered wins), `position`, `created_at`. Up to 100 per funnel. Deleting one
   keeps the values on leads; they show as extras until cleared. Nothing is
   shipped: every definition is the operator's, so no PII column is hardcoded.
+- **`funnel_checklist_items`** — a funnel's screening checklist (ADR-0014):
+  `id`, `pipeline_id`, `key` (fixed once created), `question`, `position`,
+  `created_at`. Up to 100 per funnel; none seeded. Deleting one keeps the
+  results on leads, shown apart. A working aid, not a compliance record: no
+  sign-off, lock or retention rule.
 - **`stages`** — `id`, `pipeline_id`, `name`, `position`, `is_terminal`.
   User-definable in the app: create, rename, reorder, delete-if-empty.
   Transitions are unrestricted — any stage to any stage. First boot seeds
@@ -510,18 +520,23 @@ gets no funnel or stage changes, email-template or webhook tools
 MVP tool set:
 
 - **Leads:** `list_leads` (filters: stage, form, spam, date, hours in stage,
-  hours without contact, typed field conditions, field issues; FTS5 `search`;
+  hours without contact, typed field conditions, field issues, overall and
+  per-item checklist results; FTS5 `search`;
   sort by created, stage entered, last contact or a field), `get_lead` (record + timeline), `get_lead_timeline` (the timeline
   alone, newest first, paged, by type), `create_lead`, `update_lead`,
   `move_lead_stage`, `add_lead_note` (optionally a contact, optionally
   backdated), `delete_lead` (`destructiveHint`,
-  permanent — see Erasure); `update_lead` edits `details` and `fieldValues`, and
+  permanent — see Erasure); `update_lead` edits `details`, `fieldValues` and
+  `checklist`, and
   attachments get add, fetch and remove tools — `get_lead` lists them (ADR-0008)
 - **Funnels:** `list_funnels`, `create_funnel`, `update_funnel` (name and
   sender overrides), `delete_funnel` (empty, non-last funnels only)
 - **Fields:** `list_fields`, `create_field`, `update_field` (label, choices,
   intake keys), `reorder_fields`, `delete_field`, `fill_field_from_intake`
   (ADR-0014; all but `list_fields` admin-only)
+- **Checklist:** `list_checklist_items`, `create_checklist_item`,
+  `update_checklist_item` (the question), `reorder_checklist_items`,
+  `delete_checklist_item` (ADR-0014; all but the list admin-only)
 - **Webhooks:** `list_webhooks`, `create_webhook`, `update_webhook` (the auth
   header only), `test_webhook`, `delete_webhook` (ADR-0010, ADR-0011)
 - **Stages:** `list_stages`, `create_stage`, `update_stage` (rename,

@@ -371,3 +371,33 @@ describe('typed fields (ADR-0014)', () => {
     expect(() => db.$client.prepare("UPDATE leads SET field_values = 'nope'").run()).toThrow(/CHECK/)
   })
 })
+
+describe('screening checklists (ADR-0014)', () => {
+  const migration = journal.entries.find((entry) => entry.tag.endsWith('_screening_checklists'))!
+
+  it('adds the lead column in place, never rebuilding leads', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, `${migration.tag}.sql`), 'utf8')
+    expect(sql).not.toMatch(/DROP TABLE `leads`|CREATE TABLE `leads`|RENAME|leads_fts/i)
+  })
+
+  it('gives existing leads an empty checklist and keeps them searchable', () => {
+    const dataDir = tempDir('philo-checklist-')
+    const sqlite = new Database(join(dataDir, DB_FILENAME))
+    sqlite.pragma('foreign_keys = ON')
+    migrate(drizzle(sqlite), { migrationsFolder: partialMigrationsDir(migration.idx) })
+    const pipelineId = sqlite.prepare("INSERT INTO pipelines (name, created_at) VALUES ('Default', 0)").run().lastInsertRowid
+    const stage = sqlite.prepare("INSERT INTO stages (pipeline_id, name, position) VALUES (?, 'New', 0)").run(pipelineId).lastInsertRowid
+    sqlite
+      .prepare(
+        "INSERT INTO leads (name, email, current_stage_id, fields, details, is_spam, created_at, updated_at) VALUES ('Quincy Old', 'q@example.com', ?, '{\"answer\":\"zebra\"}', '{}', 0, 0, 0)",
+      )
+      .run(stage)
+    sqlite.close()
+
+    const db = openTracked(dataDir)
+    const [lead] = db.select({ checklist: leads.checklist }).from(leads).all()
+    expect(lead).toEqual({ checklist: '{}' })
+    expect(db.$client.prepare("SELECT rowid FROM leads_fts WHERE leads_fts MATCH 'zebra'").all()).toHaveLength(1)
+    expect(() => db.$client.prepare("UPDATE leads SET checklist = 'nope'").run()).toThrow(/CHECK/)
+  })
+})

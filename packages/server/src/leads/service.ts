@@ -12,6 +12,19 @@ import {
   type FieldDefinition,
   type FieldValue,
 } from '../fields/service.ts'
+import {
+  CHECKLIST_STATUS_SQL,
+  checklistOf,
+  checklistPatch,
+  itemResultCondition,
+  mergeChecklist,
+  parseChecklist,
+  MAX_CHECKLIST_BYTES,
+  type ChecklistChange,
+  type ChecklistEntry,
+  type ChecklistResult,
+  type ChecklistStatus,
+} from '../checklist/service.ts'
 
 /** Leads per page when the caller does not say, and the ceiling on what it may ask for. */
 export const DEFAULT_PAGE_SIZE = 50
@@ -89,6 +102,8 @@ export type LeadError =
   | 'invalid_details'
   | 'invalid_field_values'
   | 'invalid_field_value'
+  | 'invalid_checklist'
+  | 'invalid_checklist_item'
   | 'email_or_phone_required'
   | 'no_stage'
   | 'invalid_funnel'
@@ -117,6 +132,13 @@ export interface LeadRecord {
   fieldValues: Record<string, unknown>
   /** Keys whose intake answer did not fit the field. Keys only, never the answer. */
   fieldIssues: string[]
+  /**
+   * Screening results by item key — ADR-0014. Results for items the funnel no
+   * longer has are kept, and shown apart.
+   */
+  checklist: Record<string, ChecklistEntry>
+  /** Derived from the funnel's current items, never stored: see CHECKLIST_STATUSES. */
+  checklistStatus: ChecklistStatus
   /** When the lead entered its current stage; time in stage is now minus this — ADR-0014. */
   stageEnteredAt: string
   /** The latest logged contact, or null if nobody has logged reaching the lead — ADR-0014. */
@@ -188,6 +210,10 @@ export interface ListLeadsFilters {
   fieldFilters?: readonly FieldFilter[] | undefined
   /** True: only leads with an intake answer that did not fit; false: only those without. */
   fieldIssues?: boolean | undefined
+  /** The derived overall checklist result — ADR-0014. */
+  checklistStatus?: ChecklistStatus | undefined
+  /** `check.<key>=` conditions, keys already checked against the funnel's items. */
+  itemFilters?: readonly { key: string; result: ChecklistResult }[] | undefined
   /** Defaults to `created`. Leads with no value for the sort key come last either way. */
   sort?: LeadSort | undefined
   /** With `sortField`, orders by that field's value instead of `sort`. */
@@ -212,6 +238,8 @@ export interface LeadPatch extends ContactPatch {
   details?: unknown
   /** Merges like `details`, each value checked against its field's definition — ADR-0014. */
   fieldValues?: unknown
+  /** `{ key: { result, answer? } | null }`, merged by item key — ADR-0014. */
+  checklist?: unknown
 }
 
 /** One condition on a typed field, from `f.<key>...` — ADR-0014. */
@@ -297,6 +325,8 @@ const LEAD_COLUMNS = {
   details: leads.details,
   fieldValues: leads.fieldValues,
   fieldIssues: leads.fieldIssues,
+  checklist: leads.checklist,
+  checklistStatus: CHECKLIST_STATUS_SQL,
   stageEnteredAt: leads.stageEnteredAt,
   lastContactAt: leads.lastContactAt,
   createdAt: leads.createdAt,
@@ -318,6 +348,8 @@ function toRecord(row: {
   details: string
   fieldValues: string
   fieldIssues: string
+  checklist: string
+  checklistStatus: ChecklistStatus
   stageEnteredAt: Date
   lastContactAt: Date | null
   createdAt: Date
@@ -338,6 +370,8 @@ function toRecord(row: {
     details: parseJsonObject(row.details),
     fieldValues: parseJsonObject(row.fieldValues),
     fieldIssues: parseFieldIssues(row.fieldIssues),
+    checklist: parseChecklist(row.checklist),
+    checklistStatus: row.checklistStatus,
     stageEnteredAt: row.stageEnteredAt.toISOString(),
     lastContactAt: row.lastContactAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -369,6 +403,8 @@ function buildFilters(filters: ListLeadsFilters, match: string | undefined): SQL
       filters.fieldIssues ? sql`json_array_length(${leads.fieldIssues}) > 0` : sql`json_array_length(${leads.fieldIssues}) = 0`,
     )
   }
+  if (filters.checklistStatus !== undefined) conditions.push(sql`${CHECKLIST_STATUS_SQL} = ${filters.checklistStatus}`)
+  for (const filter of filters.itemFilters ?? []) conditions.push(itemResultCondition(filter.key, filter.result))
   if (match !== undefined) {
     // `leads_fts.rowid` mirrors `leads.id` — see drizzle/0001_leads_fts.sql.
     conditions.push(sql`${leads.id} IN (SELECT rowid FROM leads_fts WHERE leads_fts MATCH ${match})`)
@@ -880,6 +916,10 @@ export function updateLead(
   if (details === INVALID) return err('invalid_details')
   const valuesPatch = fieldValuesPatch(patch.fieldValues)
   if (valuesPatch === INVALID) return err('invalid_field_values')
+  const resultsPatch = patch.checklist === undefined ? undefined : checklistPatch(patch.checklist)
+  if (patch.checklist !== undefined && resultsPatch === undefined) return err('invalid_checklist')
+  if (resultsPatch !== undefined && !(resultsPatch instanceof Map)) return errKey('invalid_checklist_item', resultsPatch.badKey)
+  const now = new Date()
 
   const outcome = db.transaction((tx) => {
     const [current] = tx
@@ -889,6 +929,7 @@ export function updateLead(
         details: leads.details,
         fieldValues: leads.fieldValues,
         fieldIssues: leads.fieldIssues,
+        checklist: leads.checklist,
         funnelId: stages.pipelineId,
       })
       .from(leads)
@@ -936,6 +977,25 @@ export function updateLead(
       if (remaining.length !== issues.length) storedIssues = JSON.stringify(remaining)
     }
 
+    // Screening results, against the funnel's current items — ADR-0014.
+    let storedChecklist: string | undefined
+    let checklistChanges: ChecklistChange[] = []
+    if (resultsPatch !== undefined) {
+      const mergedChecklist = mergeChecklist(
+        parseChecklist(current.checklist),
+        resultsPatch,
+        checklistOf(tx, current.funnelId),
+        actor,
+        now,
+      )
+      if (!mergedChecklist.ok) return { invalidItem: mergedChecklist.key }
+      checklistChanges = mergedChecklist.changes
+      if (checklistChanges.length > 0) {
+        storedChecklist = JSON.stringify(mergedChecklist.checklist)
+        if (Buffer.byteLength(storedChecklist) > MAX_CHECKLIST_BYTES) return 'invalid_checklist' as const
+      }
+    }
+
     // A patch that changes nothing is a no-op, not an error: a UI that PATCHes
     // only what changed will send one. Returning early is also what keeps it off
     // drizzle's update builder, which rejects an empty `set`.
@@ -945,7 +1005,8 @@ export function updateLead(
       phone === undefined &&
       storedDetails === undefined &&
       storedValues === undefined &&
-      storedIssues === undefined
+      storedIssues === undefined &&
+      storedChecklist === undefined
     ) {
       return 'updated' as const
     }
@@ -958,6 +1019,7 @@ export function updateLead(
         ...(storedDetails === undefined ? {} : { details: storedDetails }),
         ...(storedValues === undefined ? {} : { fieldValues: storedValues }),
         ...(storedIssues === undefined ? {} : { fieldIssues: storedIssues }),
+        ...(storedChecklist === undefined ? {} : { checklist: storedChecklist }),
       })
       .where(eq(leads.id, id))
       .run()
@@ -973,10 +1035,21 @@ export function updateLead(
         .values({ leadId: id, type: 'fields_changed', payload: JSON.stringify({ keys: changedValues }), actor })
         .run()
     }
+    // One per item: its key and the result before and after. The answer stays
+    // off the timeline, as field values do.
+    for (const change of checklistChanges) {
+      tx.insert(leadEvents)
+        .values({ leadId: id, type: 'checklist_updated', payload: JSON.stringify(change), actor, createdAt: now })
+        .run()
+    }
     return 'updated' as const
   })
 
-  if (typeof outcome === 'object') return errKey('invalid_field_value', outcome.invalidKey)
+  if (typeof outcome === 'object') {
+    return 'invalidKey' in outcome
+      ? errKey('invalid_field_value', outcome.invalidKey)
+      : errKey('invalid_checklist_item', outcome.invalidItem)
+  }
   if (outcome !== 'updated') return err(outcome)
   return requireLead(db, id)
 }

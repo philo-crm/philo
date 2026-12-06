@@ -41,6 +41,13 @@ import {
 } from './service.ts'
 import { err, errKey, ok, type Result } from '../result.ts'
 import { fieldsOf, type FieldDefinition } from '../fields/service.ts'
+import {
+  checklistOf,
+  CHECKLIST_RESULTS,
+  CHECKLIST_STATUSES,
+  type ChecklistResult,
+  type ChecklistStatus,
+} from '../checklist/service.ts'
 import { resolveFunnelId } from '../funnels/service.ts'
 
 export interface LeadRoutesDeps {
@@ -73,6 +80,9 @@ const LEAD_STATUS: Record<LeadError, ContentfulStatusCode> = {
   // Well-formed, and refused by the funnel's definitions: the same family as
   // an unknown stage. The answer names the key.
   invalid_field_value: 422,
+  invalid_checklist: 400,
+  // As invalid_field_value: refused by the funnel's items, and named.
+  invalid_checklist_item: 422,
   email_or_phone_required: 422,
   // Only reachable if an operator deleted every stage. Same answer intake gives.
   no_stage: 503,
@@ -91,7 +101,11 @@ function fail(c: Context, error: LeadError, key?: string) {
   if (key === undefined) return c.json({ error }, LEAD_STATUS[error])
   // `detail` too, so a client that shows only the error's message (the SDK's
   // ApiError, an MCP error result) still says which field.
-  return c.json({ error, key, detail: `the value for "${key}" does not fit that field` }, LEAD_STATUS[error])
+  const detail =
+    error === 'invalid_checklist_item'
+      ? `the checklist has no item "${key}", or its result is not pass, flag or unknown`
+      : `the value for "${key}" does not fit that field`
+  return c.json({ error, key, detail }, LEAD_STATUS[error])
 }
 
 /**
@@ -223,7 +237,38 @@ function parseFieldQuery(
   return ok({ funnelId: scoped, fieldFilters, sortField })
 }
 
-function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, 'invalid_request' | 'unknown_field'> {
+const CHECK_PARAM = /^check\.([a-z][a-z0-9_]{0,63})$/
+
+/**
+ * `check.<key>=pass|flag|unknown` — ADR-0014. Like a field key, an item key
+ * means something only within one funnel, so these scope the list to the
+ * funnel named, or the default. A key the funnel's checklist lacks is a 400.
+ */
+function parseCheckQuery(
+  db: Db,
+  query: Record<string, string>,
+  funnelId: number | undefined,
+): Result<Pick<ListLeadsFilters, 'funnelId' | 'itemFilters'>, 'invalid_request' | 'unknown_checklist_item'> {
+  const names = Object.keys(query).filter((name) => name.startsWith('check.'))
+  if (names.length === 0) return ok({})
+  const scoped = resolveFunnelId(db, funnelId)
+  if (scoped === undefined) return err('invalid_request')
+  const items = checklistOf(db, scoped)
+  const itemFilters: { key: string; result: ChecklistResult }[] = []
+  for (const name of names) {
+    const match = CHECK_PARAM.exec(name)
+    if (match === null) return err('invalid_request')
+    if (!items.some((item) => item.key === match[1])) return errKey('unknown_checklist_item', match[1]!)
+    const result = parseOneOf<ChecklistResult>(query[name], CHECKLIST_RESULTS)
+    if (result === undefined || result === 'invalid') return err('invalid_request')
+    itemFilters.push({ key: match[1]!, result })
+  }
+  return ok({ funnelId: scoped, itemFilters })
+}
+
+type ListQueryError = 'invalid_request' | 'unknown_field' | 'unknown_checklist_item'
+
+function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryError> {
   const query = c.req.query()
   const funnelId = parsePositiveInt(query['funnel'])
   const stageId = parsePositiveInt(query['stage'])
@@ -236,6 +281,7 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, 'invalid_r
     query['noContactOver'] === undefined ? undefined : parseBoundedInt(query['noContactOver'], 0, 1, MAX_TIMER_HOURS)
   const sort = query['sort']?.startsWith('field:') === true ? undefined : parseOneOf<LeadSort>(query['sort'], LEAD_SORTS)
   const fieldIssues = parseBoolean(query['fieldIssues'])
+  const checklistStatus = parseOneOf<ChecklistStatus>(query['checklist'], CHECKLIST_STATUSES)
   const order = parseOneOf(query['order'], ['asc', 'desc'] as const)
   const limit = parseBoundedInt(query['limit'], DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
   const offset = parseBoundedInt(query['offset'], 0, 0, Number.MAX_SAFE_INTEGER)
@@ -246,6 +292,7 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, 'invalid_r
     sort === 'invalid' ||
     order === 'invalid' ||
     fieldIssues === 'invalid' ||
+    checklistStatus === 'invalid' ||
     funnelId === 'invalid' ||
     stageId === 'invalid' ||
     formId === 'invalid' ||
@@ -260,6 +307,8 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, 'invalid_r
 
   const typed = parseFieldQuery(db, query, funnelId)
   if (!typed.ok) return typed
+  const checks = parseCheckQuery(db, query, funnelId)
+  if (!checks.ok) return checks
 
   return ok({
     funnelId,
@@ -274,10 +323,12 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, 'invalid_r
     sort,
     order,
     fieldIssues,
+    checklistStatus,
     limit,
     offset,
     // Last: a typed filter scopes the list to its funnel.
     ...typed.value,
+    ...checks.value,
   })
 }
 
@@ -312,7 +363,14 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
       return c.json(
         filters.key === undefined
           ? { error: filters.error }
-          : { error: filters.error, key: filters.key, detail: `the funnel defines no field "${filters.key}"` },
+          : {
+              error: filters.error,
+              key: filters.key,
+              detail:
+                filters.error === 'unknown_checklist_item'
+                  ? `the funnel's checklist has no item "${filters.key}"`
+                  : `the funnel defines no field "${filters.key}"`,
+            },
         400,
       )
     }

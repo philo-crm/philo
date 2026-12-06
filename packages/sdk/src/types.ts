@@ -1,4 +1,4 @@
-import type { ChangeType, ContactKind, FieldType, LeadEventType, LeadSort } from './limits.ts'
+import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, FieldType, LeadEventType, LeadSort } from './limits.ts'
 
 // The REST shapes are the contract. Each one mirrors a response the server
 // builds; a change on either side lands in the same PR.
@@ -28,6 +28,13 @@ export interface LeadRecord {
   fieldValues: Record<string, unknown>
   /** Keys whose intake answer did not fit the field's type. */
   fieldIssues: string[]
+  /**
+   * Screening results by checklist item key — ADR-0014. A key the funnel's
+   * checklist no longer has is a result kept from a removed item.
+   */
+  checklist: Record<string, ChecklistEntry>
+  /** Derived from the funnel's current items: `none` when it has no checklist. */
+  checklistStatus: ChecklistStatus
   /** When the lead entered its current stage; time in stage is now minus this — ADR-0014. */
   stageEnteredAt: string
   /** The latest logged contact, or null if nobody has logged reaching the lead — ADR-0014. */
@@ -115,6 +122,10 @@ export interface LeadQuery {
   fields?: readonly FieldFilter[] | undefined
   /** True: only leads with an intake answer that did not fit a field. */
   fieldIssues?: boolean | undefined
+  /** The overall checklist result. */
+  checklist?: ChecklistStatus | undefined
+  /** One item's result; `unknown` also matches an item not yet answered. Narrows to the funnel like `fields`. */
+  checks?: readonly { key: string; result: ChecklistResult }[] | undefined
   /** Defaults to `created`. */
   sort?: LeadSort | undefined
   /** Sorts by this field's value instead of `sort`. */
@@ -155,6 +166,36 @@ export interface LeadPatch extends LeadContactPatch {
    * fails with `invalid_field_value` naming the key), `null` clears it.
    */
   fieldValues?: Record<string, FieldValue | null> | undefined
+  /**
+   * Merges by item key: `{ result, answer? }` records a result (an `answer`
+   * left out keeps the stored one), `null` removes it. An item the funnel's
+   * checklist lacks fails with `invalid_checklist_item` naming the key.
+   */
+  checklist?: Record<string, ChecklistPatchEntry | null> | undefined
+}
+
+export interface ChecklistPatchEntry {
+  result: ChecklistResult
+  answer?: string | null | undefined
+}
+
+/** One item's result on a lead. `by` is who recorded it, in the timeline's words. */
+export interface ChecklistEntry {
+  result: ChecklistResult
+  answer: string | null
+  at: string
+  by: string
+}
+
+/** A screening checklist item a funnel defines — ADR-0014. Mirrors packages/server/src/checklist/service.ts. */
+export interface ChecklistItem {
+  id: number
+  funnelId: number
+  /** Fixed once created. */
+  key: string
+  question: string
+  position: number
+  createdAt: string
 }
 
 /** A typed field's value as stored: text, a date as `YYYY-MM-DD`, an option value, or several. */
