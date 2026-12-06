@@ -193,7 +193,7 @@ Slices are ordered so that each one is useful alone. D1 and D2 were decided on
   - `last_reply_at`
   - approve-before-send
   - how D1 is applied
-- [x] 5.1 Stage-change emails that a person sends. This uses the
+- [x] 5.1 Stage-change emails that a person sends (#132). This uses the
       `stage_changed:<stage>` trigger door in DESIGN.md. The person moving
       the lead confirms the send, and a move made by a rule never sends. Its
       design step can be a DESIGN.md change in the same PR, because the door
