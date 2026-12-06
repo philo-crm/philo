@@ -1,6 +1,6 @@
 # 0015 — Conversion tracking: funnel events to ad platforms, Meta first
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 
 ## Context
@@ -135,8 +135,10 @@ One conversion per lead entering a listed stage:
   conversion from `stageEvents`; the time of the change; an id unique to the
   change (`philo-<lead id>-<change event id>`), used for deduplication; the
   platform ids from `clickIdKeys`; SHA-256 hashes of the email and phone (if
-  `sendContact`); a SHA-256 of the instance URL and lead id, as an external
-  id that ties a lead's events together without exposing Philo's numbering;
+  `sendContact`); a SHA-256 of a random per-instance salt (generated once and
+  kept in `settings`) and the lead id, as an external id that ties a lead's
+  events together without exposing Philo's numbering, and that survives a
+  change of the instance's URL;
   and the consent answer, if `consentKey` is set.
 - **Hashing.** The core normalizes and hashes: email trimmed and lowercased;
   phone reduced to digits with the country code in front (E.164). An adapter

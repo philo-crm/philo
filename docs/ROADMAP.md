@@ -73,7 +73,7 @@ adapter. It is off per funnel until an admin turns it on, and by default it
 sends only leads that carry an id the platform issued, as hashes and ids,
 never field values.
 
-- [ ] 2.0 [ADR-0015](adr/0015-conversion-tracking-integrations.md),
+- [x] 2.0 [ADR-0015](adr/0015-conversion-tracking-integrations.md),
       conversion tracking with Meta first (#110)
 - [ ] 2.1 Core module and the Meta adapter: the `conversion_connections`
       table, per-funnel settings, change-feed consumer, normalization and
