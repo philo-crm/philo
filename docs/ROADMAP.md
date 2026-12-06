@@ -206,8 +206,8 @@ Slices are ordered so that each one is useful alone. D1 and D2 were decided on
       decided 2026-12-06), not IMAP
 - [x] 5.4 Approve-before-send drafts (#137), including MCP draft tools, so an agent
       drafts and a person approves
-- [ ] 5.5 Import an existing thread, or forward one to a lead's address
-      (`<token>@<reply domain>`)
+- [x] 5.5 Import an existing thread, or forward one to a lead's address
+      (`<token>@<reply domain>`) (#138); review-queue mail keeps its attachments
 - [ ] 5.6 Flag inbound content that looks sensitive, in the form D1 settles
 - [ ] SMS: its own ADR, honoring opt-outs only (D2). Not scheduled.
 
