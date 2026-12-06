@@ -49,6 +49,7 @@ import {
   type ChecklistStatus,
 } from '../checklist/service.ts'
 import { resolveFunnelId } from '../funnels/service.ts'
+import { NEXT_STEP_FILTERS, type NextStepFilter } from './next-step.ts'
 
 export interface LeadRoutesDeps {
   db: Db
@@ -83,6 +84,7 @@ const LEAD_STATUS: Record<LeadError, ContentfulStatusCode> = {
   invalid_checklist: 400,
   // As invalid_field_value: refused by the funnel's items, and named.
   invalid_checklist_item: 422,
+  invalid_next_step: 400,
   email_or_phone_required: 422,
   // Only reachable if an operator deleted every stage. Same answer intake gives.
   no_stage: 503,
@@ -282,6 +284,7 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
   const sort = query['sort']?.startsWith('field:') === true ? undefined : parseOneOf<LeadSort>(query['sort'], LEAD_SORTS)
   const fieldIssues = parseBoolean(query['fieldIssues'])
   const checklistStatus = parseOneOf<ChecklistStatus>(query['checklist'], CHECKLIST_STATUSES)
+  const nextStep = parseOneOf<NextStepFilter>(query['nextStep'], NEXT_STEP_FILTERS)
   const order = parseOneOf(query['order'], ['asc', 'desc'] as const)
   const limit = parseBoundedInt(query['limit'], DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
   const offset = parseBoundedInt(query['offset'], 0, 0, Number.MAX_SAFE_INTEGER)
@@ -293,6 +296,7 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
     order === 'invalid' ||
     fieldIssues === 'invalid' ||
     checklistStatus === 'invalid' ||
+    nextStep === 'invalid' ||
     funnelId === 'invalid' ||
     stageId === 'invalid' ||
     formId === 'invalid' ||
@@ -324,6 +328,7 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
     order,
     fieldIssues,
     checklistStatus,
+    nextStep,
     limit,
     offset,
     // Last: a typed filter scopes the list to its funnel.
@@ -457,7 +462,12 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
     return updated(
       c,
-      addLeadNote(deps.db, id, { note: body['note'], contact: body['contact'], contactedAt: body['contactedAt'] }, actorOf(c)),
+      addLeadNote(
+        deps.db,
+        id,
+        { note: body['note'], contact: body['contact'], contactedAt: body['contactedAt'], nextStep: body['nextStep'] },
+        actorOf(c),
+      ),
     )
   })
 

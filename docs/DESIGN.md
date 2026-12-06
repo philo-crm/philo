@@ -126,7 +126,13 @@ Full rationale for the generality decision:
   ([ADR-0014](adr/0014-typed-fields-checklists-stage-timers.md)):
   `stage_entered_at`, set with every insert and stage change, and
   `last_contact_at`, moved forward only by a note logged as a contact (`call`,
-  `email`, `text`, `meeting`), which may be backdated.
+  `email`, `text`, `meeting`), which may be backdated. A next step
+  ([ADR-0017](adr/0017-next-step-date.md)): `next_step_at`, local wall-clock
+  text in the instance's time zone (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`), and
+  `next_step_note` (200 characters), both null when nothing is owed. Any user
+  sets or clears it, also from a contact note in the same write; Philo never
+  clears it by itself. Whether it is due or overdue is computed on read
+  against the `schedule.timezone` setting (default UTC), never stored.
 - **`lead_attachments`** / **`lead_attachment_blobs`** — files on a lead:
   metadata (`id`, `lead_id`, `filename`, `content_type`, `size`, `sha256`,
   `created_at`, `actor`) apart from the bytes, both in SQLite. 10 MB per
@@ -136,7 +142,7 @@ Full rationale for the generality decision:
 - **`lead_events`** — append-only unified timeline: `id`, `lead_id`, `type`
   (`created` | `stage_changed` | `note_added` | `email_sent` |
   `details_changed` | `fields_changed` | `checklist_updated` | `attachment_added` |
-  `attachment_removed`), `payload`
+  `attachment_removed` | `next_step_changed`), `payload`
   (JSON), `actor` (user/API key/OAuth client/form/rule), `created_at`. Written in the same
   transaction as the mutation it records. Events are a log, never the source
   of truth — nothing replays them; on disagreement the lead row wins.

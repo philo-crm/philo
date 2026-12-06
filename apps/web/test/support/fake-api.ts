@@ -257,6 +257,7 @@ export function makeLead(overrides: Partial<LeadDetail> & { id: number }): LeadD
     attachments: [],
     stageEnteredAt: '2026-07-01T12:00:00.000Z',
     lastContactAt: null,
+    nextStep: null,
     createdAt: '2026-07-01T12:00:00.000Z',
     updatedAt: '2026-07-01T12:00:00.000Z',
     events: [

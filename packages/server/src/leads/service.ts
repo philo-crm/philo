@@ -25,6 +25,15 @@ import {
   type ChecklistResult,
   type ChecklistStatus,
 } from '../checklist/service.ts'
+import { localClock, readTimezone, type LocalClock } from '../settings/zone.ts'
+import {
+  nextStepCondition,
+  parseNextStep,
+  toNextStep,
+  type NextStep,
+  type NextStepFilter,
+  type NextStepWrite,
+} from './next-step.ts'
 
 /** Leads per page when the caller does not say, and the ceiling on what it may ask for. */
 export const DEFAULT_PAGE_SIZE = 50
@@ -75,8 +84,8 @@ export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
  */
 export const MAX_FIELD_VALUES_BYTES = 256_000
 
-/** How the lead list may be ordered — ADR-0014. `created` is the default. */
-export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact'] as const
+/** How the lead list may be ordered — ADR-0014, ADR-0017. `created` is the default. */
+export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact', 'nextStep'] as const
 export type LeadSort = (typeof LEAD_SORTS)[number]
 
 /** The note the timeline records when a quarantined lead is promoted. */
@@ -104,6 +113,7 @@ export type LeadError =
   | 'invalid_field_value'
   | 'invalid_checklist'
   | 'invalid_checklist_item'
+  | 'invalid_next_step'
   | 'email_or_phone_required'
   | 'no_stage'
   | 'invalid_funnel'
@@ -143,6 +153,11 @@ export interface LeadRecord {
   stageEnteredAt: string
   /** The latest logged contact, or null if nobody has logged reaching the lead — ADR-0014. */
   lastContactAt: string | null
+  /**
+   * What is promised to the lead next, or null — ADR-0017. `overdue` and `due`
+   * are computed on read against the instance's time zone, so no client has to.
+   */
+  nextStep: NextStep | null
   createdAt: string
   updatedAt: string
 }
@@ -214,11 +229,13 @@ export interface ListLeadsFilters {
   checklistStatus?: ChecklistStatus | undefined
   /** `check.<key>=` conditions, keys already checked against the funnel's items. */
   itemFilters?: readonly { key: string; result: ChecklistResult }[] | undefined
+  /** `nextStep=` — ADR-0017, read against the instance's time zone. */
+  nextStep?: NextStepFilter | undefined
   /** Defaults to `created`. Leads with no value for the sort key come last either way. */
   sort?: LeadSort | undefined
   /** With `sortField`, orders by that field's value instead of `sort`. */
   sortField?: FieldDefinition | undefined
-  /** Defaults to `desc`. */
+  /** Defaults to `desc`, except for `nextStep`, which defaults to soonest first. */
   order?: 'asc' | 'desc' | undefined
   /** The clock the hour filters measure from. Defaults to the real one. */
   now?: Date | undefined
@@ -240,6 +257,8 @@ export interface LeadPatch extends ContactPatch {
   fieldValues?: unknown
   /** `{ key: { result, answer? } | null }`, merged by item key — ADR-0014. */
   checklist?: unknown
+  /** `{ at, note? }` sets the next step, `null` clears it — ADR-0017. */
+  nextStep?: unknown
 }
 
 /** One condition on a typed field, from `f.<key>...` — ADR-0014. */
@@ -276,6 +295,8 @@ export interface NoteInput {
    * and no earlier than the lead's creation. Only accepted with `contact`.
    */
   contactedAt?: unknown
+  /** As on `LeadPatch`: set or clear the next step in the note's own write — ADR-0017. */
+  nextStep?: unknown
 }
 
 /**
@@ -329,32 +350,39 @@ const LEAD_COLUMNS = {
   checklistStatus: CHECKLIST_STATUS_SQL,
   stageEnteredAt: leads.stageEnteredAt,
   lastContactAt: leads.lastContactAt,
+  nextStepAt: leads.nextStepAt,
+  nextStepNote: leads.nextStepNote,
   createdAt: leads.createdAt,
   updatedAt: leads.updatedAt,
 } as const
 
-function toRecord(row: {
-  id: number
-  name: string | null
-  email: string | null
-  phone: string | null
-  source: string | null
-  formId: number | null
-  funnelId: number
-  stageId: number
-  stageName: string
-  isSpam: boolean
-  fields: string
-  details: string
-  fieldValues: string
-  fieldIssues: string
-  checklist: string
-  checklistStatus: ChecklistStatus
-  stageEnteredAt: Date
-  lastContactAt: Date | null
-  createdAt: Date
-  updatedAt: Date
-}): LeadRecord {
+function toRecord(
+  row: {
+    id: number
+    name: string | null
+    email: string | null
+    phone: string | null
+    source: string | null
+    formId: number | null
+    funnelId: number
+    stageId: number
+    stageName: string
+    isSpam: boolean
+    fields: string
+    details: string
+    fieldValues: string
+    fieldIssues: string
+    checklist: string
+    checklistStatus: ChecklistStatus
+    stageEnteredAt: Date
+    lastContactAt: Date | null
+    nextStepAt: string | null
+    nextStepNote: string | null
+    createdAt: Date
+    updatedAt: Date
+  },
+  clock: LocalClock,
+): LeadRecord {
   return {
     id: row.id,
     name: row.name,
@@ -374,12 +402,13 @@ function toRecord(row: {
     checklistStatus: row.checklistStatus,
     stageEnteredAt: row.stageEnteredAt.toISOString(),
     lastContactAt: row.lastContactAt?.toISOString() ?? null,
+    nextStep: toNextStep(row.nextStepAt, row.nextStepNote, clock, row.isSpam),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
 }
 
-function buildFilters(filters: ListLeadsFilters, match: string | undefined): SQL | undefined {
+function buildFilters(filters: ListLeadsFilters, match: string | undefined, clock: LocalClock): SQL | undefined {
   const conditions: SQL[] = [eq(leads.isSpam, filters.isSpam)]
   if (filters.stageId !== undefined) conditions.push(eq(leads.currentStageId, filters.stageId))
   if (filters.funnelId !== undefined) {
@@ -405,6 +434,7 @@ function buildFilters(filters: ListLeadsFilters, match: string | undefined): SQL
   }
   if (filters.checklistStatus !== undefined) conditions.push(sql`${CHECKLIST_STATUS_SQL} = ${filters.checklistStatus}`)
   for (const filter of filters.itemFilters ?? []) conditions.push(itemResultCondition(filter.key, filter.result))
+  if (filters.nextStep !== undefined) conditions.push(nextStepCondition(filters.nextStep, clock))
   if (match !== undefined) {
     // `leads_fts.rowid` mirrors `leads.id` — see drizzle/0001_leads_fts.sql.
     conditions.push(sql`${leads.id} IN (SELECT rowid FROM leads_fts WHERE leads_fts MATCH ${match})`)
@@ -461,9 +491,9 @@ function fieldCondition(filter: FieldFilter): SQL {
 
 /**
  * The ORDER BY for a sort. `id` follows the key in the same direction and
- * breaks ties, so a page boundary cannot show the same lead twice. Only
- * `lastContact` can be empty, and empties go last whichever way it runs: a
- * list sorted by last contact is read for its contacted leads first.
+ * breaks ties, so a page boundary cannot show the same lead twice.
+ * `lastContact` and `nextStep` can be empty, and empties go last whichever way
+ * they run: a list sorted by either is read for the leads that have one.
  */
 function orderFor(sort: LeadSort, order: 'asc' | 'desc'): SQL[] {
   const dir = order === 'asc' ? asc : desc
@@ -474,6 +504,9 @@ function orderFor(sort: LeadSort, order: 'asc' | 'desc'): SQL[] {
       return [dir(leads.stageEnteredAt), dir(leads.id)]
     case 'lastContact':
       return [sql`${leads.lastContactAt} IS NULL`, dir(leads.lastContactAt), dir(leads.id)]
+    case 'nextStep':
+      // As text: a day-only step sorts before the timed ones on its day.
+      return [sql`${leads.nextStepAt} IS NULL`, dir(leads.nextStepAt), dir(leads.id)]
   }
 }
 
@@ -503,7 +536,9 @@ export function listLeads(db: Db, filters: ListLeadsFilters): LeadPage {
     return { leads: [], total: 0, limit: filters.limit, offset: filters.offset }
   }
 
-  const where = buildFilters(filters, match)
+  const clock = localClock(readTimezone(db), filters.now)
+  const where = buildFilters(filters, match, clock)
+  const sort = filters.sort ?? 'created'
   const rows = db
     .select(LEAD_COLUMNS)
     .from(leads)
@@ -511,7 +546,7 @@ export function listLeads(db: Db, filters: ListLeadsFilters): LeadPage {
     .where(where)
     .orderBy(
       ...(filters.sortField === undefined
-        ? orderFor(filters.sort ?? 'created', filters.order ?? 'desc')
+        ? orderFor(sort, filters.order ?? (sort === 'nextStep' ? 'asc' : 'desc'))
         : fieldOrder(filters.sortField, filters.order ?? 'desc')),
     )
     .limit(filters.limit)
@@ -525,7 +560,7 @@ export function listLeads(db: Db, filters: ListLeadsFilters): LeadPage {
     .all()
 
   return {
-    leads: rows.map(toRecord),
+    leads: rows.map((row) => toRecord(row, clock)),
     total: counted?.total ?? 0,
     limit: filters.limit,
     offset: filters.offset,
@@ -541,7 +576,7 @@ export function findLead(db: Db, id: number): LeadRecord | undefined {
     .where(eq(leads.id, id))
     .limit(1)
     .all()
-  return row === undefined ? undefined : toRecord(row)
+  return row === undefined ? undefined : toRecord(row, localClock(readTimezone(db)))
 }
 
 function timeline(db: Db, leadId: number): LeadEventRecord[] {
@@ -920,6 +955,8 @@ export function updateLead(
   if (patch.checklist !== undefined && resultsPatch === undefined) return err('invalid_checklist')
   if (resultsPatch !== undefined && !(resultsPatch instanceof Map)) return errKey('invalid_checklist_item', resultsPatch.badKey)
   const now = new Date()
+  const nextStep = parseNextStep(patch.nextStep, localClock(readTimezone(db), now))
+  if (nextStep === 'invalid') return err('invalid_next_step')
 
   const outcome = db.transaction((tx) => {
     const [current] = tx
@@ -930,6 +967,8 @@ export function updateLead(
         fieldValues: leads.fieldValues,
         fieldIssues: leads.fieldIssues,
         checklist: leads.checklist,
+        nextStepAt: leads.nextStepAt,
+        nextStepNote: leads.nextStepNote,
         funnelId: stages.pipelineId,
       })
       .from(leads)
@@ -999,6 +1038,8 @@ export function updateLead(
       }
     }
 
+    const nextStepChange = nextStep === undefined ? undefined : nextStepUpdate(current, nextStep)
+
     // A patch that changes nothing is a no-op, not an error: a UI that PATCHes
     // only what changed will send one. Returning early is also what keeps it off
     // drizzle's update builder, which rejects an empty `set`.
@@ -1009,7 +1050,8 @@ export function updateLead(
       storedDetails === undefined &&
       storedValues === undefined &&
       storedIssues === undefined &&
-      storedChecklist === undefined
+      storedChecklist === undefined &&
+      nextStepChange === undefined
     ) {
       return 'updated' as const
     }
@@ -1023,6 +1065,7 @@ export function updateLead(
         ...(storedValues === undefined ? {} : { fieldValues: storedValues }),
         ...(storedIssues === undefined ? {} : { fieldIssues: storedIssues }),
         ...(storedChecklist === undefined ? {} : { checklist: storedChecklist }),
+        ...(nextStepChange === undefined ? {} : nextStepChange.set),
       })
       .where(eq(leads.id, id))
       .run()
@@ -1045,6 +1088,7 @@ export function updateLead(
         .values({ leadId: id, type: 'checklist_updated', payload: JSON.stringify(change), actor, createdAt: now })
         .run()
     }
+    if (nextStepChange !== undefined) recordNextStep(tx, id, nextStepChange.event, actor)
     return 'updated' as const
   })
 
@@ -1058,6 +1102,34 @@ export function updateLead(
 }
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
+
+interface NextStepChange {
+  set: { nextStepAt: string | null; nextStepNote: string | null }
+  event: { from: string | null; to: string | null }
+}
+
+/**
+ * What a next-step write changes, or undefined when it changes nothing (the
+ * same date and note, or clearing a lead that has none).
+ */
+function nextStepUpdate(
+  current: { nextStepAt: string | null; nextStepNote: string | null },
+  write: NextStepWrite,
+): NextStepChange | undefined {
+  const at = write?.at ?? null
+  const note = write?.note ?? null
+  if (at === current.nextStepAt && note === current.nextStepNote) return undefined
+  return { set: { nextStepAt: at, nextStepNote: note }, event: { from: current.nextStepAt, to: at } }
+}
+
+/**
+ * The timeline's record of a next-step change — ADR-0017: the dates before and
+ * after, never the note, which is free text held only on the lead (ADR-0008).
+ * A change to the note alone is recorded with equal dates.
+ */
+function recordNextStep(tx: Tx, id: number, event: NextStepChange['event'], actor: string): void {
+  tx.insert(leadEvents).values({ leadId: id, type: 'next_step_changed', payload: JSON.stringify(event), actor }).run()
+}
 
 export type MoveOutcome = 'moved' | 'unchanged' | 'not_found' | 'invalid_stage'
 
@@ -1235,10 +1307,17 @@ export function addLeadNote(
   if (requestedAt === INVALID) return err('invalid_contacted_at')
   // A time without a kind would be a contact nobody said happened.
   if (requestedAt !== undefined && contact === undefined) return err('invalid_contacted_at')
+  const nextStep = parseNextStep(input.nextStep, localClock(readTimezone(db)))
+  if (nextStep === 'invalid') return err('invalid_next_step')
 
   const outcome = db.transaction((tx) => {
     const [lead] = tx
-      .select({ createdAt: leads.createdAt, lastContactAt: leads.lastContactAt })
+      .select({
+        createdAt: leads.createdAt,
+        lastContactAt: leads.lastContactAt,
+        nextStepAt: leads.nextStepAt,
+        nextStepNote: leads.nextStepNote,
+      })
       .from(leads)
       .where(eq(leads.id, id))
       .limit(1)
@@ -1259,6 +1338,13 @@ export function addLeadNote(
       .run()
     if (contactedAt !== undefined && (lead.lastContactAt === null || contactedAt > lead.lastContactAt)) {
       tx.update(leads).set({ lastContactAt: contactedAt }).where(eq(leads.id, id)).run()
+    }
+    // "Called, call back Thursday" as one write — ADR-0017. Only ever what the
+    // caller asked for: a contact note never clears a next step by itself.
+    const nextStepChange = nextStep === undefined ? undefined : nextStepUpdate(lead, nextStep)
+    if (nextStepChange !== undefined) {
+      tx.update(leads).set(nextStepChange.set).where(eq(leads.id, id)).run()
+      recordNextStep(tx, id, nextStepChange.event, actor)
     }
     return 'added' as const
   })

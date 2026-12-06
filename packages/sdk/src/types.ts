@@ -1,4 +1,4 @@
-import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, ConversionProvider, FieldAnswerOp, FieldType, LeadEventType, LeadSort, RuleCondition } from './limits.ts'
+import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, ConversionProvider, FieldAnswerOp, FieldType, LeadEventType, LeadSort, NextStepFilter, RuleCondition } from './limits.ts'
 
 // The REST shapes are the contract. Each one mirrors a response the server
 // builds; a change on either side lands in the same PR.
@@ -39,9 +39,28 @@ export interface LeadRecord {
   stageEnteredAt: string
   /** The latest logged contact, or null if nobody has logged reaching the lead — ADR-0014. */
   lastContactAt: string | null
+  /** What is promised to the lead next, or null — ADR-0017. */
+  nextStep: NextStep | null
   createdAt: string
   updatedAt: string
 }
+
+/**
+ * A lead's next step — ADR-0017. `at` is local to the instance's time zone:
+ * `YYYY-MM-DD` for a day, `YYYY-MM-DDTHH:MM` for a time that day. `overdue`
+ * and `due` are the server's reading of it against that zone's clock.
+ */
+export interface NextStep {
+  at: string
+  note: string | null
+  /** A day-only step before today, or a timed step before now. */
+  overdue: boolean
+  /** Overdue, or on today. */
+  due: boolean
+}
+
+/** Sets a next step (a note left out is cleared). `null` clears it. */
+export type NextStepPatch = { at: string; note?: string | null | undefined } | null
 
 export interface LeadEventRecord {
   id: number
@@ -101,6 +120,8 @@ export interface NewNote {
    * string with a zone, or a bare `YYYY-MM-DD` meaning some time that day.
    */
   contactedAt?: string | Date | undefined
+  /** Set or clear the lead's next step in the same write — "called, call back Thursday". */
+  nextStep?: NextStepPatch | undefined
 }
 
 export interface LeadQuery {
@@ -126,11 +147,17 @@ export interface LeadQuery {
   checklist?: ChecklistStatus | undefined
   /** One item's result; `unknown` also matches an item not yet answered. Narrows to the funnel like `fields`. */
   checks?: readonly { key: string; result: ChecklistResult }[] | undefined
+  /** By next step — ADR-0017; read against the instance's time zone. */
+  nextStep?: NextStepFilter | undefined
   /** Defaults to `created`. */
   sort?: LeadSort | undefined
   /** Sorts by this field's value instead of `sort`. */
   sortField?: string | undefined
-  /** Defaults to `desc`. Leads never contacted sort last either way. */
+  /**
+   * Defaults to `desc`, except `nextStep`, which defaults to soonest first.
+   * Leads with no value for the sort (never contacted, no next step) sort last
+   * either way.
+   */
   order?: 'asc' | 'desc' | undefined
   limit?: number | undefined
   offset?: number | undefined
@@ -172,6 +199,8 @@ export interface LeadPatch extends LeadContactPatch {
    * checklist lacks fails with `invalid_checklist_item` naming the key.
    */
   checklist?: Record<string, ChecklistPatchEntry | null> | undefined
+  /** Sets the next step, or clears it with `null` — ADR-0017. */
+  nextStep?: NextStepPatch | undefined
 }
 
 export interface ChecklistPatchEntry {
@@ -722,4 +751,10 @@ export interface ConversionConnectionInput {
 
 export interface NewConversionConnection extends ConversionConnectionInput {
   provider: ConversionProvider
+}
+
+/** The instance's clock — ADR-0017: the time zone next steps are due in. */
+export interface ScheduleSettings {
+  /** An IANA zone name; `UTC` until an admin sets one. */
+  timezone: string
 }
