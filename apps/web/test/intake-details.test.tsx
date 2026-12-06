@@ -54,8 +54,12 @@ describe('attribution script (ADR-0018)', () => {
 
   /** Runs the snippet's body as a page would, on the page as it stands. */
   function run(): void {
-    const source = attributionScript(INTAKE).replace(/^<script>/, '').replace(/<\/script>$/, '')
-    new Function(source)()
+    // Sliced, not pattern-matched: the snippet is exactly one script element.
+    const snippet = attributionScript(INTAKE)
+    const open = '<script>'
+    const close = '</script>'
+    expect(snippet.startsWith(open) && snippet.endsWith(close)).toBe(true)
+    new Function(snippet.slice(open.length, -close.length))()
   }
 
   afterEach(() => {
