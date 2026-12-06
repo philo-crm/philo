@@ -102,7 +102,7 @@ can be routed by what it answered as well as by time.
       no-wait rules is refused. Answers are checked on the minute sweep only.
 - [x] 3.1 Field-value conditions: service, runner, preview, REST, SDK, MCP
       (#113)
-- [x] 3.2 Checklist conditions, same layers (#PRNUM)
+- [x] 3.2 Checklist conditions, same layers (#114)
 - [ ] 3.3 PWA rule editor support for both
 
 ## Phase 4: next-step date (parallel with phase 3)
