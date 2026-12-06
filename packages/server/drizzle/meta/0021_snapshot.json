@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8ead34bd-250f-4cee-8b2e-d3270f99e320",
+  "id": "1abb648d-a41c-4c2f-bffe-de0291ee1c97",
   "prevId": "9810dfd1-1cf9-432d-82d8-d67f9e689c12",
   "tables": {
     "access_tokens": {
@@ -1207,6 +1207,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "next_step_at": {
+          "name": "next_step_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "next_step_note": {
+          "name": "next_step_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "field_values": {
           "name": "field_values",
           "type": "text",
@@ -1225,14 +1239,6 @@
         },
         "checklist": {
           "name": "checklist",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'{}'"
-        },
-        "attribution": {
-          "name": "attribution",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -1273,6 +1279,13 @@
           "name": "leads_last_contact_at_idx",
           "columns": [
             "last_contact_at"
+          ],
+          "isUnique": false
+        },
+        "leads_next_step_at_idx": {
+          "name": "leads_next_step_at_idx",
+          "columns": [
+            "next_step_at"
           ],
           "isUnique": false
         },

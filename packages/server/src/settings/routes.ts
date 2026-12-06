@@ -22,6 +22,7 @@ import {
 } from '../email/templates.ts'
 import type { EmailSenderFactory } from '../email/transport.ts'
 import { readJsonBody } from '../json-body.ts'
+import { isTimezone, readTimezone, writeTimezone } from './zone.ts'
 
 export interface SettingsRoutesDeps {
   db: Db
@@ -129,6 +130,23 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps): Hono<AuthEnv> {
       { error: result.error, ...(result.detail === undefined ? {} : { detail: result.detail }) },
       TEST_STATUS[result.error],
     )
+  })
+
+  /**
+   * The business's clock — ADR-0017: the time zone that decides which next
+   * steps are due. Admin-only, like the rest of `/settings`.
+   */
+  routes.get('/schedule', (c) => c.json({ settings: { timezone: readTimezone(deps.db) } }))
+
+  routes.patch('/schedule', async (c) => {
+    const body = await readJsonBody(c)
+    if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
+    const timezone = body['timezone']
+    if (timezone !== undefined) {
+      if (!isTimezone(timezone)) return c.json({ error: 'invalid_timezone' }, 400)
+      writeTimezone(deps.db, timezone)
+    }
+    return c.json({ settings: { timezone: readTimezone(deps.db) } })
   })
 
   routes.get('/email/templates', (c) => {
