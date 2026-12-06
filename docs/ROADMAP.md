@@ -188,7 +188,7 @@ paper. It does not add an owner: ADR-0012's unowned leads stand.
 - [x] 4.1 Schema and service: migration, `update_lead`, a `nextStepDue`
       filter and a sort; REST, SDK and MCP (#125)
 - [x] 4.2 PWA: a list column, a control on the lead, an overdue badge (#128)
-- [x] 4.3 Daily overdue digest. Phase 4 is complete.
+- [x] 4.3 Daily overdue digest (#130). Phase 4 is complete.
 
 ## Phase 5: two-way email (#82)
 
