@@ -198,7 +198,7 @@ Slices are ordered so that each one is useful alone. D1 and D2 were decided on
       the lead confirms the send, and a move made by a rule never sends. Its
       design step can be a DESIGN.md change in the same PR, because the door
       was designed at kickoff. This slice may ship before 4.0.
-- [ ] 5.2 Compose and send from Philo: messages table, `message_sent` event,
+- [x] 5.2 Compose and send from Philo (#134): messages table, `message_sent` event,
       `last_contact_at` moves; REST, SDK, MCP, PWA
 - [ ] 5.3 Inbound replies threaded onto the lead, an unmatched-reply review
       queue, `last_reply_at`. Mail arrives through Philo's own SMTP receiver
