@@ -163,7 +163,8 @@ Full rationale for the generality decision:
   `subject`, `body_text`, `body_html` (outbound template HTML only; inbound
   HTML is never kept), `message_id` (unique: ours, or the sender's, so a
   redelivery is not filed twice), `in_reply_to`, `auto` (an auto-reply or
-  bulk mail), `flags` (JSON list: `unverified`, `unsplit`), `attempts`,
+  bulk mail), `flags` (JSON list: `unverified`, `unsplit`, `sensitive` with
+  `id_number` / `birth_date` / `document`), `attempts`,
   `next_attempt_at`, `last_error`, `actor`, `approved_by` and `approved_at`
   (who approved a draft), `created_at`, `sent_at`. It is also the outbound queue: a send is a row
   first and an SMTP call second, so retries survive a restart. No funnel
@@ -507,6 +508,11 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   is one inbound `imported` message flagged `unsplit` that moves no clock.
   `POST /leads/{id}/messages/import` takes a raw .eml (attachment upload
   limits) through the same path.
+  **Sensitive flags (5.6, D1):** `inbound/sensitive.ts` scans inbound text
+  line by line for an SSN-shaped number or a labelled id number, a labelled
+  birth date, and attachments that are PDFs or photo-sized images, and adds
+  `sensitive` plus the reasons to `flags`. A label only: no value is stored,
+  nothing is hidden or redacted, no permission exists (ADR-0012).
 - **Templates live in the DB**, editable in the UI and via MCP. Engine:
   **Handlebars** (HTML-escaping by default). Variables: `{{lead.name}}`,
   `{{lead.email}}`, `{{lead.phone}}`, `{{lead.source}}`,

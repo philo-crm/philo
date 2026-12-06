@@ -261,3 +261,21 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
+
+const SENSITIVE_REASONS: Record<string, string> = {
+  id_number: 'an ID number',
+  birth_date: 'a date of birth',
+  document: 'a document or photo',
+}
+
+/**
+ * What a `sensitive` flag on an inbound email says — ADR-0019, D1: a label
+ * only. Nothing is hidden: everyone who works the lead sees the message.
+ */
+export function sensitiveNotice(flags: readonly string[]): string | undefined {
+  if (!flags.includes('sensitive')) return undefined
+  const reasons = flags.flatMap((flag) => (SENSITIVE_REASONS[flag] === undefined ? [] : [SENSITIVE_REASONS[flag]]))
+  const list =
+    reasons.length <= 1 ? (reasons[0] ?? 'personal details') : `${reasons.slice(0, -1).join(', ')} and ${reasons.at(-1)}`
+  return `This email looks like it contains ${list}. Handle it with care.`
+}

@@ -12,7 +12,7 @@ import {
   type LeadMessage,
 } from './api.ts'
 import { PreviewFrame } from './EmailTemplates.tsx'
-import { actorLabel, formatDateTime } from './format.ts'
+import { actorLabel, formatDateTime, sensitiveNotice } from './format.ts'
 import { useResource } from './useResource.ts'
 
 const STATUS_LABELS: Record<LeadMessage['status'], string> = {
@@ -204,6 +204,9 @@ export function LeadMessagesPanel({ leadId, email, version, currentUserId, peopl
                   · {formatDateTime(message.sentAt ?? message.createdAt)}
                 </span>
               </button>
+              {sensitiveNotice(message.flags) !== undefined && (
+                <p className="notice notice-warn">{sensitiveNotice(message.flags)}</p>
+              )}
               {message.flags.includes('unverified') && (
                 <p className="notice notice-warn">
                   The sender's domain did not vouch for this email (it failed DMARC), so it may not be from who it says.

@@ -66,6 +66,13 @@ describe('Unfiled email (ADR-0019 review queue)', () => {
     expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('resume.pdf')
   })
 
+  it('marks an email that looks sensitive without hiding it (ADR-0019, D1)', async () => {
+    installFakeApi({ messages: [{ ...queued(1, 'someone@example.com', 'My details'), flags: ['sensitive', 'id_number', 'document'] }] })
+    render(<UnfiledEmail onSessionExpired={vi.fn()} />)
+    expect(await screen.findByText('This email looks like it contains an ID number and a document or photo. Handle it with care.')).toBeDefined()
+    expect(screen.getByText('Body of My details')).toBeDefined()
+  })
+
   it('discards only after a second click', async () => {
     const api = installFakeApi({ messages: [queued(1, 'someone@example.com', 'Newsletter')] })
     render(<UnfiledEmail onSessionExpired={vi.fn()} />)

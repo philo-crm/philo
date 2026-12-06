@@ -57,7 +57,7 @@ export interface MessageRecord {
   lastError: string | null
   /** Inbound: an auto-reply or bulk mail. */
   auto: boolean
-  /** Labels such as `unverified` (failed DMARC) — ADR-0020. */
+  /** Labels: `unverified` (failed DMARC, ADR-0020), `unsplit`, `sensitive` and its reasons (ADR-0019 D1). */
   flags: string[]
   actor: string
   /** The person whose approval sent a draft, and when — ADR-0019. */

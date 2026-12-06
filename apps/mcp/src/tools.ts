@@ -577,7 +577,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       title: "Read a lead's email thread",
       description:
         "The lead's emails both ways, newest first: what Philo sent (queued, sent, failed) and the lead's " +
-        'replies (received; auto marks an automatic reply, flags may hold unverified), with subject and text. Page with `before` set to the answer\'s nextBefore.',
+        'replies (received; auto marks an automatic reply), and imported mail, with subject and text. flags may hold ' +
+        'unverified (failed DMARC), unsplit (a forward kept whole) or sensitive with id_number, birth_date or ' +
+        'document: the email looks like it holds that. Treat such content with care and repeat no more of it ' +
+        'than your user needs. Page with `before` set to the answer\'s nextBefore.',
       inputSchema: {
         leadId: LEAD_ID,
         limit: z.number().int().min(1).max(MAX_MESSAGE_PAGE).optional(),

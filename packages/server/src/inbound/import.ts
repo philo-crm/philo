@@ -7,6 +7,7 @@ import { addAttachment, type AttachmentQuota } from '../leads/attachments.ts'
 import { MAX_NOTE_LENGTH } from '../leads/service.ts'
 import { MAX_INBOUND_BODY_LENGTH, MAX_INBOUND_SUBJECT_LENGTH, type InboundAttachment, type InboundMail } from './file.ts'
 import { splitForward, stripForwardPrefix } from './forward.ts'
+import { sensitiveReasons, withSensitiveFlags, type SensitiveReason } from './sensitive.ts'
 
 /*
  * Importing mail onto a lead — ADR-0019 (5.5). Two ways in: someone in the
@@ -185,6 +186,10 @@ export function importToLead(
             .all()
             .map((row) => row.messageId),
     )
+    // D1: inbound text is scanned per message; a document among the files
+    // marks the first inbound message stored (the files are the lead's, not
+    // any one message's).
+    let documentPending = sensitiveReasons('', plan.attachments).includes('document')
     for (const { message, date, messageId } of rows) {
       if (known.has(messageId)) {
         duplicates++
@@ -192,6 +197,11 @@ export function importToLead(
       }
       known.add(messageId)
       const direction = message.direction ?? (insiders.has(message.from) ? 'out' : 'in')
+      const reasons: SensitiveReason[] = direction === 'in' ? sensitiveReasons(message.body) : []
+      if (direction === 'in' && documentPending) {
+        reasons.push('document')
+        documentPending = false
+      }
       const [row] = tx
         .insert(leadMessages)
         .values({
@@ -206,7 +216,7 @@ export function importToLead(
           bodyHtml: null,
           messageId,
           auto: message.auto,
-          flags: JSON.stringify(message.counts ? [] : ['unsplit']),
+          flags: JSON.stringify(withSensitiveFlags(message.counts ? [] : ['unsplit'], reasons)),
           actor,
           createdAt: now,
           sentAt: date,

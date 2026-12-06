@@ -528,7 +528,9 @@ export interface LeadMessage {
   auto: boolean
   /**
    * Labels: `unverified` when the mail failed DMARC (ADR-0020); `unsplit` on a
-   * forward Philo could not split into its messages, which moves no clock.
+   * forward Philo could not split into its messages, which moves no clock;
+   * `sensitive` with its reasons (`id_number`, `birth_date`, `document`) on
+   * inbound mail that looks like it holds them. A label only: nothing is hidden.
    */
   flags: string[]
   actor: string

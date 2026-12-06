@@ -181,6 +181,13 @@ email to a lead goes out with that lead's own reply address, and:
   the lead's attachments when you file it.
 - **Mail that fails DMARC** (the sender's domain does not vouch for it) is
   still filed, with a warning on the message.
+- **Mail that looks sensitive** gets a notice saying what it seems to hold:
+  an ID number (an SSN-shaped number, or one labelled as a licence, passport
+  or similar number), a date of birth (a date labelled as one), or a document
+  (a PDF, or an image too big to be a signature logo). It is only a label:
+  nothing is redacted or hidden, and everyone who works the lead still sees
+  the message. Philo does not read images, so a photo of a licence is flagged
+  as "a document", not recognised.
 
 ### Bringing in mail from your own inbox
 

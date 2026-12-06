@@ -208,7 +208,8 @@ Slices are ordered so that each one is useful alone. D1 and D2 were decided on
       drafts and a person approves
 - [x] 5.5 Import an existing thread, or forward one to a lead's address
       (`<token>@<reply domain>`) (#138); review-queue mail keeps its attachments
-- [ ] 5.6 Flag inbound content that looks sensitive, in the form D1 settles
+- [x] 5.6 Flag inbound content that looks sensitive, in the form D1 settles
+      (flag only, no new permissions) (#139)
 - [ ] SMS: its own ADR, honoring opt-outs only (D2). Not scheduled.
 
 ## Phase 6: saved views and a close reason

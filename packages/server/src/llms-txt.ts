@@ -260,6 +260,10 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 - GET /leads/{id}/messages — the lead's emails, newest first:
   \`{"messages": [...], "nextBefore"}\`. Page with \`?limit=\` (1-100) and
   \`?before=<nextBefore>\`.
+  A message's \`flags\` may hold \`unverified\` (failed DMARC), \`unsplit\`
+  (a forward kept whole) or \`sensitive\` with \`id_number\`, \`birth_date\`
+  or \`document\`: inbound mail that looks like it holds that. A label only;
+  nothing is hidden.
 - POST /leads/{id}/messages — \`{"subject", "body"}\`, plain text. 201
   \`{"message"}\`, queued and sent at once, retried if the server is down.
   422 \`no_email\` or \`spam\`, 409 \`not_configured\`.

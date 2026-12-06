@@ -9,6 +9,7 @@ import {
   UNMATCHED_RETENTION_MS,
   type InboundMail,
 } from './mail.ts'
+import { sensitiveReasons, withSensitiveFlags } from './sensitive.ts'
 import { INBOX_LOCAL_PART, isReplyToken, leadIdForToken } from './tokens.ts'
 
 /*
@@ -127,7 +128,8 @@ export function fileInbound(db: Db, mail: InboundMail, quota: AttachmentQuota, n
     if (sentAt > now) sentAt = now
     if (lead !== undefined && sentAt < lead.createdAt) sentAt = lead.createdAt
 
-    const flags = mail.unverified ? ['unverified'] : []
+    // D1: labelled, never hidden or redacted.
+    const flags = withSensitiveFlags(mail.unverified ? ['unverified'] : [], sensitiveReasons(body, files))
     const [row] = tx
       .insert(leadMessages)
       .values({

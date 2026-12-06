@@ -8,7 +8,7 @@ import {
   fetchUnmatchedMessages,
   type UnmatchedMessage,
 } from './api.ts'
-import { formatBytes, formatDateTime } from './format.ts'
+import { formatBytes, formatDateTime, sensitiveNotice } from './format.ts'
 import { saveBlob } from './saveBlob.ts'
 import { DraftControls } from './LeadMessages.tsx'
 import { Link } from './router.tsx'
@@ -123,6 +123,9 @@ function UnfiledItem({ message, onDone, onError }: UnfiledItemProps) {
           {message.auto ? ' · automatic' : ''}
         </span>
       </div>
+      {sensitiveNotice(message.flags) !== undefined && (
+        <p className="notice notice-warn">{sensitiveNotice(message.flags)}</p>
+      )}
       {message.flags.includes('unverified') && (
         <p className="notice notice-warn">
           The sender's domain did not vouch for this email (it failed DMARC), so it may not be from who it says.
