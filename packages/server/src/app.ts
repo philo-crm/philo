@@ -105,6 +105,7 @@ export const USER_API_ROUTES: readonly RouteKey[] = [
   ['DELETE', `${API_PREFIX}/leads/:id/attachments/:attachmentId`],
   ['GET', `${API_PREFIX}/funnels`],
   ['GET', `${API_PREFIX}/funnels/:id`],
+  ['GET', `${API_PREFIX}/funnels/:id/fields`],
   ['GET', `${API_PREFIX}/stages`],
   ['GET', `${API_PREFIX}/events`],
   ['GET', `${API_PREFIX}/users`],

@@ -1,0 +1,248 @@
+import { useState, type FormEvent } from 'react'
+import { MAX_FIELD_TEXT_LENGTH, type FieldDefinition, type FieldValue } from './api.ts'
+import { formatFieldValue, humanizeKey } from './format.ts'
+
+/** What an input holds while it is edited: text for most types, a list of option values for several choices. */
+type Draft = string | string[]
+
+/** A stored value as the definition stands now, or undefined when it does not fit (a removed option, say). */
+function fitting(field: FieldDefinition, value: unknown): FieldValue | undefined {
+  const known = (raw: unknown) => typeof raw === 'string' && field.options.some((option) => option.value === raw)
+  switch (field.type) {
+    case 'text':
+    case 'date':
+      return typeof value === 'string' ? value : undefined
+    case 'number':
+      return typeof value === 'number' ? value : undefined
+    case 'boolean':
+      return typeof value === 'boolean' ? value : undefined
+    case 'select':
+      return known(value) ? (value as string) : undefined
+    case 'multi_select':
+      return Array.isArray(value) && value.every(known) ? (value as string[]) : undefined
+  }
+}
+
+function toDraft(field: FieldDefinition, value: FieldValue | undefined): Draft {
+  if (value === undefined) return field.type === 'multi_select' ? [] : ''
+  if (field.type === 'boolean') return value === true ? 'yes' : 'no'
+  if (Array.isArray(value)) return value
+  return String(value)
+}
+
+/** The draft as the API takes it: null clears, undefined means it cannot be sent as it stands. */
+function fromDraft(field: FieldDefinition, draft: Draft): FieldValue | null | undefined {
+  if (Array.isArray(draft)) return draft.length === 0 ? null : draft
+  if (draft.trim() === '') return null
+  switch (field.type) {
+    case 'number': {
+      const number = Number(draft)
+      return Number.isFinite(number) ? number : undefined
+    }
+    case 'boolean':
+      return draft === 'yes'
+    default:
+      return draft
+  }
+}
+
+function sameValue(a: FieldValue | null | undefined, b: FieldValue | null | undefined): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+}
+
+export interface LeadFieldsPanelProps {
+  /** The lead's funnel's definitions, in order; undefined while they load. */
+  fields: FieldDefinition[] | undefined
+  values: Record<string, unknown>
+  issues: string[]
+  busy: boolean
+  onSave: (patch: Record<string, FieldValue | null>) => Promise<boolean>
+}
+
+/**
+ * A lead's typed fields — ADR-0014. One input per definition; Save sends only
+ * what changed. A value the funnel no longer defines, or one that no longer
+ * fits its field, is shown as it was stored and can be cleared.
+ */
+export function LeadFieldsPanel({ fields, values, issues, busy, onSave }: LeadFieldsPanelProps) {
+  // Only the inputs someone touched, so a live refresh of the lead does not
+  // overwrite what is being typed in another.
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const [invalid, setInvalid] = useState<string | undefined>(undefined)
+
+  if (fields === undefined) return null
+  const defined = new Map(fields.map((field) => [field.key, field]))
+  const extras = Object.entries(values).filter(([key, value]) => {
+    const field = defined.get(key)
+    return field === undefined ? true : fitting(field, value) === undefined
+  })
+  if (fields.length === 0 && extras.length === 0) return null
+
+  function draftOf(field: FieldDefinition): Draft {
+    return drafts[field.key] ?? toDraft(field, fitting(field, values[field.key]))
+  }
+
+  function setDraft(key: string, draft: Draft) {
+    setInvalid(undefined)
+    setDrafts((current) => ({ ...current, [key]: draft }))
+  }
+
+  const patch: Record<string, FieldValue | null> = {}
+  let unsendable: FieldDefinition | undefined
+  for (const field of fields) {
+    const draft = drafts[field.key]
+    if (draft === undefined) continue
+    const next = fromDraft(field, draft)
+    if (next === undefined) {
+      unsendable ??= field
+      continue
+    }
+    if (!sameValue(next, fitting(field, values[field.key]))) patch[field.key] = next
+  }
+  const changed = Object.keys(patch).length > 0
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    if (unsendable !== undefined) {
+      setInvalid(`${unsendable.label} needs a number.`)
+      return
+    }
+    if (!changed) return
+    if (await onSave(patch)) setDrafts({})
+  }
+
+  return (
+    <div className="panel">
+      <h2>Fields</h2>
+      {fields.length > 0 && (
+        <form className="fields fields-2" aria-label="Fields" onSubmit={handleSubmit}>
+          {fields.map((field) => (
+            <FieldInput
+              key={field.id}
+              field={field}
+              draft={draftOf(field)}
+              stored={values[field.key]}
+              issue={issues.includes(field.key)}
+              onChange={(draft) => setDraft(field.key, draft)}
+            />
+          ))}
+          {invalid !== undefined && (
+            <p className="hint" role="alert">
+              {invalid}
+            </p>
+          )}
+          <div className="form-footer">
+            <button type="submit" disabled={busy || (!changed && unsendable === undefined)}>
+              Save fields
+            </button>
+          </div>
+        </form>
+      )}
+      {extras.length > 0 && (
+        <>
+          <h3>Other values</h3>
+          <p className="hint">Kept from a field that was removed or changed. They no longer fit this funnel's fields.</p>
+          <dl className="pairs">
+            {extras.map(([key, value]) => (
+              <div key={key} className="pair">
+                <dt>{defined.get(key)?.label ?? humanizeKey(key)}</dt>
+                <dd className="pair-value">
+                  <span>{formatFieldValue(value)}</span>
+                  <button
+                    type="button"
+                    className="link-button"
+                    disabled={busy}
+                    aria-label={`Clear ${defined.get(key)?.label ?? humanizeKey(key)}`}
+                    onClick={() => void onSave({ [key]: null })}
+                  >
+                    Clear
+                  </button>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
+    </div>
+  )
+}
+
+interface FieldInputProps {
+  field: FieldDefinition
+  draft: Draft
+  stored: unknown
+  issue: boolean
+  onChange: (draft: Draft) => void
+}
+
+function FieldInput({ field, draft, stored, issue, onChange }: FieldInputProps) {
+  const note = issue ? (
+    <span className="hint field-issue">The form answer did not fit this field; it is kept under Submitted answers.</span>
+  ) : undefined
+
+  if (field.type === 'multi_select') {
+    const chosen = Array.isArray(draft) ? draft : []
+    return (
+      <fieldset className="field">
+        <legend className="field-label">{field.label}</legend>
+        {field.options.map((option) => (
+          <label key={option.value} className="check">
+            <input
+              type="checkbox"
+              checked={chosen.includes(option.value)}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? field.options.map((o) => o.value).filter((value) => value === option.value || chosen.includes(value))
+                    : chosen.filter((value) => value !== option.value),
+                )
+              }
+            />
+            {option.label}
+          </label>
+        ))}
+        {note}
+      </fieldset>
+    )
+  }
+
+  const text = typeof draft === 'string' ? draft : ''
+  let input
+  if (field.type === 'select' || field.type === 'boolean') {
+    const options = field.type === 'boolean' ? [
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No' },
+    ] : field.options
+    input = (
+      <select value={text} onChange={(event) => onChange(event.target.value)}>
+        <option value="">—</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    )
+  } else {
+    input = (
+      <input
+        type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+        step={field.type === 'number' ? 'any' : undefined}
+        maxLength={field.type === 'text' ? MAX_FIELD_TEXT_LENGTH : undefined}
+        value={text}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    )
+  }
+  return (
+    <label className="field">
+      <span className="field-label">{field.label}</span>
+      {input}
+      {stored !== undefined && fitting(field, stored) === undefined && (
+        <span className="hint">Holds “{formatFieldValue(stored)}”, which no longer fits; see Other values.</span>
+      )}
+      {note}
+    </label>
+  )
+}

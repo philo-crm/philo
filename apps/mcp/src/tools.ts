@@ -5,6 +5,7 @@ import {
   CHANGE_TYPES,
   CONTACT_KINDS,
   DEFAULT_PAGE_SIZE,
+  FIELD_TYPES,
   LEAD_EVENT_TYPES,
   LEAD_SORTS,
   MAX_ATTACHMENT_BYTES,
@@ -14,7 +15,12 @@ import {
   MAX_CONTACT_FIELD_LENGTH,
   MAX_DETAIL_KEY_LENGTH,
   MAX_EMAIL_LENGTH,
+  MAX_FIELD_TEXT_LENGTH,
   MAX_FUNNEL_NAME_LENGTH,
+  MAX_INTAKE_KEY_LENGTH,
+  MAX_INTAKE_KEYS,
+  MAX_OPTION_LENGTH,
+  MAX_SELECT_OPTIONS,
   MAX_NOTE_LENGTH,
   MAX_NOTIFY_RECIPIENTS,
   MAX_PAGE_SIZE,
@@ -26,6 +32,7 @@ import {
   MAX_TIMER_HOURS,
   MAX_WEBHOOK_URL_LENGTH,
   TEMPLATE_TRIGGERS,
+  type FieldFilter,
   type PhiloClient,
   type Role,
 } from '@philo/sdk'
@@ -44,8 +51,11 @@ tools take an optional funnelId; left out, they act on the default funnel.
 
 Two things worth knowing before you write anything:
 
-- What a lead submitted is in \`fields\` and never changes. What you learn
-  afterwards goes in \`details\` (update_lead) or as a file (add_lead_attachment).
+- What a lead submitted is in \`fields\` and never changes. A funnel may define
+  typed fields (list_fields); their values are in \`fieldValues\`, filled from
+  intake where a form asks for them and set with update_lead. \`fieldIssues\`
+  lists fields whose intake answer did not fit. Anything else you learn goes in
+  \`details\` (update_lead) or as a file (add_lead_attachment).
   Both may hold sensitive personal data when the business needs it; the
   timeline records which detail keys changed, never their values.
 - Email templates are live. Editing one changes what the business sends out
@@ -128,6 +138,56 @@ const SCOPE = FUNNEL_ID.optional().describe('Which funnel, from list_funnels. De
 
 const STAGE_NAME = z.string().min(1).max(MAX_STAGE_NAME_LENGTH).describe('The stage name, as the board shows it.')
 
+/** A typed field's value: text, number, `YYYY-MM-DD` date, boolean, option value, or option values. */
+const FIELD_VALUE = z.union([z.string(), z.number(), z.boolean(), z.array(z.string())])
+
+const FIELD_VALUES = z
+  .record(z.string().min(1), FIELD_VALUE)
+  .describe('Typed values by field key, e.g. {"years": 6, "cdl_class": "a", "endorsements": ["hazmat"]}.')
+
+const FIELD_FILTER = z
+  .object({
+    key: z.string().min(1).describe('The field key, from list_fields.'),
+    equals: z
+      .union([z.string(), z.number(), z.boolean()])
+      .optional()
+      .describe('Equals this. For a multi-select: has this option among its values.'),
+    gte: z.union([z.string(), z.number()]).optional().describe('At least this. Number and date fields only.'),
+    lte: z.union([z.string(), z.number()]).optional().describe('At most this. Number and date fields only.'),
+    in: z.array(z.string()).min(1).optional().describe('Any of these option values. Select fields only.'),
+    empty: z.boolean().optional().describe('true: has no value; false: has one.'),
+  })
+  .describe('One condition. Give exactly one of equals, gte, lte, in or empty.')
+
+/** One MCP condition as the SDK's filter. The first operator given wins; the API checks the rest. */
+function toFieldFilter(filter: z.infer<typeof FIELD_FILTER>): FieldFilter {
+  if (filter.equals !== undefined) return { key: filter.key, equals: filter.equals }
+  if (filter.gte !== undefined) return { key: filter.key, gte: filter.gte }
+  if (filter.lte !== undefined) return { key: filter.key, lte: filter.lte }
+  if (filter.in !== undefined) return { key: filter.key, in: filter.in }
+  return { key: filter.key, empty: filter.empty ?? true }
+}
+
+const FIELD_ID = z.number().int().positive().describe('The field id, from list_fields.')
+
+const FIELD_OPTIONS = z
+  .array(
+    z.union([
+      z.string().min(1).max(MAX_OPTION_LENGTH),
+      z.object({ value: z.string().min(1).max(MAX_OPTION_LENGTH), label: z.string().min(1).max(MAX_OPTION_LENGTH) }),
+    ]),
+  )
+  .max(MAX_SELECT_OPTIONS)
+  .describe('Choices for a select or multi-select: {value, label}, or a plain string used as both. Other types take none.')
+
+const INTAKE_KEYS = z
+  .array(z.string().min(1).max(MAX_INTAKE_KEY_LENGTH))
+  .max(MAX_INTAKE_KEYS)
+  .describe(
+    'Intake form keys whose answer fills this field on each new lead, first answered wins — e.g. ' +
+      '["years_experience"]. The answer stays in `fields` too.',
+  )
+
 /**
  * Every tool, bound to one API client carrying the caller's own token — so the
  * API decides what the caller may do and the timeline records the caller, not
@@ -185,6 +245,21 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .optional()
           .describe('created (default), stageEntered or lastContact. Leads never contacted sort last either way.'),
         order: z.enum(['asc', 'desc']).optional().describe('desc (default) or asc.'),
+        fieldFilters: z
+          .array(FIELD_FILTER)
+          .optional()
+          .describe(
+            'Conditions on typed fields (list_fields), all of which must hold. They act within one funnel: ' +
+              'funnelId, or the default funnel. A key the funnel does not define is refused with unknown_field.',
+          ),
+        fieldIssues: z
+          .boolean()
+          .optional()
+          .describe('true: only leads with an intake answer that did not fit a field; false: only those without.'),
+        sortField: z
+          .string()
+          .optional()
+          .describe('Sort by this typed field\'s value instead of `sort`; empties last. Within one funnel, as fieldFilters.'),
         limit: z
           .number()
           .int()
@@ -215,6 +290,9 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           noContactOver: args.noContactOver,
           sort: args.sort,
           order: args.order,
+          fields: args.fieldFilters?.map(toFieldFilter),
+          fieldIssues: args.fieldIssues,
+          sortField: args.sortField,
           limit: args.limit ?? DEFAULT_PAGE_SIZE,
           offset: args.offset ?? 0,
         }),
@@ -292,8 +370,12 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .optional()
           .describe(
             'Answers as a form would have submitted them, as free-form key/value pairs — the same ' +
-              'place intake stores what a form asked. Fixed once filed; later additions go in `details`.',
+              'place intake stores what a form asked. Fixed once filed; later additions go in `details`. ' +
+              'Answers the funnel maps onto typed fields are copied there, as intake does.',
           ),
+        fieldValues: FIELD_VALUES.optional().describe(
+          'Typed values to start with (list_fields for the keys and types). They win over what `fields` maps to.',
+        ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
@@ -305,9 +387,12 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'Update a lead',
       description:
-        'Corrects contact details and adds to `details`. A field you leave out is unchanged; null ' +
+        'Corrects contact details and adds to `details` and `fieldValues`. A field you leave out is unchanged; null ' +
         'clears it. The lead must still have an email or a phone afterwards. `details` merges by ' +
-        'key: name only the keys you are setting, or null to remove one. The submitted answers in ' +
+        'key: name only the keys you are setting, or null to remove one. `fieldValues` merges the same ' +
+        'way, and each value must fit its typed field (list_fields): a number for a number, ' +
+        'YYYY-MM-DD for a date, an option value for a select — or the call fails with ' +
+        'invalid_field_value naming the key. The submitted answers in ' +
         '`fields` are not editable — they are the record of what the lead actually sent.',
       inputSchema: {
         leadId: LEAD_ID,
@@ -318,6 +403,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .record(z.string().min(1).max(MAX_DETAIL_KEY_LENGTH), z.unknown())
           .optional()
           .describe('Keys to set (any JSON value) or remove (null), e.g. {"start_date": "2026-11-02"}.'),
+        fieldValues: z
+          .record(z.string().min(1), FIELD_VALUE.nullable())
+          .optional()
+          .describe('Typed values to set, or null to clear, by field key.'),
       },
       // Destructive by the spec's meaning, which is "not additive": the old
       // name, email, phone and detail values are overwritten in place and no
@@ -541,6 +630,102 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
   )
 
   server.registerTool(
+    'list_fields',
+    {
+      title: 'List a funnel\'s typed fields',
+      description:
+        'The typed fields a funnel defines, in order: key, label, type (text, number, date, boolean, ' +
+        'select, multi_select), options for the selects, and the intake form keys that fill each one. ' +
+        'Leads in the funnel carry their values in `fieldValues` by key. A funnel starts with none.',
+      inputSchema: { funnelId: FUNNEL_ID },
+      annotations: { readOnlyHint: true },
+    },
+    (args) => call('fields', () => philo.funnels.fields.list(args.funnelId)),
+  )
+
+  server.registerTool(
+    'create_field',
+    {
+      title: 'Create a typed field',
+      description:
+        'Adds a typed field to the end of a funnel. Its key and type are fixed once created, so choose ' +
+        'them with care: the key is a slug (lowercase letters, digits, underscores, starting with a letter) ' +
+        'unique in the funnel. Existing leads are not filled; fill_field_from_intake does that on request.',
+      inputSchema: {
+        funnelId: FUNNEL_ID,
+        key: z.string().min(1).max(64).describe('e.g. "years_experience". Fixed once created.'),
+        label: z.string().min(1).max(MAX_FIELD_TEXT_LENGTH).describe('What a person sees.'),
+        type: z.enum(FIELD_TYPES).describe('Fixed once created.'),
+        options: FIELD_OPTIONS.optional(),
+        intakeKeys: INTAKE_KEYS.optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    ({ funnelId, ...field }) => call('field', () => philo.funnels.fields.create(funnelId, field)),
+  )
+
+  server.registerTool(
+    'update_field',
+    {
+      title: 'Update a typed field',
+      description:
+        'Changes a field\'s label, options or intake keys; a part you leave out is unchanged. Key and ' +
+        'type cannot change. Removing an option keeps the values that used it on leads, where they ' +
+        'show as not matching an option.',
+      inputSchema: {
+        funnelId: FUNNEL_ID,
+        fieldId: FIELD_ID,
+        label: z.string().min(1).max(MAX_FIELD_TEXT_LENGTH).optional(),
+        options: FIELD_OPTIONS.optional().describe('The complete new list of choices.'),
+        intakeKeys: INTAKE_KEYS.optional().describe('The complete new list of intake keys.'),
+      },
+      annotations: { readOnlyHint: false, idempotentHint: true },
+    },
+    ({ funnelId, fieldId, ...patch }) => call('field', () => philo.funnels.fields.update(funnelId, fieldId, patch)),
+  )
+
+  server.registerTool(
+    'reorder_fields',
+    {
+      title: 'Reorder a funnel\'s fields',
+      description:
+        'Sets the order of all of a funnel\'s fields. Pass every field id, each once, in the new order; ' +
+        'a partial list is refused with invalid_order and nothing moves.',
+      inputSchema: { funnelId: FUNNEL_ID, fieldIds: z.array(FIELD_ID).min(1) },
+      annotations: { readOnlyHint: false, idempotentHint: true },
+    },
+    (args) => call('fields', () => philo.funnels.fields.reorder(args.funnelId, args.fieldIds)),
+  )
+
+  server.registerTool(
+    'delete_field',
+    {
+      title: 'Delete a typed field',
+      description:
+        'Deletes the definition and answers with the fields that remain. Values already on leads are ' +
+        'kept and show as extras that can be cleared; nothing a person entered is deleted.',
+      inputSchema: { funnelId: FUNNEL_ID, fieldId: FIELD_ID },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    (args) => call('fields', () => philo.funnels.fields.delete(args.funnelId, args.fieldId)),
+  )
+
+  server.registerTool(
+    'fill_field_from_intake',
+    {
+      title: 'Fill a field from intake answers',
+      description:
+        'For every lead in the funnel with no value for this field, reads its intake answers under the ' +
+        'field\'s intake keys and fills the field, converting to its type. Leads that already have a ' +
+        'value are left alone; an answer that does not fit is flagged in `fieldIssues`. Answers with ' +
+        'how many leads were filled and how many flagged.',
+      inputSchema: { funnelId: FUNNEL_ID, fieldId: FIELD_ID },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    (args) => call(null, () => philo.funnels.fields.fillFromIntake(args.funnelId, args.fieldId)),
+  )
+
+  server.registerTool(
     'list_email_templates',
     {
       title: 'List email templates',
@@ -633,6 +818,11 @@ export const ADMIN_TOOLS: ReadonlySet<string> = new Set([
   'update_stage',
   'reorder_stages',
   'delete_stage',
+  'create_field',
+  'update_field',
+  'reorder_fields',
+  'delete_field',
+  'fill_field_from_intake',
   'list_email_templates',
   'get_email_template',
   'update_email_template',

@@ -19,8 +19,13 @@ import {
   type EmailTemplate,
   type EmailTemplateDraft,
   type EmailTemplatePreview,
+  type FieldDefinition,
+  type FieldFillResult,
+  type FieldPatch,
+  type FieldValue,
   type FunnelPatch,
   type FunnelRecord,
+  type NewField,
   type LeadDetail,
   type LeadPage,
   type LeadSort,
@@ -62,6 +67,10 @@ export type {
   EmailTemplate,
   EmailTemplateDraft,
   EmailTemplatePreview,
+  FieldDefinition,
+  FieldOption,
+  FieldType,
+  FieldValue,
   FunnelForm,
   FunnelPatch,
   FunnelRecord,
@@ -105,6 +114,10 @@ export const BOARD_COLUMN_SIZE = 25
 export {
   CHANGE_TYPES,
   CONTACT_KINDS,
+  FIELD_KEY_PATTERN,
+  FIELD_TYPES,
+  MAX_FIELD_TEXT_LENGTH,
+  MAX_OPTION_LENGTH,
   HONEYPOT_FIELD,
   MAX_API_KEY_NAME_LENGTH,
   MAX_ATTACHMENT_BYTES,
@@ -129,6 +142,8 @@ const MESSAGES: Record<string, string> = {
   invalid_note: 'A note has to have text, and fit within 5,000 characters.',
   invalid_contact_kind: 'Pick how you reached the lead: call, email, text or meeting.',
   invalid_contacted_at: 'A contact cannot be dated in the future, or before the lead came in.',
+  invalid_field_value: 'That value does not fit the field. Check the highlighted field and try again.',
+  invalid_field_values: 'Those field values could not be saved.',
   invalid_contact: 'Those contact details are not valid.',
   email_or_phone_required: 'A lead needs either an email address or a phone number.',
   invalid_details: 'Those details could not be saved — a name may be too long, or the lead holds too much already.',
@@ -265,6 +280,11 @@ export function promoteLead(id: number): Promise<LeadDetail> {
 /** Sets each key given; a null value removes that key. Other keys are untouched. */
 export function updateLeadDetails(id: number, details: Record<string, unknown>): Promise<LeadDetail> {
   return philo.leads.update(id, { details })
+}
+
+/** Typed values by key; `null` clears one — ADR-0014. */
+export function updateLeadFieldValues(id: number, fieldValues: Record<string, FieldValue | null>): Promise<LeadDetail> {
+  return philo.leads.update(id, { fieldValues })
 }
 
 export function uploadAttachment(id: number, file: File): Promise<LeadDetail> {
@@ -570,4 +590,51 @@ export function updateAccount(patch: AccountPatch): Promise<Account> {
 
 export function changePassword(currentPassword: string, newPassword: string): Promise<void> {
   return philo.account.changePassword(currentPassword, newPassword)
+}
+
+
+const FIELD_MESSAGES: Record<string, string> = {
+  funnel_not_found: 'That funnel no longer exists. Reload to see the current list.',
+  field_not_found: 'That field no longer exists. Reload to see the current list.',
+  invalid_key: 'A key starts with a lowercase letter and uses only lowercase letters, digits and underscores, up to 64 characters.',
+  key_taken: 'This funnel already has a field with that key.',
+  invalid_label: 'A field needs a label.',
+  invalid_type: 'Pick a type for the field.',
+  invalid_options: 'Each choice needs a name of up to 100 characters, and no two can be the same.',
+  invalid_intake_keys: 'List up to 20 form keys, separated by commas.',
+  field_fixed: 'A field\'s key and type cannot change. Add a new field instead.',
+  too_many_fields: 'That is as many fields as one funnel can hold.',
+  invalid_order: 'The fields changed while that was in flight. Reload and try again.',
+}
+
+export function fieldErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const message = FIELD_MESSAGES[error.code]
+    if (message !== undefined) return message
+  }
+  return apiErrorMessage(error)
+}
+
+export function fetchFields(funnelId: number, signal?: AbortSignal): Promise<FieldDefinition[]> {
+  return philo.funnels.fields.list(funnelId, signal)
+}
+
+export function createField(funnelId: number, field: NewField): Promise<FieldDefinition> {
+  return philo.funnels.fields.create(funnelId, field)
+}
+
+export function updateField(funnelId: number, fieldId: number, patch: FieldPatch): Promise<FieldDefinition> {
+  return philo.funnels.fields.update(funnelId, fieldId, patch)
+}
+
+export function deleteField(funnelId: number, fieldId: number): Promise<FieldDefinition[]> {
+  return philo.funnels.fields.delete(funnelId, fieldId)
+}
+
+export function reorderFields(funnelId: number, fieldIds: number[]): Promise<FieldDefinition[]> {
+  return philo.funnels.fields.reorder(funnelId, fieldIds)
+}
+
+export function fillFieldFromIntake(funnelId: number, fieldId: number): Promise<FieldFillResult> {
+  return philo.funnels.fields.fillFromIntake(funnelId, fieldId)
 }

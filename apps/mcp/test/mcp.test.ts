@@ -56,19 +56,23 @@ function createTestApp(options: Parameters<typeof createServerTestApp>[0] = {}):
 const TOOL_NAMES = [
   'add_lead_attachment',
   'add_lead_note',
+  'create_field',
   'create_funnel',
   'create_lead',
   'create_stage',
   'create_webhook',
+  'delete_field',
   'delete_funnel',
   'delete_lead',
   'delete_stage',
   'delete_webhook',
+  'fill_field_from_intake',
   'get_email_template',
   'get_lead',
   'get_lead_attachment',
   'get_lead_timeline',
   'list_email_templates',
+  'list_fields',
   'list_funnels',
   'list_leads',
   'list_stages',
@@ -76,9 +80,11 @@ const TOOL_NAMES = [
   'move_lead_stage',
   'preview_email_template',
   'remove_lead_attachment',
+  'reorder_fields',
   'reorder_stages',
   'test_webhook',
   'update_email_template',
+  'update_field',
   'update_funnel',
   'update_lead',
   'update_stage',
@@ -374,6 +380,49 @@ describe('mcp lead tools', () => {
       expect(timeline.data['total']).toBe(2)
       const [newest] = timeline.data['events'] as { payload: Record<string, unknown> }[]
       expect(newest?.payload).toMatchObject({ note: 'Called her.', contact: 'call' })
+    })
+  })
+
+  it('defines typed fields, fills them from intake, and filters by them — ADR-0014', async () => {
+    const testApp = createTestApp()
+    const { key } = agentKey(testApp)
+
+    await withMcpClient(testApp, key, async (call) => {
+      const funnels = await call('list_funnels')
+      const funnelId = (funnels.data['funnels'] as { id: number }[])[0]!.id
+      const created = await call('create_field', {
+        funnelId,
+        key: 'years',
+        label: 'Years of experience',
+        type: 'number',
+        intakeKeys: ['years_experience'],
+      })
+      expect(created.isError).toBe(false)
+      const years = created.data['field'] as { id: number }
+      await call('create_field', { funnelId, key: 'cdl', label: 'CDL', type: 'select', options: ['A', 'B'] })
+
+      await submit(testApp, { name: 'Dana Reed', email: 'dana@example.com', years_experience: '6' })
+      await submit(testApp, { name: 'Sam Cole', email: 'sam@example.com', years_experience: 'some' })
+
+      const listed = await call('list_leads', { fieldFilters: [{ key: 'years', gte: 5 }] })
+      const [dana] = listed.data['leads'] as { id: number; name: string; fieldValues: Record<string, unknown> }[]
+      expect(dana?.name).toBe('Dana Reed')
+      expect(dana?.fieldValues).toEqual({ years: 6 })
+      const flagged = await call('list_leads', { fieldIssues: true })
+      expect((flagged.data['leads'] as { name: string }[]).map((l) => l.name)).toEqual(['Sam Cole'])
+
+      const updated = await call('update_lead', { leadId: dana?.id, fieldValues: { cdl: 'A' } })
+      expect((updated.data['lead'] as { fieldValues: Record<string, unknown> }).fieldValues).toEqual({ years: 6, cdl: 'A' })
+      const refused = await call('update_lead', { leadId: dana?.id, fieldValues: { cdl: 'C' } })
+      expect(refused.isError).toBe(true)
+      expect(refused.data).toMatchObject({ error: 'invalid_field_value' })
+      expect(JSON.stringify(refused.data)).toContain('cdl')
+
+      const unknown = await call('list_leads', { fieldFilters: [{ key: 'pets', equals: 'cat' }] })
+      expect(unknown.data['error']).toBe('unknown_field')
+
+      const filled = await call('fill_field_from_intake', { funnelId, fieldId: years.id })
+      expect(filled.data).toEqual({ filled: 0, issues: 0 })
     })
   })
 
@@ -875,6 +924,12 @@ describe('roles — ADR-0012', () => {
     list_leads: {},
     get_lead: { leadId: 1 },
     get_lead_timeline: { leadId: 1 },
+    list_fields: { funnelId: 1 },
+    create_field: { funnelId: 1, key: 'years', label: 'Years', type: 'number' },
+    update_field: { funnelId: 1, fieldId: 1, label: 'Years' },
+    reorder_fields: { funnelId: 1, fieldIds: [1] },
+    delete_field: { funnelId: 1, fieldId: 1 },
+    fill_field_from_intake: { funnelId: 1, fieldId: 1 },
     create_lead: { name: 'Pat', email: 'pat@example.com' },
     update_lead: { leadId: 1, name: 'Pat' },
     move_lead_stage: { leadId: 1, stageId: 1 },

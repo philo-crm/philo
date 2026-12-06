@@ -9,6 +9,7 @@ import {
   type FunnelRecord,
 } from './api.ts'
 import { EmailTemplates } from './EmailTemplates.tsx'
+import { FunnelFields } from './FunnelFields.tsx'
 import { funnelsChanged, selectFunnel, useFunnels, useSelectedFunnel } from './FunnelPicker.tsx'
 import { IntakeDetails } from './IntakeDetails.tsx'
 import { Link, navigate } from './router.tsx'
@@ -23,6 +24,7 @@ import { useSessionGuard } from './useResource.ts'
 export const FUNNEL_SECTIONS = {
   general: 'General',
   form: 'Website form',
+  fields: 'Fields',
   emails: 'Email templates',
 } as const
 
@@ -92,6 +94,9 @@ export function FunnelSettings({ section = 'general', onSessionExpired }: Funnel
                 </div>
               ))}
             </SettingsSection>
+          )}
+          {section === 'fields' && (
+            <FunnelFields key={funnel.id} funnelId={funnel.id} onSessionExpired={onSessionExpired} />
           )}
           {section === 'emails' && (
             <EmailTemplates key={funnel.id} funnelId={funnel.id} onSessionExpired={onSessionExpired} />

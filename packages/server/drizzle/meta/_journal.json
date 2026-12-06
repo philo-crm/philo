@@ -113,6 +113,13 @@
       "when": 1796559109292,
       "tag": "0015_stage_timers",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796561486708,
+      "tag": "0016_typed_fields",
+      "breakpoints": true
     }
   ]
 }

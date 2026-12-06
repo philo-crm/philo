@@ -32,13 +32,16 @@ import {
   MAX_TIMER_HOURS,
   LEAD_EVENT_TYPES,
   LEAD_SORTS,
+  type FieldFilter,
   type LeadDetail,
   type LeadEventType,
   type LeadSort,
   type LeadError,
   type ListLeadsFilters,
 } from './service.ts'
-import { err, ok, type Result } from '../result.ts'
+import { err, errKey, ok, type Result } from '../result.ts'
+import { fieldsOf, type FieldDefinition } from '../fields/service.ts'
+import { resolveFunnelId } from '../funnels/service.ts'
 
 export interface LeadRoutesDeps {
   db: Db
@@ -66,6 +69,10 @@ const LEAD_STATUS: Record<LeadError, ContentfulStatusCode> = {
   invalid_source: 400,
   invalid_fields: 400,
   invalid_details: 400,
+  invalid_field_values: 400,
+  // Well-formed, and refused by the funnel's definitions: the same family as
+  // an unknown stage. The answer names the key.
+  invalid_field_value: 422,
   email_or_phone_required: 422,
   // Only reachable if an operator deleted every stage. Same answer intake gives.
   no_stage: 503,
@@ -80,8 +87,11 @@ const ATTACHMENT_STATUS: Record<AttachmentError, ContentfulStatusCode> = {
   attachment_quota_exceeded: 413,
 }
 
-function fail(c: Context, error: LeadError) {
-  return c.json({ error }, LEAD_STATUS[error])
+function fail(c: Context, error: LeadError, key?: string) {
+  if (key === undefined) return c.json({ error }, LEAD_STATUS[error])
+  // `detail` too, so a client that shows only the error's message (the SDK's
+  // ApiError, an MCP error result) still says which field.
+  return c.json({ error, key, detail: `the value for "${key}" does not fit that field` }, LEAD_STATUS[error])
 }
 
 /**
@@ -137,7 +147,83 @@ function parseOneOf<T extends string>(raw: string | undefined, allowed: readonly
  * parse is a 400 rather than a filter silently dropped — a list that quietly
  * widened itself is how a quarantined lead ends up in the funnel view.
  */
-function parseListQuery(c: Context): Result<ListLeadsFilters, 'invalid_request'> {
+const FIELD_PARAM = /^f\.([a-z][a-z0-9_]{0,63})(?:\.(gte|lte|in|empty))?$/
+
+/** A filter value read by the field's type; undefined when it is not one. */
+function fieldOperand(field: FieldDefinition, raw: string): string | number | boolean | undefined {
+  switch (field.type) {
+    case 'number': {
+      if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(raw)) return undefined
+      return Number(raw)
+    }
+    case 'boolean':
+      return raw === 'true' ? true : raw === 'false' ? false : undefined
+    case 'date':
+      return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : undefined
+    default:
+      return raw
+  }
+}
+
+/**
+ * `f.<key>` filters and `sort=field:<key>` — ADR-0014. A key means something
+ * only within one funnel, so they act on the funnel named, or the default, and
+ * narrow the list to it. A key the funnel does not define, or an operator the
+ * field's type does not take, is a 400 rather than a list that quietly matches
+ * nothing.
+ */
+function parseFieldQuery(
+  db: Db,
+  query: Record<string, string>,
+  funnelId: number | undefined,
+): Result<Pick<ListLeadsFilters, 'funnelId' | 'fieldFilters' | 'sortField'>, 'invalid_request' | 'unknown_field'> {
+  const keys = Object.keys(query).filter((name) => name.startsWith('f.'))
+  const sort = query['sort']
+  const sortKey = sort?.startsWith('field:') === true ? sort.slice('field:'.length) : undefined
+  if (keys.length === 0 && sortKey === undefined) return ok({})
+
+  const scoped = resolveFunnelId(db, funnelId)
+  if (scoped === undefined) return err('invalid_request')
+  const definitions = fieldsOf(db, scoped)
+  const find = (key: string) => definitions.find((field) => field.key === key)
+
+  const fieldFilters: FieldFilter[] = []
+  for (const name of keys) {
+    const match = FIELD_PARAM.exec(name)
+    if (match === null) return err('invalid_request')
+    const field = find(match[1]!)
+    if (field === undefined) return errKey('unknown_field', match[1]!)
+    const raw = query[name]!
+    const op = match[2]
+    if (op === 'empty') {
+      if (raw !== 'true' && raw !== 'false') return err('invalid_request')
+      fieldFilters.push({ field, op: 'empty', empty: raw === 'true' })
+    } else if (op === 'gte' || op === 'lte') {
+      if (field.type !== 'number' && field.type !== 'date') return err('invalid_request')
+      const value = fieldOperand(field, raw)
+      if (value === undefined || typeof value === 'boolean') return err('invalid_request')
+      fieldFilters.push({ field, op, value })
+    } else if (op === 'in') {
+      if (field.type !== 'select' && field.type !== 'multi_select') return err('invalid_request')
+      const values = raw.split(',').map((value) => value.trim()).filter((value) => value !== '')
+      if (values.length === 0) return err('invalid_request')
+      fieldFilters.push({ field, op: 'in', values })
+    } else {
+      const value = fieldOperand(field, raw)
+      if (value === undefined) return err('invalid_request')
+      fieldFilters.push({ field, op: 'eq', value })
+    }
+  }
+
+  let sortField: FieldDefinition | undefined
+  if (sortKey !== undefined) {
+    sortField = find(sortKey)
+    if (sortField === undefined) return errKey('unknown_field', sortKey)
+  }
+  return ok({ funnelId: scoped, fieldFilters, sortField })
+}
+
+function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, 'invalid_request' | 'unknown_field'> {
   const query = c.req.query()
   const funnelId = parsePositiveInt(query['funnel'])
   const stageId = parsePositiveInt(query['stage'])
@@ -148,7 +234,8 @@ function parseListQuery(c: Context): Result<ListLeadsFilters, 'invalid_request'>
   const inStageOver = query['inStageOver'] === undefined ? undefined : parseBoundedInt(query['inStageOver'], 0, 1, MAX_TIMER_HOURS)
   const noContactOver =
     query['noContactOver'] === undefined ? undefined : parseBoundedInt(query['noContactOver'], 0, 1, MAX_TIMER_HOURS)
-  const sort = parseOneOf<LeadSort>(query['sort'], LEAD_SORTS)
+  const sort = query['sort']?.startsWith('field:') === true ? undefined : parseOneOf<LeadSort>(query['sort'], LEAD_SORTS)
+  const fieldIssues = parseBoolean(query['fieldIssues'])
   const order = parseOneOf(query['order'], ['asc', 'desc'] as const)
   const limit = parseBoundedInt(query['limit'], DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
   const offset = parseBoundedInt(query['offset'], 0, 0, Number.MAX_SAFE_INTEGER)
@@ -158,6 +245,7 @@ function parseListQuery(c: Context): Result<ListLeadsFilters, 'invalid_request'>
     noContactOver === 'invalid' ||
     sort === 'invalid' ||
     order === 'invalid' ||
+    fieldIssues === 'invalid' ||
     funnelId === 'invalid' ||
     stageId === 'invalid' ||
     formId === 'invalid' ||
@@ -169,6 +257,9 @@ function parseListQuery(c: Context): Result<ListLeadsFilters, 'invalid_request'>
   ) {
     return err('invalid_request')
   }
+
+  const typed = parseFieldQuery(db, query, funnelId)
+  if (!typed.ok) return typed
 
   return ok({
     funnelId,
@@ -182,8 +273,11 @@ function parseListQuery(c: Context): Result<ListLeadsFilters, 'invalid_request'>
     noContactOver,
     sort,
     order,
+    fieldIssues,
     limit,
     offset,
+    // Last: a typed filter scopes the list to its funnel.
+    ...typed.value,
   })
 }
 
@@ -207,14 +301,21 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
 
   /** Answers with the lead, and tells the feed it changed. */
   function updated(c: Context<AuthEnv>, result: Result<LeadDetail, LeadError>) {
-    if (!result.ok) return fail(c, result.error)
+    if (!result.ok) return fail(c, result.error, result.key)
     deps.changes.publishLead(deps.db, 'lead.updated', result.value.id, actorOf(c))
     return c.json({ lead: result.value })
   }
 
   routes.get('/', (c) => {
-    const filters = parseListQuery(c)
-    if (!filters.ok) return c.json({ error: filters.error }, 400)
+    const filters = parseListQuery(c, deps.db)
+    if (!filters.ok) {
+      return c.json(
+        filters.key === undefined
+          ? { error: filters.error }
+          : { error: filters.error, key: filters.key, detail: `the funnel defines no field "${filters.key}"` },
+        400,
+      )
+    }
     return c.json(listLeads(deps.db, filters.value))
   })
 
@@ -226,7 +327,7 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     const body = await readJsonBody(c)
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
     const result = createLead(deps.db, body, actorOf(c))
-    if (!result.ok) return fail(c, result.error)
+    if (!result.ok) return fail(c, result.error, result.key)
     deps.changes.publishLead(deps.db, 'lead.created', result.value.id, actorOf(c))
     return c.json({ lead: result.value }, 201)
   })

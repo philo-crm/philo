@@ -27,11 +27,28 @@ export const LEAD_EVENT_TYPES = [
   'details_changed',
   'attachment_added',
   'attachment_removed',
+  'fields_changed',
 ] as const
 export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
 /** The orders the lead list offers. */
 export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact'] as const
 export type LeadSort = (typeof LEAD_SORTS)[number]
+
+/** A lead's whole `fieldValues`, serialized. */
+export const MAX_FIELD_VALUES_BYTES = 256_000
+
+/** packages/server/src/fields/service.ts — typed fields a funnel defines, ADR-0014. */
+export const FIELD_TYPES = ['text', 'number', 'date', 'boolean', 'select', 'multi_select'] as const
+export type FieldType = (typeof FIELD_TYPES)[number]
+export const MAX_FIELDS = 100
+export const MAX_SELECT_OPTIONS = 100
+export const MAX_OPTION_LENGTH = 100
+/** A field's label, and a `text` value. */
+export const MAX_FIELD_TEXT_LENGTH = 2_000
+export const MAX_INTAKE_KEYS = 20
+export const MAX_INTAKE_KEY_LENGTH = 100
+/** What a field key must look like: what filters and the API address it by. */
+export const FIELD_KEY_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
 
 /** packages/server/src/leads/attachments.ts */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024

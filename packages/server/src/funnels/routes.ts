@@ -3,6 +3,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { actorOf, type AuthEnv } from '../auth/middleware.ts'
 import type { Db } from '../db/index.ts'
 import type { ChangeFeed } from '../events/feed.ts'
+import { registerFieldRoutes } from '../fields/routes.ts'
 import { readJsonBody } from '../json-body.ts'
 import type { Result } from '../result.ts'
 import {
@@ -100,6 +101,8 @@ export function createFunnelRoutes(deps: FunnelRoutesDeps): Hono<AuthEnv> {
     if (result.ok) deps.changes.publish('funnel.changed', id, actorOf(c))
     return result.ok ? all(c, result.value) : fail(c, result.error)
   })
+
+  registerFieldRoutes(routes, deps)
 
   return routes
 }

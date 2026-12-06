@@ -1,4 +1,4 @@
-import type { ChangeType, ContactKind, LeadEventType, LeadSort } from './limits.ts'
+import type { ChangeType, ContactKind, FieldType, LeadEventType, LeadSort } from './limits.ts'
 
 // The REST shapes are the contract. Each one mirrors a response the server
 // builds; a change on either side lands in the same PR.
@@ -20,6 +20,14 @@ export interface LeadRecord {
   fields: Record<string, unknown>
   /** Added after intake by users and agents — ADR-0008. */
   details: Record<string, unknown>
+  /**
+   * Typed values keyed by field key — ADR-0014. Read them against the funnel's
+   * `FieldDefinition`s: a key it does not define, or a value that no longer
+   * fits (a removed option), is an extra.
+   */
+  fieldValues: Record<string, unknown>
+  /** Keys whose intake answer did not fit the field's type. */
+  fieldIssues: string[]
   /** When the lead entered its current stage; time in stage is now minus this — ADR-0014. */
   stageEnteredAt: string
   /** The latest logged contact, or null if nobody has logged reaching the lead — ADR-0014. */
@@ -103,8 +111,14 @@ export interface LeadQuery {
   inStageOver?: number | undefined
   /** No contact logged for at least this many whole hours; never contacted counts as over. */
   noContactOver?: number | undefined
+  /** Typed-field conditions — ADR-0014. A key the funnel does not define is a 400. */
+  fields?: readonly FieldFilter[] | undefined
+  /** True: only leads with an intake answer that did not fit a field. */
+  fieldIssues?: boolean | undefined
   /** Defaults to `created`. */
   sort?: LeadSort | undefined
+  /** Sorts by this field's value instead of `sort`. */
+  sortField?: string | undefined
   /** Defaults to `desc`. Leads never contacted sort last either way. */
   order?: 'asc' | 'desc' | undefined
   limit?: number | undefined
@@ -120,7 +134,10 @@ export interface NewLead {
   /** Left out with `stageId` too: the first stage of the default funnel. */
   funnelId?: number | undefined
   stageId?: number | undefined
+  /** Answers as a form sends them; mapped onto the funnel's typed fields as intake's are. */
   fields?: Record<string, unknown> | undefined
+  /** Typed values to start with; they win over what `fields` maps to. */
+  fieldValues?: Record<string, FieldValue> | undefined
 }
 
 /** A field left out is unchanged; null clears it. */
@@ -133,7 +150,70 @@ export interface LeadContactPatch {
 /** Contact fields as in `LeadContactPatch`; `details` merges by key, and null removes one. */
 export interface LeadPatch extends LeadContactPatch {
   details?: Record<string, unknown> | undefined
+  /**
+   * Merges by key: a value sets it (it must fit the field's type, or the call
+   * fails with `invalid_field_value` naming the key), `null` clears it.
+   */
+  fieldValues?: Record<string, FieldValue | null> | undefined
 }
+
+/** A typed field's value as stored: text, a date as `YYYY-MM-DD`, an option value, or several. */
+export type FieldValue = string | number | boolean | string[]
+
+export interface FieldOption {
+  value: string
+  label: string
+}
+
+/** A typed field a funnel defines — ADR-0014. Mirrors packages/server/src/fields/service.ts. */
+export interface FieldDefinition {
+  id: number
+  funnelId: number
+  /** Fixed once created. What `fieldValues`, filters and sorts use. */
+  key: string
+  label: string
+  /** Fixed once created. */
+  type: FieldType
+  /** Only `select` and `multi_select` have any. */
+  options: FieldOption[]
+  /** Intake form keys that fill it, first answered wins. */
+  intakeKeys: string[]
+  position: number
+  createdAt: string
+}
+
+export interface NewField {
+  key: string
+  label: string
+  type: FieldType
+  /** A bare string is an option whose value is its label. */
+  options?: (FieldOption | string)[] | undefined
+  intakeKeys?: string[] | undefined
+}
+
+/** `key` and `type` cannot change. */
+export interface FieldPatch {
+  label?: string | undefined
+  options?: (FieldOption | string)[] | undefined
+  intakeKeys?: string[] | undefined
+}
+
+/** What "fill from intake answers" did. */
+export interface FieldFillResult {
+  filled: number
+  issues: number
+}
+
+/**
+ * A condition on a typed field. The list is narrowed to `funnelId`'s funnel
+ * (or the default) whenever one is given.
+ */
+export type FieldFilter =
+  | { key: string; equals: string | number | boolean }
+  | { key: string; gte: string | number }
+  | { key: string; lte: string | number }
+  | { key: string; in: string[] }
+  | { key: string; empty: boolean }
 
 export interface StageRecord {
   id: number

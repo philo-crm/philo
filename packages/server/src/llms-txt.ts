@@ -30,8 +30,11 @@ scripts. It describes this instance: ${base} (philo ${VERSION}).
 ## Before you write anything
 
 What a lead submitted is in \`fields\` and never changes. What is learned
-afterwards goes in \`details\` or as an attachment. Both may hold sensitive
-personal data when the business needs it; the timeline records which detail keys
+afterwards goes in \`details\` or as an attachment. A funnel may also define
+typed fields; their values are in \`fieldValues\`, filled from the intake
+answers a definition names, and \`fieldIssues\` lists the keys whose answer
+did not fit (the answer stays in \`fields\`). All of these may hold sensitive
+personal data when the business needs it; the timeline records which keys
 changed, never their values.
 
 Email templates are live. Editing one changes what the business sends out under
@@ -73,7 +76,7 @@ the API unchanged, so what one refuses the other refuses too.
 
 Every person on the instance is a **user** or an **admin**, and a credential
 acts with its person's role. A user works leads: everything under /leads, reading
-/funnels and /stages, their own /api-keys and push devices, and /auth. Everything
+/funnels (fields included) and /stages, their own /api-keys and push devices, and /auth. Everything
 else needs an admin — funnel and stage changes, all of /settings (email
 settings and templates, reads included) and all of /webhooks. A call that needs
 an admin answers 403 \`{"error":"admin_required"}\`; GET /auth/principal says
@@ -108,13 +111,16 @@ email and webhook tools are for admins):
 
 - Funnels: \`list_funnels\`, \`create_funnel\`, \`update_funnel\`,
   \`delete_funnel\`. Stage and template tools take an optional \`funnelId\`.
-- Leads: \`list_leads\` (funnel, stage, form, spam, date filters and a full-text
-  \`search\`), \`get_lead\` (record, attachments and whole timeline),
-  \`create_lead\`, \`update_lead\` (contact and \`details\`),
+- Leads: \`list_leads\` (funnel, stage, form, spam, date and typed field
+  filters and a full-text \`search\`), \`get_lead\` (record, attachments and
+  whole timeline), \`create_lead\`, \`update_lead\` (contact, \`details\`
+  and \`fieldValues\`),
   \`move_lead_stage\`, \`add_lead_note\`, \`delete_lead\` (permanent, no
   undo)
 - Attachments: \`add_lead_attachment\`, \`get_lead_attachment\`,
   \`remove_lead_attachment\`
+- Fields: \`list_fields\`, \`create_field\`, \`update_field\`,
+  \`reorder_fields\`, \`delete_field\`, \`fill_field_from_intake\`
 - Funnel: \`list_stages\`, \`create_stage\`, \`update_stage\`,
   \`reorder_stages\`, \`delete_stage\`
 - Email: \`list_email_templates\`, \`get_email_template\`,
@@ -131,6 +137,17 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   DELETE /funnels/{id} — intake flows, each with its forms' intake URLs and its
   \`fromName\`, \`replyTo\` and \`notifyRecipients\` overrides (empty inherits).
   A funnel holding leads will not delete, and neither will the last one left.
+- GET /funnels/{id}/fields, POST /funnels/{id}/fields, PATCH and DELETE
+  /funnels/{id}/fields/{fieldId}, POST /funnels/{id}/fields/reorder — a funnel's
+  typed fields: \`{"key", "label", "type", "options", "intakeKeys"}\`. \`type\` is
+  \`text\`, \`number\`, \`date\` (YYYY-MM-DD), \`boolean\`, \`select\` or
+  \`multi_select\`; \`key\` and \`type\` never change. \`options\` (choices
+  only) are \`{"value", "label"}\` or a bare string. \`intakeKeys\` are the form
+  keys that fill the field when a lead arrives, the first one answered winning.
+  Deleting a field keeps the values already on leads.
+- POST /funnels/{id}/fields/{fieldId}/fill — fills the field from intake
+  answers on the funnel's leads that have no value for it; answers
+  \`{"filled", "issues"}\`.
 - GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&sort=&order=&limit=&offset=\`.
   Newest first, with a total. \`limit\` defaults to 50, maximum 200. \`spam\`
   defaults to false, so the quarantine is opt-in. \`inStageOver\` and
@@ -138,16 +155,25 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   as over. \`sort\` is \`created\` (default), \`stageEntered\` or
   \`lastContact\`, \`order\` is \`desc\` (default) or \`asc\`; leads never
   contacted sort last either way. Each lead carries \`stageEnteredAt\` and
-  \`lastContactAt\` (null until a contact note is logged). A filter that does
+  \`lastContactAt\` (null until a contact note is logged). Typed fields filter
+  as \`f.<key>=value\` (a multi-select: holds that choice), \`f.<key>.gte=\` and
+  \`f.<key>.lte=\` (numbers and dates), \`f.<key>.in=a,b\` (choices) and
+  \`f.<key>.empty=true|false\`; \`fieldIssues=true\` keeps leads with an answer
+  that did not fit; \`sort=field:<key>\` sorts by one, empties last. Field
+  filters act on one funnel, \`funnel\` or the default; a key it does not
+  define is a 400 \`unknown_field\` naming the key. A filter that does
   not parse is a 400, never a filter silently dropped.
 - POST /leads — files a lead by hand: \`name\`, \`email\`, \`phone\`, \`source\`,
-  \`funnelId\`, \`stageId\`, \`fields\`. At least one of email or phone. Sends no email.
+  \`funnelId\`, \`stageId\`, \`fields\`, \`fieldValues\`. At least one of email
+  or phone. \`fields\` fill typed fields as intake does. Sends no email.
 - GET /leads/{id} — the lead, its attachments and its whole timeline, oldest first.
 - GET /leads/{id}/events — the timeline alone, newest first and paged:
   \`?types=note_added,stage_changed&limit=&offset=\`, with a total.
-- PATCH /leads/{id} — \`name\`, \`email\`, \`phone\`, \`details\`. Null clears a
-  field; the lead must still have an email or a phone afterwards. \`details\`
-  merges by key, null removing one. The submitted \`fields\` are the record of
+- PATCH /leads/{id} — \`name\`, \`email\`, \`phone\`, \`details\`,
+  \`fieldValues\`. Null clears a field; the lead must still have an email or a
+  phone afterwards. \`details\` and \`fieldValues\` merge by key, null removing
+  one; a value that does not fit its field is a 422 \`invalid_field_value\`
+  naming the key. The submitted \`fields\` are the record of
   what the lead sent and are not editable.
 - DELETE /leads/{id} — erases the lead with its timeline, details and files.
   204, or 404 if there is no such lead. Permanent: there is no undo, and

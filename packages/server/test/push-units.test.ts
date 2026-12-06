@@ -166,6 +166,8 @@ describe('buildLeadNotification', () => {
     isSpam: false,
     fields: {},
     details: {},
+    fieldValues: {},
+    fieldIssues: [],
     stageEnteredAt: '2026-08-05T00:00:00.000Z',
     lastContactAt: null,
     createdAt: '2026-08-05T00:00:00.000Z',

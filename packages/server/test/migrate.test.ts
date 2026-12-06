@@ -339,3 +339,35 @@ describe('stage timers (ADR-0014)', () => {
     ])
   })
 })
+
+describe('typed fields (ADR-0014)', () => {
+  const migration = journal.entries.find((entry) => entry.tag.endsWith('_typed_fields'))!
+
+  it('adds the lead columns in place, never rebuilding leads', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, `${migration.tag}.sql`), 'utf8')
+    expect(sql).not.toMatch(/DROP TABLE `leads`|CREATE TABLE `leads`|RENAME/i)
+  })
+
+  it('keeps existing leads searchable, with empty values and no issues', () => {
+    const dataDir = tempDir('philo-fields-')
+    const sqlite = new Database(join(dataDir, DB_FILENAME))
+    sqlite.pragma('foreign_keys = ON')
+    migrate(drizzle(sqlite), { migrationsFolder: partialMigrationsDir(migration.idx) })
+    const pipelineId = sqlite.prepare("INSERT INTO pipelines (name, created_at) VALUES ('Default', 0)").run().lastInsertRowid
+    const stage = sqlite.prepare("INSERT INTO stages (pipeline_id, name, position) VALUES (?, 'New', 0)").run(pipelineId).lastInsertRowid
+    sqlite
+      .prepare(
+        "INSERT INTO leads (name, email, current_stage_id, fields, details, is_spam, created_at, updated_at) VALUES ('Quincy Old', 'q@example.com', ?, '{\"answer\":\"zebra\"}', '{}', 0, 0, 0)",
+      )
+      .run(stage)
+    sqlite.close()
+
+    const db = openTracked(dataDir)
+    const [lead] = db.select({ values: leads.fieldValues, issues: leads.fieldIssues }).from(leads).all()
+    expect(lead).toEqual({ values: '{}', issues: '[]' })
+    const hits = db.$client.prepare("SELECT rowid FROM leads_fts WHERE leads_fts MATCH 'zebra'").all()
+    expect(hits).toHaveLength(1)
+    // A malformed write is refused by the column's own CHECK.
+    expect(() => db.$client.prepare("UPDATE leads SET field_values = 'nope'").run()).toThrow(/CHECK/)
+  })
+})

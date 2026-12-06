@@ -1648,6 +1648,32 @@ main {
   flex-wrap: wrap;
 }
 
+/* A funnel's typed field definitions — ADR-0014. */
+.fielddef-list {
+  list-style: none;
+  margin: 0 0 0.875rem;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.fielddef-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fielddef-title {
+  margin: 0 0 0.2rem;
+}
+
+/* An intake answer that did not fit its field: worth a second look, not an error. */
+.field-issue {
+  color: var(--warn);
+}
+
 fieldset.field {
   border: 0;
   margin: 0;

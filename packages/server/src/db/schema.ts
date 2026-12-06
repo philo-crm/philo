@@ -60,6 +60,34 @@ export const stages = sqliteTable(
   (table) => [index('stages_pipeline_position_idx').on(table.pipelineId, table.position)],
 )
 
+/**
+ * A typed field a funnel defines — ADR-0014. `key` and `type` are fixed once
+ * created; label, options, intake keys and position can change. Values live on
+ * the lead, in `leads.field_values`, keyed by `key`.
+ */
+export const funnelFields = sqliteTable(
+  'funnel_fields',
+  {
+    id: id(),
+    pipelineId: integer('pipeline_id')
+      .notNull()
+      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    label: text('label').notNull(),
+    type: text('type', { enum: ['text', 'number', 'date', 'boolean', 'select', 'multi_select'] }).notNull(),
+    /** JSON array of `{ value, label }`; empty for every type but the two selects. */
+    options: text('options').notNull().default('[]'),
+    /** JSON array of the intake form keys that fill this field. */
+    intakeKeys: text('intake_keys').notNull().default('[]'),
+    position: integer('position').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex('funnel_fields_pipeline_key_idx').on(table.pipelineId, table.key),
+    index('funnel_fields_pipeline_position_idx').on(table.pipelineId, table.position),
+  ],
+)
+
 export const intakeForms = sqliteTable('intake_forms', {
   id: id(),
   name: text('name').notNull(),
@@ -109,6 +137,16 @@ export const leads = sqliteTable(
      * email, only a note logged as a contact moves it, and never backwards.
      */
     lastContactAt: timestamp('last_contact_at'),
+    /**
+     * Typed values for the fields the lead's funnel defines, keyed by field key
+     * — ADR-0014. The service checks types; the database only that it is JSON.
+     * Its `json_valid` CHECK is on the column itself, written by hand in
+     * 0016_typed_fields.sql: as a table-level check here, drizzle-kit would
+     * rebuild `leads` to add it, dropping the FTS triggers.
+     */
+    fieldValues: text('field_values').notNull().default('{}'),
+    /** JSON array of field keys whose intake answer did not fit the field's type. No values. */
+    fieldIssues: text('field_issues').notNull().default('[]'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -146,6 +184,7 @@ export const leadEvents = sqliteTable(
         'details_changed',
         'attachment_added',
         'attachment_removed',
+        'fields_changed',
       ],
     }).notNull(),
     payload: text('payload').notNull().default('{}'),

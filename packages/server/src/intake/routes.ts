@@ -6,6 +6,7 @@ import type { Db } from '../db/index.ts'
 import type { ChangeFeed } from '../events/feed.ts'
 import { intakeForms, leadEvents, leads, stages } from '../db/schema.ts'
 import { defaultFunnelId } from '../funnels/service.ts'
+import { fieldsOf, intakeFieldValues } from '../fields/service.ts'
 import { notifyLeadCreated, type CreatedLead, type LeadCreatedHook } from '../notify.ts'
 import { DedupeWindow } from './dedupe.ts'
 import { TokenBucket, type TokenBucketOptions } from './rate-limit.ts'
@@ -221,6 +222,11 @@ function createLead(db: Db, form: IntakeForm, submission: Submission): CreatedLe
       .all()
     if (stage === undefined) return undefined
 
+    // Answers the form maps onto the funnel's typed fields are copied there,
+    // coerced; one that does not fit is flagged, never refused — ADR-0014.
+    // `fields` keeps every answer as sent.
+    const typed = intakeFieldValues(fieldsOf(tx, funnelId), submission.fields)
+
     // One instant for both, so a new lead's time in stage is exactly its age — ADR-0014.
     const now = new Date()
     const [lead] = tx
@@ -233,6 +239,8 @@ function createLead(db: Db, form: IntakeForm, submission: Submission): CreatedLe
         formId: form.id,
         currentStageId: stage.id,
         fields: JSON.stringify(submission.fields),
+        fieldValues: JSON.stringify(typed.values),
+        fieldIssues: JSON.stringify(typed.issues),
         isSpam: submission.isSpam,
         createdAt: now,
         stageEnteredAt: now,

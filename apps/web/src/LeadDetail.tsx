@@ -4,6 +4,7 @@ import {
   apiErrorMessage,
   deleteLead,
   downloadAttachment,
+  fetchFields,
   fetchLead,
   fetchPeople,
   fetchStages,
@@ -11,6 +12,7 @@ import {
   promoteLead,
   removeAttachment,
   updateLeadDetails,
+  updateLeadFieldValues,
   uploadAttachment,
   CONTACT_KINDS,
   MAX_ATTACHMENT_BYTES,
@@ -32,6 +34,7 @@ import {
   leadTitle,
 } from './format.ts'
 import { useFunnels } from './FunnelPicker.tsx'
+import { LeadFieldsPanel } from './LeadFields.tsx'
 import { Link, navigate } from './router.tsx'
 import { useLiveChanges } from './live.ts'
 import { useResource, useSessionGuard } from './useResource.ts'
@@ -90,6 +93,11 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
     [funnelId],
   )
   const stages = useResource(loadStages)
+  const loadFields = useCallback(
+    (signal: AbortSignal) => (funnelId === undefined ? Promise.resolve(undefined) : fetchFields(funnelId, signal)),
+    [funnelId],
+  )
+  const fieldDefinitions = useResource(loadFields)
   const funnels = useFunnels()
   const people = usePeopleNames()
   const [deletedElsewhere, setDeletedElsewhere] = useState(false)
@@ -103,12 +111,13 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
     if (events.some((event) => event.type === 'funnel.changed' || event.type === 'lead.stage_changed')) {
       stages.refresh()
       funnels.refresh()
+      fieldDefinitions.refresh()
     }
   })
 
   // A 401 anywhere wins over an earlier non-401, so a blip on the funnel
   // request cannot leave the reader stranded on an authenticated screen.
-  const error = firstFailure(lead.error, stages.error, funnels.error, actionError)
+  const error = firstFailure(lead.error, stages.error, funnels.error, fieldDefinitions.error, actionError)
   useSessionGuard(error, onSessionExpired)
 
   /** Every mutation answers with the whole lead, so the screen updates from the response. */
@@ -305,6 +314,14 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
           )}
         </div>
       </div>
+
+      <LeadFieldsPanel
+        fields={fieldDefinitions.data}
+        values={record.fieldValues}
+        issues={record.fieldIssues}
+        busy={busy}
+        onSave={(fieldValues) => run(() => updateLeadFieldValues(leadId, fieldValues))}
+      />
 
       <div className="panels">
         <DetailsPanel

@@ -8,6 +8,7 @@ import * as attachments from '../src/leads/attachments.ts'
 import * as leads from '../src/leads/service.ts'
 import * as stages from '../src/stages/service.ts'
 import * as feed from '../src/events/feed.ts'
+import * as fields from '../src/fields/service.ts'
 import * as webhooks from '../src/webhooks/service.ts'
 import * as intake from '../src/intake/payload.ts'
 import * as people from '../src/users/routes.ts'
@@ -31,6 +32,15 @@ describe('limits mirror the server', () => {
       MAX_TIMER_HOURS: sdk.MAX_TIMER_HOURS,
       LEAD_EVENT_TYPES: sdk.LEAD_EVENT_TYPES,
       LEAD_SORTS: sdk.LEAD_SORTS,
+      MAX_FIELD_VALUES_BYTES: sdk.MAX_FIELD_VALUES_BYTES,
+      FIELD_TYPES: sdk.FIELD_TYPES,
+      MAX_FIELDS: sdk.MAX_FIELDS,
+      MAX_SELECT_OPTIONS: sdk.MAX_SELECT_OPTIONS,
+      MAX_OPTION_LENGTH: sdk.MAX_OPTION_LENGTH,
+      MAX_FIELD_TEXT_LENGTH: sdk.MAX_FIELD_TEXT_LENGTH,
+      MAX_INTAKE_KEYS: sdk.MAX_INTAKE_KEYS,
+      MAX_INTAKE_KEY_LENGTH: sdk.MAX_INTAKE_KEY_LENGTH,
+      FIELD_KEY_PATTERN: sdk.FIELD_KEY_PATTERN.source,
       MAX_ATTACHMENT_BYTES: sdk.MAX_ATTACHMENT_BYTES,
       MAX_ATTACHMENT_FILENAME_LENGTH: sdk.MAX_ATTACHMENT_FILENAME_LENGTH,
       MAX_STAGE_NAME_LENGTH: sdk.MAX_STAGE_NAME_LENGTH,
@@ -63,6 +73,15 @@ describe('limits mirror the server', () => {
       MAX_TIMER_HOURS: leads.MAX_TIMER_HOURS,
       LEAD_EVENT_TYPES: leads.LEAD_EVENT_TYPES,
       LEAD_SORTS: leads.LEAD_SORTS,
+      MAX_FIELD_VALUES_BYTES: leads.MAX_FIELD_VALUES_BYTES,
+      FIELD_TYPES: fields.FIELD_TYPES,
+      MAX_FIELDS: fields.MAX_FIELDS,
+      MAX_SELECT_OPTIONS: fields.MAX_SELECT_OPTIONS,
+      MAX_OPTION_LENGTH: fields.MAX_OPTION_LENGTH,
+      MAX_FIELD_TEXT_LENGTH: fields.MAX_FIELD_TEXT_LENGTH,
+      MAX_INTAKE_KEYS: fields.MAX_INTAKE_KEYS,
+      MAX_INTAKE_KEY_LENGTH: fields.MAX_INTAKE_KEY_LENGTH,
+      FIELD_KEY_PATTERN: fields.FIELD_KEY_PATTERN.source,
       MAX_ATTACHMENT_BYTES: attachments.MAX_ATTACHMENT_BYTES,
       MAX_ATTACHMENT_FILENAME_LENGTH: attachments.MAX_ATTACHMENT_FILENAME_LENGTH,
       MAX_STAGE_NAME_LENGTH: stages.MAX_STAGE_NAME_LENGTH,

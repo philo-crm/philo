@@ -127,6 +127,53 @@ describe('PhiloClient', () => {
     ])
   })
 
+  it('sends typed-field filters, the issue filter and a field sort — ADR-0014', async () => {
+    const { calls, fetch } = recorder(() => json({ leads: [], total: 0, limit: 50, offset: 0 }))
+    await new PhiloClient({ fetch }).leads.list({
+      funnelId: 2,
+      fields: [
+        { key: 'cdl_class', equals: 'A' },
+        { key: 'years', gte: 2 },
+        { key: 'start', lte: '2027-01-01' },
+        { key: 'endorsements', in: ['hazmat', 'tanker'] },
+        { key: 'notes', empty: true },
+      ],
+      fieldIssues: true,
+      sortField: 'years',
+      sort: 'created',
+    })
+    const url = new URL(calls[0]!.url, 'http://x')
+    expect([...url.searchParams]).toEqual([
+      ['funnel', '2'],
+      ['f.cdl_class', 'A'],
+      ['f.years.gte', '2'],
+      ['f.start.lte', '2027-01-01'],
+      ['f.endorsements.in', 'hazmat,tanker'],
+      ['f.notes.empty', 'true'],
+      ['fieldIssues', 'true'],
+      ['sort', 'field:years'],
+    ])
+  })
+
+  it('manages a funnel\'s fields', async () => {
+    const { calls, fetch } = recorder(() => json({ field: { id: 9 }, fields: [], filled: 1, issues: 0 }))
+    const fields = new PhiloClient({ fetch }).funnels.fields
+    await fields.list(2)
+    await fields.create(2, { key: 'cdl_class', label: 'CDL class', type: 'select', options: ['A', 'B'] })
+    await fields.update(2, 9, { label: 'Licence class' })
+    await fields.reorder(2, [9])
+    await fields.delete(2, 9)
+    await expect(fields.fillFromIntake(2, 9)).resolves.toMatchObject({ filled: 1, issues: 0 })
+    expect(calls.map((call) => `${call.init?.method ?? 'GET'} ${call.url}`)).toEqual([
+      'GET /api/v1/funnels/2/fields',
+      'POST /api/v1/funnels/2/fields',
+      'PATCH /api/v1/funnels/2/fields/9',
+      'POST /api/v1/funnels/2/fields/reorder',
+      'DELETE /api/v1/funnels/2/fields/9',
+      'POST /api/v1/funnels/2/fields/9/fill',
+    ])
+  })
+
   it('throws ApiError with the code, detail and retry hint the server sent', async () => {
     const { fetch } = recorder(() => json({ error: 'send_failed', detail: '535 nope', retryAfterSeconds: 4 }, 502))
     const failure = await new PhiloClient({ fetch }).emailSettings.sendTest('a@example.com').catch((e) => e)

@@ -174,10 +174,10 @@ export function describeEvent(event: LeadEventRecord): EventSummary {
       body: undefined,
     }
   }
-  if (event.type === 'details_changed') {
+  if (event.type === 'details_changed' || event.type === 'fields_changed') {
     const keys = Array.isArray(payload['keys']) ? payload['keys'].filter((key) => typeof key === 'string') : []
     return {
-      label: 'Details updated',
+      label: event.type === 'fields_changed' ? 'Fields updated' : 'Details updated',
       detail: keys.length === 0 ? undefined : keys.map(humanizeKey).join(', '),
       body: undefined,
     }

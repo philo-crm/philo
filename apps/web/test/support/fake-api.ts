@@ -5,6 +5,9 @@ import type {
   ChangeEvent,
   EmailSettings,
   EmailTemplate,
+  FieldDefinition,
+  FieldOption,
+  FieldType,
   FunnelRecord,
   LeadDetail,
   LeadEventRecord,
@@ -52,6 +55,8 @@ export interface FakeApi {
   funnels: FunnelRecord[]
   /** Templates of every funnel but the default, whose are `emailTemplates`. */
   funnelTemplates: Record<number, EmailTemplate[]>
+  /** Typed field definitions of every funnel — ADR-0014. */
+  fields: FieldDefinition[]
   /** Flip to make every authenticated call answer 401, as an expired session does. */
   expired: boolean
   /** Set to a pending promise to hold every answer until it resolves. */
@@ -228,6 +233,8 @@ export function makeLead(overrides: Partial<LeadDetail> & { id: number }): LeadD
     isSpam: false,
     fields: {},
     details: {},
+    fieldValues: {},
+    fieldIssues: [],
     attachments: [],
     stageEnteredAt: '2026-07-01T12:00:00.000Z',
     lastContactAt: null,
@@ -405,6 +412,90 @@ function funnelsWithCounts(api: FakeApi): FunnelRecord[] {
       leadCount: api.leads.filter((lead) => lead.funnelId === funnel.id).length,
     }))
     .toSorted((a, b) => a.id - b.id)
+}
+
+/** Options as the server takes them: a bare string is both value and label. */
+function toOptions(raw: unknown): FieldOption[] {
+  return Array.isArray(raw)
+    ? raw.map((option: unknown) => (typeof option === 'string' ? { value: option, label: option } : (option as FieldOption)))
+    : []
+}
+
+/** A funnel's typed fields, with the server's key and limit refusals — ADR-0014. */
+function handleFields(api: FakeApi, method: string, path: string, body: unknown): Response | undefined {
+  const match = /^\/api\/v1\/funnels\/(\d+)\/fields(?:\/(reorder|\d+))?(\/fill)?$/.exec(path)
+  if (match === null) return undefined
+  const funnelId = Number(match[1])
+  if (!api.funnels.some((funnel) => funnel.id === funnelId)) return jsonResponse(404, { error: 'funnel_not_found' })
+  const payload = (body ?? {}) as Record<string, unknown>
+  const ofFunnel = () =>
+    api.fields.filter((field) => field.funnelId === funnelId).toSorted((a, b) => a.position - b.position)
+
+  if (match[2] === undefined) {
+    if (method === 'GET') return jsonResponse(200, { fields: ofFunnel() })
+    if (method !== 'POST') return undefined
+    const key = payload['key']
+    if (typeof key !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(key)) return jsonResponse(400, { error: 'invalid_key' })
+    if (ofFunnel().some((field) => field.key === key)) return jsonResponse(409, { error: 'key_taken' })
+    const label = typeof payload['label'] === 'string' ? payload['label'].trim() : ''
+    if (label === '') return jsonResponse(400, { error: 'invalid_label' })
+    const id = api.fields.reduce((next, field) => Math.max(next, field.id + 1), 1)
+    const field: FieldDefinition = {
+      id,
+      funnelId,
+      key,
+      label,
+      type: payload['type'] as FieldType,
+      options: toOptions(payload['options']),
+      intakeKeys: (payload['intakeKeys'] as string[] | undefined) ?? [],
+      position: ofFunnel().length,
+      createdAt: new Date().toISOString(),
+    }
+    api.fields.push(field)
+    return jsonResponse(201, { field })
+  }
+  if (match[2] === 'reorder' && method === 'POST') {
+    const ids = payload['fieldIds'] as number[]
+    for (const [position, id] of ids.entries()) {
+      const field = api.fields.find((row) => row.id === id)
+      if (field !== undefined) field.position = position
+    }
+    return jsonResponse(200, { fields: ofFunnel() })
+  }
+  const field = ofFunnel().find((row) => row.id === Number(match[2]))
+  if (field === undefined) return jsonResponse(404, { error: 'field_not_found' })
+  if (match[3] === '/fill' && method === 'POST') {
+    let filled = 0
+    let issues = 0
+    for (const lead of api.leads.filter((row) => row.funnelId === funnelId)) {
+      if (lead.fieldValues[field.key] !== undefined) continue
+      const answer = field.intakeKeys.map((key) => lead.fields[key]).find((value) => value !== undefined && value !== '')
+      if (answer === undefined) continue
+      if (field.type === 'number' && !Number.isFinite(Number(answer))) {
+        issues += 1
+        continue
+      }
+      lead.fieldValues = { ...lead.fieldValues, [field.key]: field.type === 'number' ? Number(answer) : answer }
+      filled += 1
+    }
+    return jsonResponse(200, { filled, issues })
+  }
+  if (match[3] !== undefined) return undefined
+  if (method === 'PATCH') {
+    if (payload['key'] !== undefined && payload['key'] !== field.key) return jsonResponse(400, { error: 'field_fixed' })
+    if (typeof payload['label'] === 'string') field.label = payload['label'].trim()
+    if (payload['options'] !== undefined) field.options = toOptions(payload['options'])
+    if (Array.isArray(payload['intakeKeys'])) field.intakeKeys = payload['intakeKeys'] as string[]
+    return jsonResponse(200, { field })
+  }
+  if (method === 'DELETE') {
+    api.fields = api.fields.filter((row) => row.id !== field.id)
+    for (const lead of api.leads) {
+      if (lead.funnelId === funnelId) lead.fieldIssues = lead.fieldIssues.filter((key) => key !== field.key)
+    }
+    return jsonResponse(200, { fields: ofFunnel() })
+  }
+  return undefined
 }
 
 /** Funnels with the server's refusals — ADR-0009. */
@@ -1126,6 +1217,8 @@ function handle(
   if (pushAnswer !== undefined) return pushAnswer
   const keyAnswer = handleApiKeys(api, method, path, body)
   if (keyAnswer !== undefined) return keyAnswer
+  const fieldAnswer = handleFields(api, method, path, body)
+  if (fieldAnswer !== undefined) return fieldAnswer
   const funnelAnswer = handleFunnels(api, method, path, body)
   if (funnelAnswer !== undefined) return funnelAnswer
   const stageAnswer = handleStages(api, method, path, query, body)
@@ -1161,6 +1254,24 @@ function handle(
     lead.details = Object.fromEntries(details)
     const keys = Object.keys(patch).toSorted()
     if (keys.length > 0) pushEvent(lead, { type: 'details_changed', payload: { keys }, actor: `user:${TEST_USER.id}` })
+    const valuePatch = (payload['fieldValues'] ?? {}) as Record<string, unknown>
+    const defined = api.fields.filter((field) => field.funnelId === lead.funnelId)
+    for (const [key, value] of Object.entries(valuePatch)) {
+      if (value !== null && !defined.some((field) => field.key === key)) {
+        return jsonResponse(422, { error: 'invalid_field_value', key })
+      }
+    }
+    const values = new Map(Object.entries(lead.fieldValues))
+    for (const [key, value] of Object.entries(valuePatch)) {
+      if (value === null) values.delete(key)
+      else values.set(key, value)
+    }
+    lead.fieldValues = Object.fromEntries(values)
+    const valueKeys = Object.keys(valuePatch).toSorted()
+    lead.fieldIssues = lead.fieldIssues.filter((key) => !valueKeys.includes(key))
+    if (valueKeys.length > 0) {
+      pushEvent(lead, { type: 'fields_changed', payload: { keys: valueKeys }, actor: `user:${TEST_USER.id}` })
+    }
     return jsonResponse(200, { lead })
   }
   if (method === 'POST' && action === '/notes') {
@@ -1295,6 +1406,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     leads: [],
     funnels: TEST_FUNNELS,
     funnelTemplates: {},
+    fields: [],
     expired: false,
     hold: undefined,
     offline: undefined,
@@ -1325,6 +1437,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
   api.stages = structuredClone(api.stages)
   api.funnels = structuredClone(api.funnels)
   api.funnelTemplates = structuredClone(api.funnelTemplates)
+  api.fields = structuredClone(api.fields)
   api.emailSettings = structuredClone(api.emailSettings)
   api.emailTemplates = structuredClone(api.emailTemplates)
   api.apiKeys = structuredClone(api.apiKeys)

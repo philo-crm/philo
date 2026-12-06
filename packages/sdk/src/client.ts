@@ -22,6 +22,10 @@ import type {
   LeadDetail,
   LeadEventPage,
   LeadEventQuery,
+  FieldDefinition,
+  FieldFillResult,
+  FieldPatch,
+  NewField,
   NewNote,
   LeadPatch,
   LiveNotification,
@@ -66,7 +70,16 @@ function leadQueryString(query: LeadQuery): string {
   if (query.createdBefore !== undefined) params.set('createdBefore', dateParam(query.createdBefore))
   if (query.inStageOver !== undefined) params.set('inStageOver', String(query.inStageOver))
   if (query.noContactOver !== undefined) params.set('noContactOver', String(query.noContactOver))
-  if (query.sort !== undefined) params.set('sort', query.sort)
+  for (const filter of query.fields ?? []) {
+    if ('equals' in filter) params.set(`f.${filter.key}`, String(filter.equals))
+    else if ('gte' in filter) params.set(`f.${filter.key}.gte`, String(filter.gte))
+    else if ('lte' in filter) params.set(`f.${filter.key}.lte`, String(filter.lte))
+    else if ('in' in filter) params.set(`f.${filter.key}.in`, filter.in.join(','))
+    else params.set(`f.${filter.key}.empty`, String(filter.empty))
+  }
+  if (query.fieldIssues !== undefined) params.set('fieldIssues', String(query.fieldIssues))
+  if (query.sortField !== undefined) params.set('sort', `field:${query.sortField}`)
+  else if (query.sort !== undefined) params.set('sort', query.sort)
   if (query.order !== undefined) params.set('order', query.order)
   if (query.limit !== undefined) params.set('limit', String(query.limit))
   if (query.offset !== undefined) params.set('offset', String(query.offset))
@@ -226,6 +239,56 @@ export class PhiloClient {
     delete: async (id: number): Promise<FunnelRecord[]> => {
       const body = await this.#http.request<{ funnels: FunnelRecord[] }>('DELETE', `${API}/funnels/${id}`)
       return body.funnels
+    },
+
+    /** A funnel's typed fields — ADR-0014. Reading is open to everyone; the rest needs an admin. */
+    fields: {
+      list: async (funnelId: number, signal?: AbortSignal): Promise<FieldDefinition[]> => {
+        const body = await this.#http.request<{ fields: FieldDefinition[] }>(
+          'GET',
+          `${API}/funnels/${funnelId}/fields`,
+          undefined,
+          signal,
+        )
+        return body.fields
+      },
+
+      create: async (funnelId: number, field: NewField): Promise<FieldDefinition> => {
+        const body = await this.#http.request<{ field: FieldDefinition }>('POST', `${API}/funnels/${funnelId}/fields`, field)
+        return body.field
+      },
+
+      update: async (funnelId: number, fieldId: number, patch: FieldPatch): Promise<FieldDefinition> => {
+        const body = await this.#http.request<{ field: FieldDefinition }>(
+          'PATCH',
+          `${API}/funnels/${funnelId}/fields/${fieldId}`,
+          patch,
+        )
+        return body.field
+      },
+
+      /** The definition only: values already on leads stay. Answers with the remaining fields. */
+      delete: async (funnelId: number, fieldId: number): Promise<FieldDefinition[]> => {
+        const body = await this.#http.request<{ fields: FieldDefinition[] }>(
+          'DELETE',
+          `${API}/funnels/${funnelId}/fields/${fieldId}`,
+        )
+        return body.fields
+      },
+
+      /** Every field of the funnel, in the new order. */
+      reorder: async (funnelId: number, fieldIds: number[]): Promise<FieldDefinition[]> => {
+        const body = await this.#http.request<{ fields: FieldDefinition[] }>(
+          'POST',
+          `${API}/funnels/${funnelId}/fields/reorder`,
+          { fieldIds },
+        )
+        return body.fields
+      },
+
+      /** Fills the field from intake answers on the funnel's leads that have no value for it. */
+      fillFromIntake: (funnelId: number, fieldId: number): Promise<FieldFillResult> =>
+        this.#http.request('POST', `${API}/funnels/${funnelId}/fields/${fieldId}/fill`),
     },
   }
 
