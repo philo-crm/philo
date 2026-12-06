@@ -1,10 +1,5 @@
-import {
-  planStageEmail,
-  previewStageEmail,
-  sendStageEmail,
-  type StageEmailDeps,
-  type StageEmailOutcome,
-} from '../email/stage.ts'
+import { planStageEmail, previewStageEmail, queueStageEmail, type StageEmailOutcome } from '../email/stage.ts'
+import { composeMessage, listMessages, sendMessage, type MessageDeps, type MessageError } from '../messages/service.ts'
 import { Hono, type Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { actorOf, type AuthEnv } from '../auth/middleware.ts'
@@ -68,8 +63,21 @@ export interface LeadRoutesDeps {
   attachmentQuota: AttachmentQuota
   /** One slot per upload body being buffered. app.ts refuses early when it is full. */
   attachmentUploads: ConcurrencyGate
-  /** How a stage email a person confirmed goes out — ADR-0019. */
-  stageEmail: StageEmailDeps
+  /** Where `{{lead_url}}` points when a stage email renders. */
+  appUrl: string
+  /** How a message to a lead goes out — ADR-0019. */
+  messages: MessageDeps
+}
+
+const MESSAGE_STATUS: Record<MessageError, ContentfulStatusCode> = {
+  not_found: 404,
+  invalid_subject: 400,
+  invalid_body: 400,
+  invalid_query: 400,
+  no_email: 422,
+  spam: 422,
+  // The request was fine; the instance is not set up to send.
+  not_configured: 409,
 }
 
 /**
@@ -482,7 +490,7 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     if (emailHash !== undefined && typeof emailHash !== 'string') return c.json({ error: 'invalid_request' }, 400)
     if (sendEmail === true && emailHash !== undefined && Number.isSafeInteger(body['stageId'])) {
       if (findLead(deps.db, id) === undefined) return fail(c, 'not_found')
-      const planned = planStageEmail(deps.db, deps.stageEmail.appUrl, id, body['stageId'] as number)
+      const planned = planStageEmail(deps.db, deps.appUrl, id, body['stageId'] as number)
       if (!planned.ok || planned.plan.hash !== emailHash) return c.json({ error: 'stage_email_changed' }, 409)
     }
     const before = findLead(deps.db, id)
@@ -500,13 +508,35 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     if (sendEmail !== true) stageEmail = { status: 'not_sent', reason: 'not_requested' }
     else if (!moved) stageEmail = { status: 'not_sent', reason: 'unchanged' }
     else {
-      const planned = planStageEmail(deps.db, deps.stageEmail.appUrl, id, result.value.stageId)
+      const planned = planStageEmail(deps.db, deps.appUrl, id, result.value.stageId)
       if (planned.ok) {
         stageEmail = { status: 'sending', to: planned.plan.to }
-        void sendStageEmail(deps.stageEmail, id, result.value.stageId, actorOf(c), planned.plan.hash)
+        const queued = queueStageEmail(deps.db, id, planned.plan, actorOf(c))
+        void sendMessage(deps.messages, queued.id)
       } else stageEmail = { status: 'not_sent', reason: planned.reason }
     }
     return c.json({ lead: result.value, stageEmail })
+  })
+
+  /** The lead's thread, newest first — ADR-0019. */
+  routes.get('/:id/messages', (c) => {
+    const id = parseId(c.req.param('id'))
+    if (id === undefined) return c.json({ error: 'invalid_request' }, 400)
+    const result = listMessages(deps.db, id, { limit: c.req.query('limit'), before: c.req.query('before') })
+    if (!result.ok) return c.json({ error: result.error }, MESSAGE_STATUS[result.error])
+    return c.json(result.value)
+  })
+
+  /** Writes to the lead: stored, then sent; the answer is the queued message. */
+  routes.post('/:id/messages', async (c) => {
+    const id = parseId(c.req.param('id'))
+    if (id === undefined) return c.json({ error: 'invalid_request' }, 400)
+    const body = await readJsonBody(c)
+    if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
+    const result = composeMessage(deps.db, id, { subject: body['subject'], body: body['body'] }, actorOf(c))
+    if (!result.ok) return c.json({ error: result.error }, MESSAGE_STATUS[result.error])
+    void sendMessage(deps.messages, result.value.id)
+    return c.json({ message: result.value }, 201)
   })
 
   /** What moving into a stage would offer to send this lead, for the mover to read first. */
@@ -515,7 +545,7 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     const stageId = parseId(c.req.param('stageId'))
     if (id === undefined || stageId === undefined) return c.json({ error: 'invalid_request' }, 400)
     if (findLead(deps.db, id) === undefined) return fail(c, 'not_found')
-    return c.json(previewStageEmail(deps.db, deps.stageEmail.appUrl, id, stageId))
+    return c.json(previewStageEmail(deps.db, deps.appUrl, id, stageId))
   })
 
   routes.post('/:id/notes', async (c) => {

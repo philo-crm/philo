@@ -113,8 +113,9 @@ no separate "notify this address" setting, because the accounts are the people
 who would read it. The acknowledgment goes to the lead's own address, and a lead
 that left only a phone number gets none.
 
-Every send is recorded as an `email_sent` event on the lead's timeline, so the
-lead detail screen is where you check whether something actually went out.
+Every send is recorded on the lead's timeline (`email_sent` for the arrival
+emails, `message_sent` for stage and written emails), so the lead detail
+screen is where you check whether something actually went out.
 
 ### Stage emails
 
@@ -131,8 +132,22 @@ moving a lead never sends it, and nor does a lead with no email address.
 
 A sent stage email carries the funnel's Reply-to, is recorded on the lead's
 timeline under the name of the person who sent it, and counts as contact: it
-moves the lead's last-contact time. It retries like the arrival emails, but
-its retries are not caught up after a restart.
+moves the lead's last-contact time. It shows in the lead's email thread and
+retries like a written email (below).
+
+### Writing to a lead
+
+On a lead, **Write an email** sends the lead a plain-text email: what you
+type is what goes, from the funnel's sender name with its Reply-to. Agents
+use `send_message`, and `get_lead_thread` reads what was sent. The lead's
+emails are listed under the box, newest first.
+
+Each email is saved before Philo tries to send it, so a mail server outage
+or a restart does not lose it: Philo keeps retrying with the same five
+attempts as below, from the saved copy, and marks it **Not sent** on the
+thread and the timeline if the last attempt fails. A sent email counts as
+contact. Replies still go to your Reply-to inbox for now; threading them
+onto the lead comes next.
 
 ### When the mail server is down
 

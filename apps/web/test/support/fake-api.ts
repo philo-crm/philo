@@ -12,6 +12,7 @@ import type {
   StageRule,
   EmailSettings,
   EmailTemplate,
+  LeadMessage,
   FieldDefinition,
   FieldOption,
   FieldType,
@@ -95,6 +96,8 @@ export interface FakeApi {
   templateEmailsSent: { trigger: string; subject: string; body: string }[]
   /** Every stage email a move asked for — ADR-0019. */
   stageEmailsSent: { leadId: number; stageId: number; to: string }[]
+  /** Rows in `lead_messages` — ADR-0019. Composed ones are stored as already sent. */
+  messages: LeadMessage[]
   /** Rows in `api_keys`, as the server would hold them — no secret among them. */
   apiKeys: ApiKeyRecord[]
   /**
@@ -1571,6 +1574,45 @@ function handle(
   const attachmentAnswer = handleAttachments(api, method, path, query, body)
   if (attachmentAnswer !== undefined) return attachmentAnswer
 
+  const thread = /^\/api\/v1\/leads\/(\d+)\/messages$/.exec(path)
+  if (thread !== null) {
+    const owner = api.leads.find((row) => row.id === Number(thread[1]))
+    if (owner === undefined) return jsonResponse(404, { error: 'not_found' })
+    if (method === 'GET') {
+      const messages = api.messages.filter((message) => message.leadId === owner.id).toReversed()
+      return jsonResponse(200, { messages, nextBefore: null })
+    }
+    if (method === 'POST') {
+      const payload = (body ?? {}) as Record<string, unknown>
+      const subject = typeof payload['subject'] === 'string' ? payload['subject'].trim() : ''
+      const text = typeof payload['body'] === 'string' ? payload['body'] : ''
+      if (subject === '') return jsonResponse(400, { error: 'invalid_subject' })
+      if (text.trim() === '') return jsonResponse(400, { error: 'invalid_body' })
+      if (owner.email === null) return jsonResponse(422, { error: 'no_email' })
+      const now = new Date().toISOString()
+      const message: LeadMessage = {
+        id: api.messages.length + 1,
+        leadId: owner.id,
+        direction: 'out',
+        status: 'sent',
+        kind: 'composed',
+        from: 'no-reply@example.com',
+        to: owner.email,
+        subject,
+        bodyText: text,
+        bodyHtml: null,
+        attempts: 1,
+        lastError: null,
+        actor: `user:${TEST_USER.id}`,
+        createdAt: now,
+        sentAt: now,
+      }
+      api.messages.push(message)
+      pushEvent(owner, { type: 'message_sent', payload: { messageId: message.id, direction: 'out', kind: 'composed' }, actor: message.actor })
+      return jsonResponse(201, { message: { ...message, status: 'queued', sentAt: null } })
+    }
+  }
+
   const offer = /^\/api\/v1\/leads\/(\d+)\/stage-email\/(\d+)$/.exec(path)
   if (method === 'GET' && offer !== null) {
     const offered = api.leads.find((row) => row.id === Number(offer[1]))
@@ -1813,6 +1855,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     emailTemplates: TEST_EMAIL_TEMPLATES,
     templateEmailsSent: [],
     stageEmailsSent: [],
+    messages: [],
     apiKeys: TEST_API_KEYS,
     apiKeySecrets: [],
     vapidPublicKey: TEST_VAPID_PUBLIC_KEY,

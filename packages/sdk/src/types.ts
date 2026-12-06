@@ -483,6 +483,33 @@ export interface StageEmailPreview {
   hash: string
 }
 
+/** An email to (or, from 5.3, from) a lead — ADR-0019. Mirrors packages/server/src/messages/service.ts. */
+export interface LeadMessage {
+  id: number
+  leadId: number
+  direction: 'out' | 'in'
+  /** `queued` until it goes; `failed` after the last attempt. */
+  status: 'queued' | 'sent' | 'failed'
+  kind: 'composed' | 'stage_email'
+  from: string
+  to: string
+  subject: string
+  bodyText: string
+  /** A stage email's rendered HTML; null for a composed message. Frame it like a template preview. */
+  bodyHtml: string | null
+  attempts: number
+  lastError: string | null
+  actor: string
+  createdAt: string
+  sentAt: string | null
+}
+
+export interface LeadMessagePage {
+  messages: LeadMessage[]
+  /** Pass as `before` for the next, older page; null when there is none. */
+  nextBefore: number | null
+}
+
 /** A move, and what became of the stage email it asked for. */
 export interface StageMove {
   lead: LeadDetail

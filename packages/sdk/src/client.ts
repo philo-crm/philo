@@ -53,6 +53,8 @@ import type {
   WebhookDelivery,
   WebhookPatch,
   WebhookRecord,
+  LeadMessage,
+  LeadMessagePage,
   StageEmailPreview,
   StageEmailSkip,
   StageMove,
@@ -188,6 +190,25 @@ export class PhiloClient {
      */
     move: (id: number, stageId: number, options: { sendEmail?: boolean; emailHash?: string } = {}): Promise<StageMove> =>
       this.#http.request('POST', `${API}/leads/${id}/stage`, { stageId, ...options }),
+
+    /** The lead's thread, newest first — ADR-0019. */
+    messages: (
+      id: number,
+      query: { limit?: number | undefined; before?: number | undefined } = {},
+      signal?: AbortSignal,
+    ): Promise<LeadMessagePage> => {
+      const params = new URLSearchParams()
+      if (query.limit !== undefined) params.set('limit', String(query.limit))
+      if (query.before !== undefined) params.set('before', String(query.before))
+      const qs = params.size === 0 ? '' : `?${params.toString()}`
+      return this.#http.request('GET', `${API}/leads/${id}/messages${qs}`, undefined, signal)
+    },
+
+    /** Writes to the lead in plain text. Answers with the message, queued; it is sent right after. */
+    sendMessage: async (id: number, message: { subject: string; body: string }): Promise<LeadMessage> => {
+      const answer = await this.#http.request<{ message: LeadMessage }>('POST', `${API}/leads/${id}/messages`, message)
+      return answer.message
+    },
 
     /** What moving into `stageId` would offer to send this lead, or null and why not. */
     stageEmail: (

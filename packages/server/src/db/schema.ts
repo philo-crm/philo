@@ -274,6 +274,8 @@ export const leadEvents = sqliteTable(
         'fields_changed',
         'checklist_updated',
         'next_step_changed',
+        'message_sent',
+        'message_failed',
       ],
     }).notNull(),
     payload: text('payload').notNull().default('{}'),
@@ -287,6 +289,42 @@ export const leadEvents = sqliteTable(
   (table) => [
     index('lead_events_lead_created_idx').on(table.leadId, table.createdAt),
     check('lead_events_payload_json', sql`json_valid(${table.payload})`),
+  ],
+)
+
+/**
+ * Every email to (and, from 5.3, from) a lead — ADR-0019. The timeline's
+ * `message_*` events carry only the id; the body lives here and goes with the
+ * lead. A queued row is the durable send queue: the sender retries from
+ * `next_attempt_at`, so a restart loses nothing.
+ */
+export const leadMessages = sqliteTable(
+  'lead_messages',
+  {
+    id: id(),
+    leadId: integer('lead_id').references(() => leads.id, { onDelete: 'cascade' }),
+    direction: text('direction', { enum: ['out', 'in'] }).notNull(),
+    status: text('status', { enum: ['queued', 'sent', 'failed'] }).notNull(),
+    kind: text('kind', { enum: ['composed', 'stage_email'] }).notNull(),
+    fromAddr: text('from_addr').notNull(),
+    toAddr: text('to_addr').notNull(),
+    subject: text('subject').notNull(),
+    bodyText: text('body_text').notNull(),
+    /** Outbound from a template only: the HTML the operator wrote, rendered. Never inbound HTML. */
+    bodyHtml: text('body_html'),
+    /** The RFC 5322 Message-ID Philo set, angle brackets included. */
+    messageId: text('message_id').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at'),
+    lastError: text('last_error'),
+    actor: text('actor').notNull(),
+    createdAt: createdAt(),
+    sentAt: timestamp('sent_at'),
+  },
+  (table) => [
+    index('lead_messages_lead_idx').on(table.leadId, table.id),
+    index('lead_messages_queue_idx').on(table.status, table.nextAttemptAt),
+    uniqueIndex('lead_messages_message_id_idx').on(table.messageId),
   ],
 )
 

@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto'
-import { and, eq, isNull, lt, or } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
-import { emailTemplates, leadEvents, leads, stages } from '../db/schema.ts'
+import { emailTemplates, stages } from '../db/schema.ts'
 import { readFunnelEmailSettings } from '../funnels/service.ts'
 import { findLead } from '../leads/service.ts'
 import { buildContext, renderBody, renderSubject } from './render.ts'
-import { maxAttempts, retryDelayMs, scheduleWithTimer, type RetryTuning, type ScheduleRetry } from './retry.ts'
-import { ackReplyTo } from './service.ts'
+import { queueMessage, textOfHtml, type MessageRecord } from '../messages/service.ts'
 import {
   isEmailConfigured,
   normalizeEmailAddress,
@@ -15,7 +14,6 @@ import {
   type EmailSettings,
 } from './settings.ts'
 import { stageTrigger } from './templates.ts'
-import { smtpSender, type EmailSenderFactory } from './transport.ts'
 
 /**
  * Stage emails — ADR-0019, roadmap 5.1. A funnel may keep one template per
@@ -59,17 +57,9 @@ function hashOf(to: string, subject: string, body: string): string {
   return createHash('sha256').update(`${to}\n${subject}\n${body}`).digest('hex').slice(0, 32)
 }
 
-interface StageEmailPlan extends StageEmailPreview {
+export interface StageEmailPlan extends StageEmailPreview {
   config: EmailSettings
   stageName: string
-}
-
-export interface StageEmailDeps {
-  db: Db
-  appUrl: string
-  createSender?: EmailSenderFactory | undefined
-  retry?: RetryTuning | undefined
-  scheduleRetry?: ScheduleRetry | undefined
 }
 
 /**
@@ -135,108 +125,19 @@ export function previewStageEmail(
 }
 
 /**
- * The send went out: on the timeline as the person who asked for it, and
- * `last_contact_at` moves, because a person reached the lead — ADR-0019. One
- * transaction, so the clock never moves without the event that explains it.
+ * Queues the confirmed email as a message — ADR-0019: what was rendered for
+ * the person is what is stored and sent, retried from the queue, and recorded
+ * as `message_sent` by them when it goes.
  */
-function recordSent(db: Db, leadId: number, stageId: number, subject: string, to: string, actor: string): void {
-  const sentAt = new Date()
-  db.transaction((tx) => {
-    tx.insert(leadEvents)
-      .values({
-        leadId,
-        type: 'email_sent',
-        payload: JSON.stringify({ template: stageTrigger(stageId), subject, to }),
-        actor,
-        createdAt: sentAt,
-      })
-      .run()
-    tx.update(leads)
-      .set({ lastContactAt: sentAt })
-      .where(and(eq(leads.id, leadId), or(isNull(leads.lastContactAt), lt(leads.lastContactAt, sentAt))))
-      .run()
+export function queueStageEmail(db: Db, leadId: number, plan: StageEmailPlan, actor: string): MessageRecord {
+  return queueMessage(db, {
+    leadId,
+    kind: 'stage_email',
+    from: plan.config.fromAddress,
+    to: plan.to,
+    subject: plan.subject,
+    bodyText: textOfHtml(plan.body),
+    bodyHtml: plan.body,
+    actor,
   })
-}
-
-/** Given up on, said once on the timeline — the same shape as the arrival emails' note. */
-function recordGaveUp(db: Db, leadId: number, stageId: number, stageName: string, attempts: number, error: unknown): void {
-  const reason = (error instanceof Error ? error.message : String(error)).trim().slice(0, 400) || 'no reason given'
-  db.insert(leadEvents)
-    .values({
-      leadId,
-      type: 'note_added',
-      payload: JSON.stringify({
-        note:
-          `Could not send the ${stageName} email after ${attempts} attempt${attempts === 1 ? '' : 's'}: ` +
-          `${reason}. Philo will not try this one again.`,
-        system: true,
-        emailFailed: stageTrigger(stageId),
-      }),
-      actor: 'system',
-    })
-    .run()
-}
-
-function logged(leadId: number, write: () => void): void {
-  try {
-    write()
-  } catch (error: unknown) {
-    console.error(`lead ${leadId}: could not record the stage email on the timeline`, error)
-  }
-}
-
-/**
- * Sends the stage's email and records it, retrying a failure on the same
- * schedule as the arrival emails. Re-rendered on every attempt, so a lead
- * erased in between is simply not sent to. The retries live in memory: a
- * restart in the middle drops the send, and the timeline shows no email.
- * Never throws.
- */
-export async function sendStageEmail(
-  deps: StageEmailDeps,
-  leadId: number,
-  stageId: number,
-  actor: string,
-  /** The email the mover confirmed. A retry that would send anything else gives up instead. */
-  confirmed: string,
-  attempt = 1,
-): Promise<void> {
-  let stageName = 'stage'
-  try {
-    const planned = planStageEmail(deps.db, deps.appUrl, leadId, stageId)
-    if (!planned.ok || planned.plan.hash !== confirmed) {
-      // The first attempt was planned a moment ago by the route, so this is a
-      // retry finding things changed: the template, the address, SMTP. Said on
-      // the timeline, because the mover was told it was sending. An erased
-      // lead has no timeline to say it on, and needs nothing.
-      if (findLead(deps.db, leadId) !== undefined) {
-        const why = planned.ok ? 'the email changed after it was confirmed' : `it can no longer be sent (${planned.reason})`
-        const [stage] = deps.db.select({ name: stages.name }).from(stages).where(eq(stages.id, stageId)).limit(1).all()
-        const tried = Math.max(attempt - 1, 1)
-        logged(leadId, () => recordGaveUp(deps.db, leadId, stageId, stage?.name ?? stageName, tried, new Error(why)))
-      }
-      return
-    }
-    const { plan } = planned
-    stageName = plan.stageName
-    const send = (deps.createSender ?? smtpSender)(plan.config)
-    const { accepted } = await send({
-      to: [plan.to],
-      subject: plan.subject,
-      html: plan.body,
-      replyTo: ackReplyTo(plan.config),
-    })
-    if (accepted.length === 0) throw new Error('no recipient was accepted')
-    logged(leadId, () => recordSent(deps.db, leadId, stageId, plan.subject, plan.to, actor))
-  } catch (error: unknown) {
-    console.error(`lead ${leadId}: stage email failed`, error)
-    const limit = maxAttempts(deps.retry)
-    if (attempt >= limit) {
-      logged(leadId, () => recordGaveUp(deps.db, leadId, stageId, stageName, limit, error))
-      return
-    }
-    ;(deps.scheduleRetry ?? scheduleWithTimer)(() => {
-      void sendStageEmail(deps, leadId, stageId, actor, confirmed, attempt + 1)
-    }, retryDelayMs(attempt, deps.retry))
-  }
 }

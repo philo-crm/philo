@@ -197,6 +197,13 @@ export function describeEvent(event: LeadEventRecord): EventSummary {
       body: undefined,
     }
   }
+  // ADR-0019: the timeline holds the message's id only; the Email panel has the words.
+  if (event.type === 'message_sent') {
+    return { label: payload['kind'] === 'stage_email' ? 'Stage email sent' : 'Email sent', detail: undefined, body: undefined }
+  }
+  if (event.type === 'message_failed') {
+    return { label: 'Email not sent', detail: 'Philo gave up after the last attempt', body: undefined }
+  }
   if (event.type === 'details_changed' || event.type === 'fields_changed') {
     const keys = Array.isArray(payload['keys']) ? payload['keys'].filter((key) => typeof key === 'string') : []
     return {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { LeadDetail } from '../src/LeadDetail.tsx'
 import { installFakeApi, makeLead, TEST_EMAIL_TEMPLATES, TEST_USER } from './support/fake-api.ts'
@@ -202,6 +202,23 @@ describe('LeadDetail', () => {
       expect(api.stageEmailsSent).toEqual([])
       expect((screen.getByLabelText('Stage') as HTMLSelectElement).value).toBe('1')
     })
+  })
+
+  it('writes the lead an email and shows it in the thread (ADR-0019)', async () => {
+    const api = installFakeApi({ leads: [applicant()] })
+    renderDetail()
+    const form = await screen.findByRole('form', { name: 'Write an email' })
+    const send = within(form).getByRole('button', { name: 'Send email' }) as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+
+    fireEvent.change(within(form).getByLabelText('Subject'), { target: { value: 'Your interview' } })
+    fireEvent.change(within(form).getByLabelText('Message'), { target: { value: 'Tuesday at 10?' } })
+    fireEvent.click(send)
+
+    expect(await screen.findByText('Your interview')).toBeDefined()
+    expect(api.messages).toHaveLength(1)
+    expect(api.messages[0]).toMatchObject({ to: 'lead5@example.com', subject: 'Your interview', bodyText: 'Tuesday at 10?' })
+    expect((within(form).getByLabelText('Subject') as HTMLInputElement).value).toBe('')
   })
 
   it('promotes a quarantined lead and drops the spam banner', async () => {

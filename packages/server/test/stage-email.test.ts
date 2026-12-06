@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asc, eq } from 'drizzle-orm'
-import { emailTemplates, leadEvents, leads, stageRules, stages } from '../src/db/schema.ts'
+import { emailTemplates, leadEvents, leadMessages, leads, stageRules, stages } from '../src/db/schema.ts'
+import { sweepMessages } from '../src/messages/service.ts'
 import { createRule, sweepRules } from '../src/rules/service.ts'
 import {
   cleanupTestApps,
@@ -70,7 +71,6 @@ async function setup(options: { failOn?: () => boolean; retries?: number } = {})
   const testApp = createTestApp({
     createEmailSender: sender.factory,
     emailRetry: { maxAttempts: options.retries ?? 3 },
-    scheduleEmailRetry: (run) => run(),
   })
   const admin = await setupAdmin(testApp)
   const user = operatorAuth(testApp, createPerson(testApp))
@@ -198,12 +198,18 @@ describe('POST /api/v1/leads/:id/stage with sendEmail', () => {
       replyTo: 'hello@example.com',
     })
     const events = testApp.db.select().from(leadEvents).where(eq(leadEvents.leadId, leadId)).all()
-    const sent = events.find((event) => event.type === 'email_sent')
+    const sent = events.find((event) => event.type === 'message_sent')
     expect(sent?.actor).toMatch(/^user:/)
-    expect(JSON.parse(sent!.payload)).toEqual({
-      template: `stage_changed:${stage}`,
+    const [message] = testApp.db.select().from(leadMessages).all()
+    // The timeline holds the id, never the words — ADR-0019.
+    expect(JSON.parse(sent!.payload)).toEqual({ messageId: message!.id, direction: 'out', kind: 'stage_email' })
+    expect(message).toMatchObject({
+      status: 'sent',
+      kind: 'stage_email',
+      toAddr: 'dana@example.com',
       subject: 'About your application, Dana',
-      to: 'dana@example.com',
+      bodyHtml: '<p>Hi Dana</p>',
+      bodyText: 'Hi Dana',
     })
     const [row] = testApp.db.select({ lastContactAt: leads.lastContactAt }).from(leads).where(eq(leads.id, leadId)).all()
     expect(row?.lastContactAt).not.toBeNull()
@@ -263,39 +269,6 @@ describe('POST /api/v1/leads/:id/stage with sendEmail', () => {
     expect(sender.sent[0]?.html).toBe('<p>Edited while the dialog was open</p>')
   })
 
-  it('gives up, on the timeline, when a retry finds the email can no longer be sent', async () => {
-    let calls = 0
-    const scheduled: (() => void)[] = []
-    const sender = recordingSender({ failOn: () => calls++ === 0 })
-    const testApp = createTestApp({
-      createEmailSender: sender.factory,
-      emailRetry: { maxAttempts: 3 },
-      scheduleEmailRetry: (run) => scheduled.push(run),
-    })
-    const admin = await setupAdmin(testApp)
-    configureEmail(testApp)
-    const stage = stageIds(testApp)[1]!
-    await saveStageTemplate(testApp, admin, stage, { subject: 'S', body: 'B' })
-    const leadId = await createLead(testApp, admin)
-    await testApp.app.request(`/api/v1/leads/${leadId}/stage`, request('POST', { stageId: stage, sendEmail: true }, admin))
-    await settle()
-    expect(scheduled).toHaveLength(1)
-
-    await saveStageTemplate(testApp, admin, stage, { enabled: false })
-    scheduled[0]!()
-    await settle()
-
-    expect(sender.sent).toEqual([])
-    const notes = testApp.db
-      .select()
-      .from(leadEvents)
-      .where(eq(leadEvents.leadId, leadId))
-      .all()
-      .filter((event) => event.type === 'note_added')
-    expect(notes).toHaveLength(1)
-    expect(JSON.parse(notes[0]!.payload).note).toContain('no longer be sent (no_template)')
-  })
-
   it('refuses a sendEmail that is not a boolean', async () => {
     const { testApp, user, stage, leadId } = await setup()
     const res = await testApp.app.request(
@@ -305,19 +278,24 @@ describe('POST /api/v1/leads/:id/stage with sendEmail', () => {
     expect(res.status).toBe(400)
   })
 
-  it('retries a failed send and says so once on the timeline when it gives up', async () => {
+  it('retries a failed send from the queue and records the failure once when it gives up', async () => {
     const { testApp, sender, user, stage, leadId } = await setup({ failOn: () => true, retries: 3 })
     await testApp.app.request(`/api/v1/leads/${leadId}/stage`, request('POST', { stageId: stage, sendEmail: true }, user))
     await settle()
+    const deps = { db: testApp.db, createSender: sender.factory, retry: { maxAttempts: 3 } }
+    // Each retry is booked after the attempt before it; sweep well past each.
+    await sweepMessages(deps, new Date(Date.now() + 24 * 3_600_000))
+    await sweepMessages(deps, new Date(Date.now() + 48 * 3_600_000))
     expect(sender.sent).toEqual([])
-    const notes = testApp.db
+    const [message] = testApp.db.select().from(leadMessages).all()
+    expect(message).toMatchObject({ status: 'failed', attempts: 3, lastError: 'smtp refused the message' })
+    const failed = testApp.db
       .select()
       .from(leadEvents)
       .where(eq(leadEvents.leadId, leadId))
       .all()
-      .filter((event) => event.type === 'note_added')
-    expect(notes).toHaveLength(1)
-    expect(JSON.parse(notes[0]!.payload)).toMatchObject({ system: true, emailFailed: `stage_changed:${stage}` })
+      .filter((event) => event.type === 'message_failed')
+    expect(failed).toHaveLength(1)
     const [row] = testApp.db.select({ lastContactAt: leads.lastContactAt }).from(leads).where(eq(leads.id, leadId)).all()
     expect(row?.lastContactAt).toBeNull()
   })

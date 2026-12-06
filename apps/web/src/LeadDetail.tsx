@@ -40,6 +40,7 @@ import {
 import { useFunnels } from './FunnelPicker.tsx'
 import { LeadChecklistPanel } from './LeadChecklist.tsx'
 import { LeadFieldsPanel } from './LeadFields.tsx'
+import { LeadMessagesPanel } from './LeadMessages.tsx'
 import {
   EMPTY_NOTE_NEXT_STEP,
   NextStepPanel,
@@ -396,6 +397,14 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
           onRejected={(message) => setActionError(new Error(message))}
         />
       </div>
+
+      <LeadMessagesPanel
+        leadId={leadId}
+        email={record.email}
+        version={record.events.filter((event) => event.type.startsWith('message_')).length}
+        currentUserId={currentUserId}
+        people={people}
+      />
 
       <div className="panel">
         <h2>Timeline</h2>

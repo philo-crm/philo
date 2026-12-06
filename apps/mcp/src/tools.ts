@@ -41,6 +41,9 @@ import {
   MAX_SETTINGS_NAME_LENGTH,
   MAX_STAGE_NAME_LENGTH,
   MAX_TEMPLATE_BODY_LENGTH,
+  MAX_MESSAGE_BODY_LENGTH,
+  MAX_MESSAGE_PAGE,
+  MAX_MESSAGE_SUBJECT_LENGTH,
   MAX_TEMPLATE_SUBJECT_LENGTH,
   MAX_TIMER_HOURS,
   MAX_UTM_LENGTH,
@@ -558,6 +561,42 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       annotations: { readOnlyHint: true },
     },
     (args) => call(null, () => philo.leads.stageEmail(args.leadId, args.stageId)),
+  )
+
+  server.registerTool(
+    'get_lead_thread',
+    {
+      title: "Read a lead's email thread",
+      description:
+        'The emails Philo has sent this lead, newest first, with their status (queued, sent, failed), ' +
+        'subject and text. Page with `before` set to the answer\'s nextBefore.',
+      inputSchema: {
+        leadId: LEAD_ID,
+        limit: z.number().int().min(1).max(MAX_MESSAGE_PAGE).optional(),
+        before: z.number().int().positive().optional().describe('Only messages older than this message id.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    ({ leadId, ...query }) => call(null, () => philo.leads.messages(leadId, query)),
+  )
+
+  server.registerTool(
+    'send_message',
+    {
+      title: 'Email a lead',
+      description:
+        'Sends the lead a plain-text email from the business, with the funnel\'s sender name and reply-to, ' +
+        'and records it on the lead\'s thread and timeline. It counts as contact. An email cannot be taken ' +
+        'back: send only what your user asked you to send. The answer is the message as queued; ' +
+        'get_lead_thread shows whether it went.',
+      inputSchema: {
+        leadId: LEAD_ID,
+        subject: z.string().min(1).max(MAX_MESSAGE_SUBJECT_LENGTH),
+        body: z.string().min(1).max(MAX_MESSAGE_BODY_LENGTH).describe('Plain text; line breaks are kept.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    ({ leadId, ...message }) => call('message', () => philo.leads.sendMessage(leadId, message)),
   )
 
   server.registerTool(

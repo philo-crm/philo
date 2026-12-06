@@ -20,6 +20,10 @@ export interface OutgoingEmail {
   html: string
   /** Where a reply should land, when it is not the From address. */
   replyTo?: string | undefined
+  /** A plain-text part beside the HTML — a composed message's own words (ADR-0019). */
+  text?: string | undefined
+  /** The Message-ID header, angle brackets included, when Philo records it. */
+  messageId?: string | undefined
 }
 
 export interface SendResult {
@@ -89,6 +93,8 @@ export const createSmtpSender = (name: string | undefined): EmailSenderFactory =
       subject: email.subject,
       html: email.html,
       ...(email.replyTo === undefined || email.replyTo === '' ? {} : { replyTo: email.replyTo }),
+      ...(email.text === undefined ? {} : { text: email.text }),
+      ...(email.messageId === undefined ? {} : { messageId: email.messageId }),
     })
     // nodemailer only rejects when the server refused every recipient, so a
     // partial delivery arrives here as success. Handing back what was actually

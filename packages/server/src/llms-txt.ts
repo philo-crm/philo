@@ -122,7 +122,8 @@ email and webhook tools are for admins):
   whole timeline), \`create_lead\`, \`update_lead\` (contact, \`details\`,
   \`fieldValues\` and \`checklist\`),
   \`move_lead_stage\` (\`send_email\` sends the stage's email; never by
-  default), \`preview_stage_email\`, \`add_lead_note\`, \`delete_lead\`
+  default), \`preview_stage_email\`, \`get_lead_thread\`, \`send_message\`
+  (plain-text email to the lead), \`add_lead_note\`, \`delete_lead\`
   (permanent, no undo)
 - Attachments: \`add_lead_attachment\`, \`get_lead_attachment\`,
   \`remove_lead_attachment\`
@@ -247,6 +248,12 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   unless that exact email would still go.
 - GET /leads/{id}/stage-email/{stageId} — what that move would offer to send:
   \`{"email": {"to", "subject", "body", "hash"}, "reason": null}\` or \`{"email": null, "reason"}\`.
+- GET /leads/{id}/messages — the lead's emails, newest first:
+  \`{"messages": [...], "nextBefore"}\`. Page with \`?limit=\` (1-100) and
+  \`?before=<nextBefore>\`.
+- POST /leads/{id}/messages — \`{"subject", "body"}\`, plain text. 201
+  \`{"message"}\`, queued and sent at once, retried if the server is down.
+  422 \`no_email\` or \`spam\`, 409 \`not_configured\`.
 - POST /leads/{id}/notes — \`{"note": "..."}\`. Append-only. Add
   \`"contact": "call" | "email" | "text" | "meeting"\` when the note records
   reaching the lead; that moves \`lastContactAt\`. A contact note may take

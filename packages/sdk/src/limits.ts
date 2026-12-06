@@ -30,6 +30,8 @@ export const LEAD_EVENT_TYPES = [
   'fields_changed',
   'checklist_updated',
   'next_step_changed',
+  'message_sent',
+  'message_failed',
 ] as const
 export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
 /** The orders the lead list offers. */
@@ -117,6 +119,11 @@ export const MAX_NOTIFY_RECIPIENTS = 20
 
 /** packages/server/src/email/settings.ts */
 export const MAX_SETTINGS_NAME_LENGTH = 200
+
+/** packages/server/src/messages/service.ts — ADR-0019 */
+export const MAX_MESSAGE_SUBJECT_LENGTH = 200
+export const MAX_MESSAGE_BODY_LENGTH = 20_000
+export const MAX_MESSAGE_PAGE = 100
 
 /** packages/server/src/email/templates.ts */
 export const MAX_TEMPLATE_SUBJECT_LENGTH = 500

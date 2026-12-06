@@ -169,6 +169,13 @@
       "when": 1796576420820,
       "tag": "0023_follow_up_digest",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1796579006979,
+      "tag": "0024_lead_messages",
+      "breakpoints": true
     }
   ]
 }

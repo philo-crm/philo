@@ -18,6 +18,7 @@ import { startWebhookDelivery } from './webhooks/deliver.ts'
 import { startConversionDelivery } from './conversions/dispatch.ts'
 import { startRuleRunner } from './rules/service.ts'
 import { startDigestRunner } from './digest/service.ts'
+import { startMessageSender } from './messages/service.ts'
 
 export { loadConfig, type Config } from './config.ts'
 export { VERSION } from './version.ts'
@@ -71,6 +72,8 @@ export function bootServer(config: Config): BootedServer {
   startConversionDelivery(db, changeFeed)
   // The one unattended writer — ADR-0014. Publishes its own moves.
   startRuleRunner(db, changeFeed)
+  // Messages to leads still queued, from before a restart or awaiting a retry — ADR-0019.
+  startMessageSender({ db, createSender })
 
   const app = createApp({
     db,

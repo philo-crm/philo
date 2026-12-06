@@ -146,10 +146,21 @@ Full rationale for the generality decision:
 - **`lead_events`** — append-only unified timeline: `id`, `lead_id`, `type`
   (`created` | `stage_changed` | `note_added` | `email_sent` |
   `details_changed` | `fields_changed` | `checklist_updated` | `attachment_added` |
-  `attachment_removed` | `next_step_changed`), `payload`
+  `attachment_removed` | `next_step_changed` | `message_sent` |
+  `message_failed`), `payload`
   (JSON), `actor` (user/API key/OAuth client/form/rule), `created_at`. Written in the same
   transaction as the mutation it records. Events are a log, never the source
   of truth — nothing replays them; on disagreement the lead row wins.
+- **`lead_messages`** — the lead's email thread
+  ([ADR-0019](adr/0019-two-way-email.md)): `id`, `lead_id` (cascades),
+  `direction` (`out` | `in`), `status` (`queued` | `sent` | `failed`), `kind`
+  (`composed` | `stage_email`), `from_addr`, `to_addr`, `subject`,
+  `body_text`, `body_html` (null for plain text), `message_id` (unique, our
+  `Message-ID`), `attempts`, `next_attempt_at`, `last_error`, `actor`,
+  `created_at`, `sent_at`. It is also the outbound queue: a send is a row
+  first and an SMTP call second, so retries survive a restart. No funnel
+  column, because a lead can change funnels; the sender comes from the
+  lead's funnel at queue time.
 - **`pipelines`** — a **funnel**: one per intake flow
   ([ADR-0009](adr/0009-multiple-funnels.md)). Seeded with one Default row;
   more are created in settings, each born with the default stages, both
@@ -233,7 +244,7 @@ Full rationale for the generality decision:
 ### Erasure
 
 `DELETE /api/v1/leads/{id}` is a hard delete, open to any user's credential
-(ADR-0007, ADR-0012) — an erasure request does not wait for an admin. `lead_events`, `lead_attachments` and `lead_attachment_blobs`
+(ADR-0007, ADR-0012) — an erasure request does not wait for an admin. `lead_events`, `lead_messages`, `lead_attachments` and `lead_attachment_blobs`
 cascade from `leads`, and `leads_fts_delete` drops the search row. Nothing is
 written in its place — a timeline entry or tombstone that named the person
 would keep the thing that was asked to go; the server log gets the id and the
@@ -450,8 +461,8 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   identity, reply-to), with a test-send button. Quick-start docs walk
   through Resend (`smtp.resend.com`); any SMTP provider works without code
   changes. SPF/DKIM/domain verification is provider-side — a docs section.
-- **Replies go to a real inbox.** The acknowledgment sets `Reply-To` to the
-  configured business address. Philo does not receive inbound email yet:
+- **Replies go to a real inbox.** The acknowledgment, stage emails and
+  composed emails set `Reply-To` to the configured business address. Philo does not receive inbound email yet:
   [ADR-0019](adr/0019-two-way-email.md) designs two-way email (messages on
   the timeline, per-lead reply tokens) and
   [ADR-0020](adr/0020-inbound-smtp-receiver.md) its intake (a built-in SMTP
@@ -475,10 +486,21 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   `GET /leads/{id}/stage-email/{stageId}` renders what would go so the PWA
   can ask first, defaulting to "Move without sending". The preview carries a
   hash the move passes back as `emailHash`; if the email changed in between,
-  the move is refused (`409 stage_email_changed`), and a retry that finds it
-  changed or unsendable gives up with a note. A rule's move never sends. The send carries the funnel's reply-to, retries like the arrival
-  emails (in memory only, so a restart mid-retry drops it), is recorded as
-  `email_sent` by the person who asked, and moves `last_contact_at`.
+  the move is refused (`409 stage_email_changed`). A rule's move never
+  sends. The rendered email is queued in `lead_messages` and sent from
+  there like a composed one.
+- **Compose and send** (ADR-0019, roadmap 5.2). Any user writes the lead a
+  plain-text email from the lead (`POST /leads/{id}/messages`,
+  `{subject, body}`; subject ≤ 200, body ≤ 20,000 characters); the thread is
+  `GET /leads/{id}/messages`, newest first, paged by `before`. Refused with
+  no address (`422 no_email`), on a spam lead (`422 spam`) or with SMTP not
+  configured (`409 not_configured`). The row is stored as `queued`, sent at
+  once, and a background sender (at boot, then every minute) retries due
+  rows with the arrival emails' backoff from the stored content, so a
+  restart loses nothing. A send writes `message_sent` under the person who
+  asked and moves `last_contact_at` forward; giving up after the last
+  attempt marks the row `failed` and writes `message_failed`. The
+  acknowledgment moves into this table with reply threading (5.3).
 - **A submission, not every new row.** A lead *entered* through MCP or REST
   — an agent writing up a phone screen — sends neither email. Both
   templates are written for something that just arrived: the
@@ -629,7 +651,8 @@ MVP tool set:
   sort by created, stage entered, last contact or a field), `get_lead` (record + timeline), `get_lead_timeline` (the timeline
   alone, newest first, paged, by type), `create_lead`, `update_lead`,
   `move_lead_stage` (`send_email` sends the stage's email, never by
-  default), `preview_stage_email`, `add_lead_note` (optionally a contact, optionally
+  default), `preview_stage_email`, `get_lead_thread` and `send_message`
+  (the lead's emails, ADR-0019), `add_lead_note` (optionally a contact, optionally
   backdated), `delete_lead` (`destructiveHint`,
   permanent — see Erasure); `update_lead` edits `details`, `fieldValues` and
   `checklist`, and

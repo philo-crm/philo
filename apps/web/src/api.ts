@@ -53,6 +53,8 @@ import {
   type InviteResult,
   type ResetLink,
   type Role,
+  type LeadMessage,
+  type LeadMessagePage,
   type StageEmailPreview,
   type StageEmailSkip,
   type StageMove,
@@ -115,6 +117,8 @@ export type {
   AnswerCondition,
   FieldAnswerOp,
   NewStageRule,
+  LeadMessage,
+  LeadMessagePage,
   StageEmailPreview,
   StageEmailSkip,
   StageMove,
@@ -179,6 +183,8 @@ export {
   MAX_STAGE_NAME_LENGTH,
   MAX_TEMPLATE_BODY_LENGTH,
   MAX_TEMPLATE_SUBJECT_LENGTH,
+  MAX_MESSAGE_BODY_LENGTH,
+  MAX_MESSAGE_SUBJECT_LENGTH,
   MIN_PASSWORD_LENGTH,
 } from '@philo/sdk'
 
@@ -186,6 +192,10 @@ export {
 const MESSAGES: Record<string, string> = {
   not_found: 'That lead no longer exists.',
   invalid_stage: 'That stage no longer exists. Reload and try again.',
+  no_email: 'This lead has no email address to write to.',
+  not_configured: 'Email is not set up yet. An admin can set it up in Server settings.',
+  invalid_subject: 'Give the email a subject.',
+  invalid_body: 'The email has nothing in it.',
   stage_email_changed: 'That stage’s email changed while you were reading it, so nothing moved. Try the move again.',
   invalid_note: 'A note has to have text, and fit within 5,000 characters.',
   invalid_contact_kind: 'Pick how you reached the lead: call, email, text or meeting.',
@@ -318,6 +328,16 @@ export function fetchLead(id: number, signal?: AbortSignal): Promise<LeadDetail>
 
 export function moveLeadStage(id: number, stageId: number): Promise<LeadDetail> {
   return philo.leads.moveStage(id, stageId)
+}
+
+/** The lead's email thread, newest first — ADR-0019. */
+export function fetchLeadMessages(id: number, signal?: AbortSignal, before?: number): Promise<LeadMessagePage> {
+  return philo.leads.messages(id, before === undefined ? {} : { before }, signal)
+}
+
+/** Writes to the lead. Answers with the message as queued; it is sent right after. */
+export function sendLeadMessage(id: number, message: { subject: string; body: string }): Promise<LeadMessage> {
+  return philo.leads.sendMessage(id, message)
 }
 
 /** A move that sends the stage's email too — ADR-0019. Only after the mover said yes. */

@@ -9,7 +9,7 @@ import { ConcurrencyGate } from './auth/rate-limit.ts'
 import { createAuthGuards, createAuthRoutes, type AuthTuning } from './auth/routes.ts'
 import type { WebHostConfig } from './config.ts'
 import type { Db } from './db/index.ts'
-import type { RetryTuning, ScheduleRetry } from './email/retry.ts'
+import type { RetryTuning } from './email/retry.ts'
 import type { EmailSenderFactory } from './email/transport.ts'
 import { ChangeFeed } from './events/feed.ts'
 import { createEventRoutes } from './events/routes.ts'
@@ -101,6 +101,8 @@ export const USER_API_ROUTES: readonly RouteKey[] = [
   ['DELETE', `${API_PREFIX}/leads/:id`],
   ['POST', `${API_PREFIX}/leads/:id/stage`],
   ['GET', `${API_PREFIX}/leads/:id/stage-email/:stageId`],
+  ['GET', `${API_PREFIX}/leads/:id/messages`],
+  ['POST', `${API_PREFIX}/leads/:id/messages`],
   ['POST', `${API_PREFIX}/leads/:id/notes`],
   ['POST', `${API_PREFIX}/leads/:id/not-spam`],
   ['POST', `${API_PREFIX}/leads/:id/attachments`],
@@ -193,10 +195,8 @@ export interface AppOptions {
    * real one, built from the stored settings; tests substitute their own.
    */
   createEmailSender?: EmailSenderFactory | undefined
-  /** Attempts and backoff for a stage email (ADR-0019). Unset: the production curve. */
+  /** Attempts and backoff for a message to a lead (ADR-0019). Unset: the production curve. */
   emailRetry?: RetryTuning | undefined
-  /** How a stage email's retry is booked. Tests pass one that runs at once. */
-  scheduleEmailRetry?: ScheduleRetry | undefined
   /** The operator host script — ADR-0013. Unset: none. */
   webHost?: WebHostConfig | undefined
 }
@@ -325,13 +325,8 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
       changes,
       attachmentQuota: options.attachmentQuota ?? DEFAULT_ATTACHMENT_QUOTA,
       attachmentUploads,
-      stageEmail: {
-        db: options.db,
-        appUrl: options.appUrl,
-        createSender: options.createEmailSender,
-        retry: options.emailRetry,
-        scheduleRetry: options.scheduleEmailRetry,
-      },
+      appUrl: options.appUrl,
+      messages: { db: options.db, createSender: options.createEmailSender, retry: options.emailRetry },
     }),
   )
   app.route(`${API_PREFIX}/stages`, createStageRoutes({ db: options.db, changes }))
