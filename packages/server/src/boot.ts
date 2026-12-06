@@ -15,6 +15,7 @@ import { loadOrCreateVapidKeys } from './push/keys.ts'
 import { createLiveLeadHook, LiveFeed } from './push/live.ts'
 import { createLeadPushHook, resetSubscriptionsForNewKeys } from './push/service.ts'
 import { startWebhookDelivery } from './webhooks/deliver.ts'
+import { startRuleRunner } from './rules/service.ts'
 
 export { loadConfig, type Config } from './config.ts'
 export { VERSION } from './version.ts'
@@ -62,6 +63,8 @@ export function bootServer(config: Config): BootedServer {
   const liveFeed = new LiveFeed()
   const changeFeed = new ChangeFeed()
   startWebhookDelivery(db, changeFeed)
+  // The one unattended writer — ADR-0014. Publishes its own moves.
+  startRuleRunner(db, changeFeed)
 
   const app = createApp({
     db,

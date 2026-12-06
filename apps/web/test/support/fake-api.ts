@@ -7,6 +7,7 @@ import type {
   ChecklistItem,
   ChecklistResult,
   ChecklistStatus,
+  StageRule,
   EmailSettings,
   EmailTemplate,
   FieldDefinition,
@@ -63,6 +64,8 @@ export interface FakeApi {
   fields: FieldDefinition[]
   /** Screening checklist items of every funnel — ADR-0014. */
   checklistItems: ChecklistItem[]
+  /** Stage-timer rules of every funnel — ADR-0014. */
+  rules: StageRule[]
   /** Flip to make every authenticated call answer 401, as an expired session does. */
   expired: boolean
   /** Set to a pending promise to hold every answer until it resolves. */
@@ -476,6 +479,75 @@ function handleChecklist(api: FakeApi, method: string, path: string, body: unkno
   if (method === 'DELETE') {
     api.checklistItems = api.checklistItems.filter((row) => row.id !== item.id)
     return jsonResponse(200, { items: ofFunnel() })
+  }
+  return undefined
+}
+
+/** Who a rule would move now, as the server's preview counts them. */
+function ruleDue(api: FakeApi, rule: Pick<StageRule, 'fromStageId' | 'condition' | 'hours'>) {
+  const cutoff = Date.now() - rule.hours * 3_600_000
+  return api.leads
+    .filter(
+      (lead) =>
+        lead.stageId === rule.fromStageId &&
+        !lead.isSpam &&
+        Date.parse(lead.stageEnteredAt) <= cutoff &&
+        (rule.condition === 'time_in_stage' || lead.lastContactAt === null || Date.parse(lead.lastContactAt) <= cutoff),
+    )
+    .toSorted((a, b) => Date.parse(a.stageEnteredAt) - Date.parse(b.stageEnteredAt))
+}
+
+/** A funnel's stage-timer rules: created off, enabled against a preview's count — ADR-0014. */
+function handleRules(api: FakeApi, method: string, path: string, body: unknown): Response | undefined {
+  const match = /^\/api\/v1\/funnels\/(\d+)\/rules(?:\/(\d+))?(\/preview|\/enable)?$/.exec(path)
+  if (match === null) return undefined
+  const funnelId = Number(match[1])
+  if (!api.funnels.some((funnel) => funnel.id === funnelId)) return jsonResponse(404, { error: 'funnel_not_found' })
+  const payload = (body ?? {}) as Record<string, unknown>
+  const ofFunnel = () => api.rules.filter((rule) => rule.funnelId === funnelId).toSorted((a, b) => a.id - b.id)
+
+  if (match[2] === undefined) {
+    if (method === 'GET') return jsonResponse(200, { rules: ofFunnel() })
+    if (method !== 'POST') return undefined
+    if (payload['fromStageId'] === payload['toStageId']) return jsonResponse(400, { error: 'invalid_stage' })
+    const rule: StageRule = {
+      id: api.rules.reduce((next, row) => Math.max(next, row.id + 1), 1),
+      funnelId,
+      fromStageId: payload['fromStageId'] as number,
+      toStageId: payload['toStageId'] as number,
+      condition: payload['condition'] as StageRule['condition'],
+      hours: payload['hours'] as number,
+      enabled: false,
+      createdAt: new Date().toISOString(),
+      actor: `user:${api.user?.id ?? 0}`,
+    }
+    api.rules.push(rule)
+    return jsonResponse(201, { rule })
+  }
+  const rule = ofFunnel().find((row) => row.id === Number(match[2]))
+  if (rule === undefined) return jsonResponse(404, { error: 'rule_not_found' })
+  if (match[3] === '/preview' && method === 'POST') {
+    const due = ruleDue(api, { ...rule, ...(payload as Partial<StageRule>) })
+    return jsonResponse(200, {
+      total: due.length,
+      leads: due.slice(0, 200).map((lead) => ({ id: lead.id, name: lead.name, stageEnteredAt: lead.stageEnteredAt, lastContactAt: lead.lastContactAt })),
+    })
+  }
+  if (match[3] === '/enable' && method === 'POST') {
+    const count = ruleDue(api, rule).length
+    if (typeof payload['expectedCount'] !== 'number') return jsonResponse(400, { error: 'expected_count_required' })
+    if (count > payload['expectedCount']) return jsonResponse(409, { error: 'preview_changed', count })
+    rule.enabled = true
+    return jsonResponse(200, { rule })
+  }
+  if (match[3] !== undefined) return undefined
+  if (method === 'PATCH') {
+    if (payload['enabled'] === false) rule.enabled = false
+    return jsonResponse(200, { rule })
+  }
+  if (method === 'DELETE') {
+    api.rules = api.rules.filter((row) => row.id !== rule.id)
+    return jsonResponse(200, { rules: ofFunnel() })
   }
   return undefined
 }
@@ -1285,6 +1357,8 @@ function handle(
   if (keyAnswer !== undefined) return keyAnswer
   const checklistAnswer = handleChecklist(api, method, path, body)
   if (checklistAnswer !== undefined) return checklistAnswer
+  const ruleAnswer = handleRules(api, method, path, body)
+  if (ruleAnswer !== undefined) return ruleAnswer
   const fieldAnswer = handleFields(api, method, path, body)
   if (fieldAnswer !== undefined) return fieldAnswer
   const funnelAnswer = handleFunnels(api, method, path, body)
@@ -1505,6 +1579,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     funnelTemplates: {},
     fields: [],
     checklistItems: [],
+    rules: [],
     expired: false,
     hold: undefined,
     offline: undefined,

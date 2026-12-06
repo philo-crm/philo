@@ -5,6 +5,7 @@ import type { Db } from '../db/index.ts'
 import type { ChangeFeed } from '../events/feed.ts'
 import { parseFunnelParam, resolveFunnelId } from '../funnels/service.ts'
 import { readJsonBody } from '../json-body.ts'
+import { rulesNamingStage } from '../rules/service.ts'
 import type { Result } from '../result.ts'
 import {
   createStage,
@@ -35,6 +36,7 @@ const STAGE_STATUS: Record<StageError, ContentfulStatusCode> = {
   invalid_order: 400,
   // The request was well-formed and the funnel's state is what refused it.
   stage_not_empty: 409,
+  stage_in_use: 409,
   last_stage: 409,
   too_many_stages: 409,
   no_pipeline: 503,
@@ -124,7 +126,12 @@ export function createStageRoutes(deps: StageRoutesDeps): Hono<AuthEnv> {
     if (id === undefined) return c.json({ error: 'invalid_request' }, 400)
     // Read first: once it is gone, nothing says which funnel it was in.
     const funnelId = funnelOfStage(deps.db, id)
-    return respondList(c, deleteStage(deps.db, id), funnelId)
+    const result = deleteStage(deps.db, id)
+    // ADR-0014: the refusal names the rules, so the operator knows what to fix.
+    if (!result.ok && result.error === 'stage_in_use') {
+      return c.json({ error: 'stage_in_use', rules: rulesNamingStage(deps.db, id) }, 409)
+    }
+    return respondList(c, result, funnelId)
   })
 
   return routes

@@ -125,6 +125,8 @@ email and webhook tools are for admins):
   \`reorder_fields\`, \`delete_field\`, \`fill_field_from_intake\`
 - Checklist: \`list_checklist_items\`, \`create_checklist_item\`,
   \`update_checklist_item\`, \`reorder_checklist_items\`, \`delete_checklist_item\`
+- Rules: \`list_stage_rules\`, \`create_stage_rule\`, \`preview_stage_rule\`,
+  \`enable_stage_rule\`, \`update_stage_rule\`, \`delete_stage_rule\`
 - Funnel: \`list_stages\`, \`create_stage\`, \`update_stage\`,
   \`reorder_stages\`, \`delete_stage\`
 - Email: \`list_email_templates\`, \`get_email_template\`,
@@ -157,6 +159,18 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   funnel's screening checklist: \`{"key", "question"}\`; \`key\` never changes.
   Deleting an item keeps the results already on leads. A working aid for
   sorting candidates, not a compliance record.
+- GET /funnels/{id}/rules, POST /funnels/{id}/rules, PATCH and DELETE
+  /funnels/{id}/rules/{ruleId}, POST /funnels/{id}/rules/{ruleId}/preview,
+  POST /funnels/{id}/rules/{ruleId}/enable — stage-timer rules:
+  \`{"fromStageId", "condition", "hours", "toStageId"}\`. \`condition\` is
+  \`time_in_stage\` or \`no_contact\` (hours without contact, counted from the
+  later of the last contact and the stage entry). A rule is created off.
+  \`preview\` answers \`{"total", "leads"}\`, who it would move now (a body
+  with any of the four previews an unsaved edit); \`enable\` takes
+  \`{"expectedCount"}\`, the total you showed the person, and is a 409
+  \`preview_changed\` with the new \`count\` if more would move now. Changing
+  what an enabled rule tests takes \`expectedCount\` the same way;
+  \`{"enabled": false}\` turns one off. Leads it moves show actor \`rule:<id>\`.
 - GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&sort=&order=&limit=&offset=\`.
   Newest first, with a total. \`limit\` defaults to 50, maximum 200. \`spam\`
   defaults to false, so the quarantine is opt-in. \`inStageOver\` and
@@ -212,7 +226,8 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   notifications that were suppressed when it arrived.
 - GET /stages, POST /stages, PATCH /stages/{id}, DELETE /stages/{id},
   POST /stages/reorder — a funnel's stages; \`?funnel=\` picks which, default
-  otherwise. A stage holding leads will not delete, and neither will the last one left.
+  otherwise. A stage holding leads will not delete, and neither will the last one left;
+  one a rule names is a 409 \`stage_in_use\` with the rule ids in \`rules\`.
 - GET /settings/email/templates, GET and PATCH /settings/email/templates/{trigger},
   POST /settings/email/templates/{trigger}/preview — a funnel's two templates,
   \`?funnel=\` as above.
@@ -237,8 +252,8 @@ promoted out of spam), \`lead.updated\` (contact, details, a note or a file),
 \`lead.stage_changed\` (with \`data.from\`, which may be another funnel),
 \`lead.deleted\` (\`data.leadId\` only) and \`funnel.changed\` (its stages or
 name). Quarantined leads produce none. \`actor\` says who made the change, as
-the lead timeline does: \`user:<id>\`, \`api_key:<id>\`, \`oauth:<client_id>\`
-or \`form:<form_key>\` — a receiver that writes back can skip its own changes by
+the lead timeline does: \`user:<id>\`, \`api_key:<id>\`, \`oauth:<client_id>\`,
+\`form:<form_key>\` or \`rule:<id>\` (a stage-timer rule) — a receiver that writes back can skip its own changes by
 it. A body looks like:
 
     {"id":"<uuid>","type":"lead.stage_changed","occurredAt":"...","actor":"api_key:2",

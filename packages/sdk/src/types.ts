@@ -1,4 +1,4 @@
-import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, FieldType, LeadEventType, LeadSort } from './limits.ts'
+import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, FieldType, LeadEventType, LeadSort, RuleCondition } from './limits.ts'
 
 // The REST shapes are the contract. Each one mirrors a response the server
 // builds; a change on either side lands in the same PR.
@@ -196,6 +196,54 @@ export interface ChecklistItem {
   question: string
   position: number
   createdAt: string
+}
+
+/**
+ * A stage-timer rule — ADR-0014: after `hours` in `fromStageId` (time_in_stage),
+ * or `hours` without contact counted from the later of the last contact and the
+ * stage entry (no_contact), the lead moves to `toStageId`. Created disabled;
+ * enabled only against a preview's count.
+ */
+export interface StageRule {
+  id: number
+  funnelId: number
+  fromStageId: number
+  condition: RuleCondition
+  hours: number
+  toStageId: number
+  enabled: boolean
+  createdAt: string
+  actor: string
+}
+
+export interface NewStageRule {
+  fromStageId: number
+  condition: RuleCondition
+  hours: number
+  toStageId: number
+}
+
+/** An unsaved edit of a rule, to preview: any of what it tests. */
+export type StageRuleDraft = { [K in keyof NewStageRule]?: NewStageRule[K] | undefined }
+
+/**
+ * `enabled: false` turns a rule off; turning one on is `rules.enable`. Changing
+ * what an enabled rule tests needs `expectedCount`, the total a preview of the
+ * edit showed.
+ */
+export interface StageRulePatch {
+  fromStageId?: number | undefined
+  condition?: RuleCondition | undefined
+  hours?: number | undefined
+  toStageId?: number | undefined
+  enabled?: false | undefined
+  expectedCount?: number | undefined
+}
+
+/** Who a rule would move now. `leads` is the first RULE_PREVIEW_LIMIT, longest in the stage first. */
+export interface StageRulePreview {
+  total: number
+  leads: { id: number; name: string | null; stageEnteredAt: string; lastContactAt: string | null }[]
 }
 
 /** A typed field's value as stored: text, a date as `YYYY-MM-DD`, an option value, or several. */
