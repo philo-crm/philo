@@ -24,7 +24,7 @@ named `NNNN-short-kebab-title.md`.
 - [0001 — TypeScript on Node over Rust](0001-typescript-node-over-rust.md)
 - [0002 — SQLite over Postgres (and over LanceDB)](0002-sqlite-over-postgres.md)
 - [0003 — Hardcoded Lead entity with a JSON fields column](0003-lead-entity-with-json-fields.md) (reliance on the PII guardrail superseded by 0008; rejection of a custom-field engine amended by 0014)
-- [0004 — Notifications: best-effort declarative web push, email guaranteed](0004-push-best-effort-email-guaranteed.md)
+- [0004 — Notifications: best-effort declarative web push, email guaranteed](0004-push-best-effort-email-guaranteed.md) (new-lead-only trigger amended by 0017)
 - [0005 — OAuth 2.1 server built on the MCP SDK's primitives, served by Hono](0005-oauth-server-on-hono.md) (scope and token-reach decisions superseded by 0006; one-operator premise superseded by 0012)
 - [0006 — Headless server, an SDK that tracks it, and the PWA and MCP as clients](0006-headless-server-sdk-clients.md) (authority levels superseded by 0007; single-account parts superseded by 0012; the no-third-party-script bound amended by 0013)
 - [0007 — An agent acts with its user's authority, no more and no less](0007-agents-act-as-their-user.md) (one level of access superseded by 0012)
@@ -37,3 +37,4 @@ named `NNNN-short-kebab-title.md`.
 - [0014 — Typed fields, screening checklists and stage timers, defined per funnel](0014-typed-fields-checklists-stage-timers.md) (stage rules amended by 0016)
 - [0015 — Conversion tracking: funnel events to ad platforms, Meta first](0015-conversion-tracking-integrations.md)
 - [0016 — Stage rules that read typed field values and checklist results](0016-rules-read-answers.md) (amends 0014's stage rules)
+- [0017 — A next-step date on each lead, with a daily follow-up digest](0017-next-step-date.md) (amends 0004's new-lead-only trigger)

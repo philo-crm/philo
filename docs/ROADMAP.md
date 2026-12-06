@@ -178,7 +178,7 @@ Each lead can carry the next thing promised to it ("call back Tuesday"), and
 the list shows who is overdue. This is the follow-up list people now keep on
 paper. It does not add an owner: ADR-0012's unowned leads stand.
 
-- [ ] 4.0 New ADR. It should decide:
+- [x] 4.0 [ADR-0017](adr/0017-next-step-date.md). It decides:
   - the columns: a nullable `next_step_at` plus a short note
   - who can set or clear it (any user, like `details`)
   - whether a contact note offers to clear it
