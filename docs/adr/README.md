@@ -35,3 +35,4 @@ named `NNNN-short-kebab-title.md`.
 - [0012 — Several users, with a user and an admin role](0012-several-users-with-roles.md)
 - [0013 — An opt-in operator host script in the PWA, with a top-bar slot](0013-operator-host-script.md)
 - [0014 — Typed fields, screening checklists and stage timers, defined per funnel](0014-typed-fields-checklists-stage-timers.md)
+- [0015 — Conversion tracking: funnel events to ad platforms, Meta first](0015-conversion-tracking-integrations.md) (Proposed)
