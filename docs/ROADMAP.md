@@ -101,7 +101,7 @@ can be routed by what it answered as well as by time.
       (#111). Rules may move on answers alone, with no wait; a cycle of
       no-wait rules is refused. Answers are checked on the minute sweep only.
 - [x] 3.1 Field-value conditions: service, runner, preview, REST, SDK, MCP
-      (#PRNUM)
+      (#113)
 - [ ] 3.2 Checklist conditions, same layers
 - [ ] 3.3 PWA rule editor support for both
 
