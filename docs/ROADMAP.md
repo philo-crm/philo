@@ -24,6 +24,9 @@ reports and repeat-applicant awareness.
   inside a phase belongs in its ADR, not here.
 - Each new ADR takes the next free number when it is written. This file names
   ADRs by subject, not by number.
+- A new phase takes the next free phase number, so slice numbers that PRs
+  already cite stay stable. Its place in this file, not its number, sets
+  when it is built.
 - Open decisions (listed at the end) block only the slices that name them.
 
 ## Sequence
@@ -38,12 +41,16 @@ flowchart LR
   P1 --> P6["6. Saved views + close reason"]
   P1 --> P7["7. Funnel reports"]
   P6 -.-> P7
+  P10["10. UTM and source attribution"] -.-> P7
+  P10 -.-> P2
   P8["8. Repeat-applicant hint"]
   P9["9. CSV import/export"]
 ```
 
 Solid arrows are hard dependencies and dotted arrows are optional ones. Phases
-8 and 9 depend on nothing and can fill gaps at any time.
+8 and 9 depend on nothing and can fill gaps at any time. Phase 10 depends on
+nothing either, but it is placed beside phase 2 because funnel reports
+(phase 7) need it to break leads down by source and campaign.
 
 ## Phase 1: finish #83 (ADR-0014)
 
@@ -89,6 +96,63 @@ never field values.
 Later adapters (TikTok, LinkedIn) are a PR each, with a new ADR only if they
 go past ADR-0015's bounds. A durable outbox, so sends survive a restart, waits
 until an operator needs it.
+
+## Phase 10: UTM capture and source attribution (parallel with phases 2 to 4)
+
+Depends on nothing. Phase 7 is better with it, and phase 2 can use its click
+ids. It is numbered 10 because it was added after phases 3 to 9 were cited
+in PRs.
+
+Each lead records where it came from: the UTM tags and the referring site
+that brought the visitor, and which ad platform's click id it carried. Today
+intake has none of this as data Philo understands:
+
+- `source` is the intake form's name, not the traffic source.
+- UTM tags reach Philo only if the website's form posts them as hidden
+  fields. They then land verbatim in `fields`, read-only and different in
+  every funnel. An operator can map them to typed fields per funnel (1.2),
+  but nothing is common across funnels for a report to group by.
+- The referrer is not captured. The `Referer` header on an intake POST is
+  the form's own page, not the site that sent the visitor, so only the
+  website can capture it.
+- Phase 2 reads Meta's `lead_id` and `fbc` from the intake keys an admin
+  names. A raw `fbclid` on the landing URL is not turned into `fbc`, so a
+  site without Meta's pixel cookie sends no click id.
+
+Philo records what the website hands over at submission. It sets no cookies
+and does not follow visitors around a site.
+
+- [ ] 10.0 New ADR. It should decide:
+  - storage: a lead `attribution` JSON column with a fixed set of keys,
+    filled at intake and read-only like `fields`, rather than a convention on
+    top of per-funnel typed fields, so reports can group across funnels
+  - the keys: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`,
+    `utm_content`, the referrer's host only (a full URL can carry personal
+    data in its query), the landing page's path without its query, and the
+    platform click ids present (`fbclid`, `gclid`, `gbraid`, `wbraid`,
+    `ttclid`, `li_fat_id`)
+  - first touch only, or first and last touch (first touch only is the
+    simpler first version)
+  - whether those keys also stay in `fields`, as they do today, so existing
+    integrations and field mappings keep working
+  - length caps, and what intake does with an over-long or malformed value
+    (drop the key, never refuse the lead)
+  - deriving Meta's `fbc` from `fbclid` and its first-seen time when the
+    site sends no `fbc`, as a small amendment to ADR-0015
+  - attribution in lead reads, the change feed and webhook payloads, and the
+    filters it adds (`utmSource`, `utmMedium`, `utmCampaign`)
+  - whether it counts as personal data (alone it usually does not), and
+    that it is erased with the lead
+- [ ] 10.1 Intake capture and storage: migration, mapping, lead read shape,
+      filters; REST, SDK and MCP
+- [ ] 10.2 Website capture snippet: a short, dependency-free script shown
+      beside each funnel's sample form and in the docs. It reads UTM tags and
+      click ids from the landing URL and `document.referrer`, keeps the first
+      touch in the browser's session storage across pages, and fills the
+      form's hidden inputs. Consent for it is the website's call, and the
+      docs say so.
+- [ ] 10.3 PWA: attribution on the lead page, and source and campaign
+      filters in the lead list
 
 ## Phase 3: rules that read answers
 
@@ -177,12 +241,15 @@ Depends on phase 1, which provides the filters.
 
 ## Phase 7: funnel reports
 
-Depends on 1.1. Phase 6 is optional: close reasons make the reports richer.
+Depends on 1.1. Phases 6 and 10 are optional: close reasons and attribution
+make the reports richer.
 
 - [ ] 7.0 New ADR. It should decide:
   - the metric definitions: conversion between stages, median time in
-    stage, new leads by source and week, and moves made by rules versus by
-    people
+    stage, new leads by week, and moves made by rules versus by people
+  - breakdowns by intake form and, once phase 10 has landed, by UTM source,
+    medium and campaign and by ad platform, including conversion to a
+    chosen stage per campaign
   - computing on read from `lead_events` and the timer columns, with no
     stored aggregates
   - how the report states that deleted leads are not counted. Erasure
@@ -231,5 +298,8 @@ These are left out on purpose. Revisit one only with a new ADR.
 - Lead owners and assignment routing, until a team needs them (ADR-0012).
 - A general automation engine. Rules grow one previewed condition at a time
   (ADR-0014).
+- Multi-touch attribution models, visitor tracking, and cookies or pixels set
+  by Philo. Philo records where a lead came from at submission (phase 10);
+  analytics tools own the visitor's path.
 - Separate contact, company and deal objects, until the sales use case needs
   one person with several deals (ADR-0003).
