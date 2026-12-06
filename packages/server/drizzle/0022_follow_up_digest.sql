@@ -1,1 +1,0 @@
-ALTER TABLE `users` ADD `follow_up_digest` integer DEFAULT true NOT NULL;
