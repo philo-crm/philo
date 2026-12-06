@@ -208,6 +208,7 @@ describe('Settings', () => {
     const nav = screen.getByRole('navigation', { name: 'Server settings sections' })
     expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
       'Email & business',
+      'Time zone',
       'Funnels',
       'People',
       'Notifications',

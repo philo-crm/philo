@@ -66,6 +66,27 @@ export function formatElapsed(iso: string, now: number = Date.now()): string {
   return `${Math.floor(hours / 24)}d`
 }
 
+/**
+ * A next step's `at` — ADR-0017 — as a person reads it: `Tue, Dec 8` or
+ * `Tue, Dec 8, 2:00 PM`. The value is a wall-clock reading in the business's
+ * zone, not an instant, so it is shown as written and never shifted into the
+ * reader's zone. The year shows only when it is not this year.
+ */
+export function formatNextStep(at: string, now: Date = new Date()): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(at)
+  if (match === null) return at
+  const [, year, month, day, hour, minute] = match
+  const timed = hour !== undefined
+  const date = new Date(Number(year), Number(month) - 1, Number(day), timed ? Number(hour) : 0, timed ? Number(minute) : 0)
+  return date.toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+    ...(timed ? { hour: 'numeric', minute: '2-digit' } : {}),
+  })
+}
+
 const CONTACT_LABELS: Record<string, string> = {
   call: 'Call logged',
   email: 'Email logged',
@@ -194,6 +215,22 @@ export function describeEvent(event: LeadEventRecord): EventSummary {
         key === undefined ? undefined : `${humanizeKey(key)}: ${to === undefined ? 'cleared' : (words[to] ?? to)}`,
       body: undefined,
     }
+  }
+  if (event.type === 'next_step_changed') {
+    // Dates only: the note is not on the timeline (ADR-0017).
+    const from = text(payload['from'])
+    const to = text(payload['to'])
+    const detail =
+      to === undefined
+        ? from === undefined
+          ? undefined
+          : `${formatNextStep(from)} cleared`
+        : from === undefined
+          ? `set for ${formatNextStep(to)}`
+          : from === to
+            ? `note changed for ${formatNextStep(to)}`
+            : `${formatNextStep(from)} → ${formatNextStep(to)}`
+    return { label: 'Next step', detail, body: undefined }
   }
   if (event.type === 'attachment_added' || event.type === 'attachment_removed') {
     return {

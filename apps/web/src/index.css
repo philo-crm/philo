@@ -1836,3 +1836,70 @@ fieldset.field {
 .host-slot:empty:not([data-shadow]) {
   display: none;
 }
+
+/* Next steps — ADR-0017. Overdue is a promise already broken; today is a heads-up. */
+.tag.tag-overdue {
+  border-color: var(--error);
+  background: var(--error-bg);
+  color: var(--error);
+}
+
+.tag.tag-due {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.next-step-cell {
+  white-space: nowrap;
+}
+
+.next-step-when {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 500;
+}
+
+.next-step-form,
+.note-next-step-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--gap);
+}
+
+.note-next-step {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.75rem 0.75rem;
+  margin: 0;
+}
+
+.note-next-step legend {
+  font-size: 0.8rem;
+  color: var(--muted);
+  padding: 0 0.25rem;
+}
+
+.note-next-step .check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+/* The overdue count beside Follow-ups in the top bar. */
+.topnav .badge {
+  display: inline-block;
+  min-width: 1.1rem;
+  margin-left: 0.35rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background: var(--error);
+  color: var(--surface);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.1rem;
+  text-align: center;
+}
