@@ -42,6 +42,8 @@ export interface ReceiverOptions {
   tlsCert?: string | undefined
   tlsKey?: string | undefined
   maxClients?: number | undefined
+  /** SIZE, in bytes; tests shrink it. */
+  maxBytes?: number | undefined
   senderHourly?: number | undefined
   /** Replaced in tests, which have no DNS. */
   checkDmarc?: DmarcCheck | undefined
@@ -132,10 +134,17 @@ export function toInboundMail(parsed: ParsedMail, recipients: string[], replyDom
   }
 }
 
+/**
+ * The message, up to the size limit. smtp-server keeps streaming past SIZE
+ * and only marks the stream, so what is over is read and thrown away: the
+ * rest of the DATA must still be consumed before the refusal can be sent.
+ */
 async function readAll(stream: SMTPServerDataStream): Promise<Buffer> {
   const chunks: Buffer[] = []
-  for await (const chunk of stream) chunks.push(chunk as Buffer)
-  return Buffer.concat(chunks)
+  for await (const chunk of stream) {
+    if (!stream.sizeExceeded) chunks.push(chunk as Buffer)
+  }
+  return stream.sizeExceeded ? Buffer.alloc(0) : Buffer.concat(chunks)
 }
 
 export async function startReceiver(options: ReceiverOptions): Promise<RunningReceiver> {
@@ -181,9 +190,11 @@ export async function startReceiver(options: ReceiverOptions): Promise<RunningRe
     banner: 'Philo receives replies here only',
     authOptional: true,
     disabledCommands: ['AUTH'],
-    size: MAX_INBOUND_BYTES,
+    size: options.maxBytes ?? MAX_INBOUND_BYTES,
     maxClients: options.maxClients ?? DEFAULT_MAX_CLIENTS,
     logger: false,
+    // The client's host name is not used for anything, so no DNS round trip per connection.
+    disableReverseLookup: true,
     socketTimeout: 60_000,
     closeTimeout: 5_000,
     onMailFrom(address: SMTPServerAddress, _session: SMTPServerSession, callback) {

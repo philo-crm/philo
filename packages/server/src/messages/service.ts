@@ -163,6 +163,9 @@ const BREAK_TAGS = new Set(['br', 'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'
 export function textOfHtml(html: string): string {
   let text = ''
   let i = 0
+  // Once, not per element: lowercasing inside the loop would cost the length
+  // of the whole message for every script tag in it.
+  const lower = html.toLowerCase()
   while (i < html.length) {
     const open = html.indexOf('<', i)
     if (open === -1) {
@@ -176,7 +179,7 @@ export function textOfHtml(html: string): string {
     const closing = html[open + 1] === '/'
     i = close + 1
     if (!closing && (tag === 'script' || tag === 'style')) {
-      const end = html.toLowerCase().indexOf(`</${tag}`, i)
+      const end = lower.indexOf(`</${tag}`, i)
       if (end === -1) break
       const after = html.indexOf('>', end)
       i = after === -1 ? html.length : after + 1

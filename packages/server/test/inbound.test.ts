@@ -42,7 +42,7 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
-async function setup(options: { dmarcFails?: boolean; senderHourly?: number } = {}) {
+async function setup(options: { dmarcFails?: boolean; senderHourly?: number; maxBytes?: number } = {}) {
   const sender = recordingSender()
   const testApp = createTestApp({ createEmailSender: sender.factory })
   await setupAdmin(testApp)
@@ -54,6 +54,7 @@ async function setup(options: { dmarcFails?: boolean; senderHourly?: number } = 
     port: 0,
     quota: { leadBytes: 1024 * 1024, totalBytes: 2 * 1024 * 1024 },
     senderHourly: options.senderHourly,
+    maxBytes: options.maxBytes,
     checkDmarc: async () => options.dmarcFails === true,
   })
   const res = await testApp.app.request(
@@ -213,6 +214,14 @@ describe('the SMTP receiver (ADR-0020)', () => {
     await mail(port, { to: `inbox@${REPLY_DOMAIN}` })
     await expect(mail(port, { to: `inbox@${REPLY_DOMAIN}` })).rejects.toMatchObject({ responseCode: 451 })
     expect(rowsFor(testApp)).toHaveLength(1)
+  })
+
+  it('refuses a message over the size limit, storing nothing', async () => {
+    const { testApp, port } = await setup({ maxBytes: 2048 })
+    await expect(mail(port, { to: `inbox@${REPLY_DOMAIN}`, text: 'x'.repeat(8192) })).rejects.toMatchObject({
+      responseCode: 552,
+    })
+    expect(rowsFor(testApp)).toEqual([])
   })
 
   it('drops queued mail after 30 days', async () => {
