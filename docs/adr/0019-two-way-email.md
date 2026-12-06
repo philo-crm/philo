@@ -190,7 +190,7 @@ and editor as the other two.
 When a person moves a lead into a stage with an enabled template and the
 lead has an email address, the PWA asks "Send the <stage> email?" with a
 preview; the default button is **Don't send**. The move call takes
-`sendEmail: true` to send; without it nothing goes. MCP's `move_lead` gains
+`sendEmail: true` to send; without it nothing goes. MCP's `move_lead_stage` gains
 `send_email`, default false. A rule's move never sends. Where the funnel
 holds mail for approval (below), a stage email an agent asks for becomes a
 draft like any other. Until 5.2 the send uses the existing retry path and records
