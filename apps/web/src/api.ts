@@ -40,6 +40,9 @@ import {
   type LeadPage,
   type LeadSort,
   type NewNote,
+  type NextStepFilter,
+  type NextStepPatch,
+  type ScheduleSettings,
   type LeadRecord,
   type LiveNotification,
   type NewLead,
@@ -99,6 +102,10 @@ export type {
   LeadSort,
   LiveNotification,
   NewNote,
+  NextStep,
+  NextStepFilter,
+  NextStepPatch,
+  ScheduleSettings,
   ContactKind,
   RuleCondition,
   AnswerCondition,
@@ -118,6 +125,7 @@ export interface LeadQuery {
   isSpam: boolean
   inStageOver?: number | undefined
   noContactOver?: number | undefined
+  nextStep?: NextStepFilter | undefined
   sort?: LeadSort | undefined
   order?: 'asc' | 'desc' | undefined
   limit: number
@@ -156,6 +164,7 @@ export {
   MAX_DETAIL_KEY_LENGTH,
   MAX_FUNNEL_NAME_LENGTH,
   MAX_NOTE_LENGTH,
+  MAX_NEXT_STEP_NOTE_LENGTH,
   MAX_NOTIFY_RECIPIENTS,
   MAX_PERSON_NAME_LENGTH,
   MAX_SETTINGS_NAME_LENGTH,
@@ -177,6 +186,7 @@ const MESSAGES: Record<string, string> = {
   invalid_checklist_item: 'That checklist item is no longer on this funnel\'s checklist. Reload and try again.',
   invalid_checklist: 'Those checklist results could not be saved.',
   invalid_contact: 'Those contact details are not valid.',
+  invalid_next_step: 'A next step needs a real date, within ten years, and a note of 200 characters or fewer.',
   email_or_phone_required: 'A lead needs either an email address or a phone number.',
   invalid_details: 'Those details could not be saved — a name may be too long, or the lead holds too much already.',
   invalid_attachment: 'That file is empty or its name cannot be used.',
@@ -320,6 +330,11 @@ export function updateLeadFieldValues(id: number, fieldValues: Record<string, Fi
   return philo.leads.update(id, { fieldValues })
 }
 
+/** Sets the next step, or clears it with `null` — ADR-0017. */
+export function updateLeadNextStep(id: number, nextStep: NextStepPatch): Promise<LeadDetail> {
+  return philo.leads.update(id, { nextStep })
+}
+
 /** Results by checklist item key; `null` removes one — ADR-0014. */
 export function updateLeadChecklist(id: number, checklist: Record<string, ChecklistPatchEntry | null>): Promise<LeadDetail> {
   return philo.leads.update(id, { checklist })
@@ -342,6 +357,7 @@ export function deleteLead(id: number): Promise<void> {
 }
 
 const SETTINGS_MESSAGES: Record<string, string> = {
+  invalid_timezone: 'Pick a time zone from the list.',
   invalid_smtp_host: 'Enter the SMTP host your provider gave you.',
   invalid_smtp_port: 'A port is a whole number between 1 and 65535.',
   invalid_smtp_secure: 'The server could not read that request.',
@@ -384,6 +400,15 @@ export function settingsErrorMessage(error: unknown): string {
     }
   }
   return apiErrorMessage(error)
+}
+
+/** The business's time zone — ADR-0017. Admin only. */
+export function fetchScheduleSettings(signal?: AbortSignal): Promise<ScheduleSettings> {
+  return philo.scheduleSettings.get(signal)
+}
+
+export function updateScheduleSettings(patch: Partial<ScheduleSettings>): Promise<ScheduleSettings> {
+  return philo.scheduleSettings.update(patch)
 }
 
 export function fetchEmailSettings(signal?: AbortSignal): Promise<EmailSettings> {

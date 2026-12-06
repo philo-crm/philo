@@ -29,11 +29,20 @@ export const LEAD_EVENT_TYPES = [
   'attachment_removed',
   'fields_changed',
   'checklist_updated',
+  'next_step_changed',
 ] as const
 export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
 /** The orders the lead list offers. */
-export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact'] as const
+export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact', 'nextStep'] as const
 export type LeadSort = (typeof LEAD_SORTS)[number]
+
+/** packages/server/src/leads/next-step.ts — a lead's next step, ADR-0017. */
+export const MAX_NEXT_STEP_NOTE_LENGTH = 200
+/** How far from today, either way, a next step may be. */
+export const MAX_NEXT_STEP_YEARS = 10
+/** The lead list's `nextStep` filter: overdue, due (today or overdue), any set, none. */
+export const NEXT_STEP_FILTERS = ['overdue', 'due', 'set', 'none'] as const
+export type NextStepFilter = (typeof NEXT_STEP_FILTERS)[number]
 
 /** A lead's whole `fieldValues`, serialized. */
 export const MAX_FIELD_VALUES_BYTES = 256_000

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { fetchLeads } from './api.ts'
 import { Account } from './Account.tsx'
 import { AccountMenu } from './AccountMenu.tsx'
 import type { WebConfig } from '@philo/sdk'
@@ -34,6 +35,46 @@ const LEAD_PATH = /^\/leads\/(\d+)$/
 const SETTINGS_PATH = /^\/settings(?:\/([\w-]+))?$/
 const FUNNEL_PATH = /^\/funnel(?:\/([\w-]+))?$/
 
+/** Due and overdue next steps — ADR-0017. The digest and its push open it. */
+export const FOLLOW_UPS_PATH = '/follow-ups'
+
+/** How often the overdue count is re-read, since time alone makes a step overdue. */
+const OVERDUE_POLL_MS = 60_000
+
+/**
+ * How many leads are overdue, for the badge — ADR-0017. Re-read on every
+ * navigation, every minute and when the tab comes back, rather than over a
+ * live stream of its own: a count a minute stale is fine, and a second
+ * stream per tab is not free. A failure shows no badge; the list itself says
+ * what went wrong.
+ */
+function useOverdueCount(path: string): number | undefined {
+  const [count, setCount] = useState<number | undefined>(undefined)
+  useEffect(() => {
+    let controller = new AbortController()
+    const load = () => {
+      controller.abort()
+      controller = new AbortController()
+      fetchLeads({ isSpam: false, nextStep: 'overdue', limit: 1, offset: 0 }, controller.signal).then(
+        (page) => setCount(page.total),
+        () => undefined,
+      )
+    }
+    load()
+    const timer = window.setInterval(load, OVERDUE_POLL_MS)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [path])
+  return count
+}
+
 /** Signs out from a bookmark or the address bar — ADR-0013. */
 export const SIGN_OUT_PATH = '/sign-out'
 
@@ -52,7 +93,7 @@ function sectionOf<T extends string>(match: RegExpExecArray | null, sections: Re
  * settings areas belong to the menus, not to a tab, and light none.
  */
 function tabFor(path: string): string | undefined {
-  if (path === '/board' || path === '/spam') return path
+  if (path === '/board' || path === '/spam' || path === FOLLOW_UPS_PATH) return path
   if (path === '/' || path.startsWith('/leads')) return '/'
   return undefined
 }
@@ -83,6 +124,9 @@ function screenFor(path: string, props: ScreenProps) {
 
   if (path === '/') {
     return <LeadList key="leads" isSpam={false} onSessionExpired={onSessionExpired} />
+  }
+  if (path === FOLLOW_UPS_PATH) {
+    return <LeadList key="follow-ups" isSpam={false} followUps onSessionExpired={onSessionExpired} />
   }
   if (path === '/spam') {
     // Keyed apart from the funnel list so switching views resets its filters
@@ -207,6 +251,7 @@ export function AppShell({
   }
 
   const tab = tabFor(path)
+  const overdue = useOverdueCount(path)
 
   return (
     <div className="app">
@@ -217,6 +262,14 @@ export function AppShell({
         <nav className="topnav" aria-label="Sections">
           <Link to="/" aria-current={tab === '/' ? 'page' : undefined}>
             Leads
+          </Link>
+          <Link to={FOLLOW_UPS_PATH} aria-current={tab === FOLLOW_UPS_PATH ? 'page' : undefined}>
+            Follow-ups
+            {overdue !== undefined && overdue > 0 && (
+              <span className="badge" aria-label={`${overdue} overdue`}>
+                {overdue > 99 ? '99+' : overdue}
+              </span>
+            )}
           </Link>
           <Link to="/board" aria-current={tab === '/board' ? 'page' : undefined}>
             Board

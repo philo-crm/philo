@@ -6,7 +6,8 @@ import {
   promoteLead,
   PAGE_SIZE,
 } from './api.ts'
-import { formatDateTime, formatElapsed, leadContact, leadTitle } from './format.ts'
+import { formatDateTime, formatElapsed, formatNextStep, leadContact, leadTitle } from './format.ts'
+import { NextStepBadge } from './LeadNextStep.tsx'
 import type { LeadQuery } from './api.ts'
 import { useFunnels, useSelectedFunnel } from './FunnelPicker.tsx'
 import { useLiveChanges } from './live.ts'
@@ -17,6 +18,11 @@ import { useResource, useSessionGuard } from './useResource.ts'
 export interface LeadListProps {
   /** The spam view is the same list over the quarantine — see DESIGN.md (Intake endpoint). */
   isSpam: boolean
+  /**
+   * The follow-up view — ADR-0017: the same list, opened on what is due today
+   * or overdue, soonest first. Where the overdue badge, push and the digest link.
+   */
+  followUps?: boolean | undefined
   onSessionExpired: () => void
 }
 
@@ -26,9 +32,10 @@ const SEARCH_DEBOUNCE_MS = 250
 const ALL_STAGES = 'all'
 const ALL_FUNNELS = 'all'
 
-/** The orders the list offers — ADR-0014. The first is the server's default. */
+/** The orders the list offers — ADR-0014, ADR-0017. The first is the server's default. */
 const SORTS: Record<string, { label: string; query: Pick<LeadQuery, 'sort' | 'order'> }> = {
   newest: { label: 'Newest', query: {} },
+  nextStep: { label: 'Next step, soonest', query: { sort: 'nextStep', order: 'asc' } },
   longestInStage: { label: 'Longest in stage', query: { sort: 'stageEntered', order: 'asc' } },
   recentContact: { label: 'Recently contacted', query: { sort: 'lastContact', order: 'desc' } },
 }
@@ -43,7 +50,16 @@ const WAITING: Record<string, { label: string; query: Pick<LeadQuery, 'inStageOv
   inStage168: { label: 'In stage over 7 days', query: { inStageOver: 168 } },
 }
 
-export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
+/** The next-step filter — ADR-0017. */
+const NEXT_STEPS: Record<string, { label: string; query: Pick<LeadQuery, 'nextStep'> }> = {
+  any: { label: 'Any', query: {} },
+  due: { label: 'Due today or overdue', query: { nextStep: 'due' } },
+  overdue: { label: 'Overdue', query: { nextStep: 'overdue' } },
+  set: { label: 'Has a next step', query: { nextStep: 'set' } },
+  none: { label: 'No next step', query: { nextStep: 'none' } },
+}
+
+export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadListProps) {
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   /**
@@ -57,8 +73,9 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
     stageId: undefined,
   })
   const [paging, setPaging] = useState<{ funnelId: number | undefined; offset: number }>({ funnelId: undefined, offset: 0 })
-  const [sortKey, setSortKey] = useState('newest')
+  const [sortKey, setSortKey] = useState(followUps ? 'nextStep' : 'newest')
   const [waitingKey, setWaitingKey] = useState('any')
+  const [nextStepKey, setNextStepKey] = useState(followUps ? 'due' : 'any')
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [promotingId, setPromotingId] = useState<number | undefined>(undefined)
 
@@ -111,13 +128,14 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
               // The quarantine is read newest first and has no stages to wait in.
               ...(isSpam ? {} : SORTS[sortKey]?.query),
               ...(isSpam ? {} : WAITING[waitingKey]?.query),
+              ...(isSpam ? {} : NEXT_STEPS[nextStepKey]?.query),
               limit: PAGE_SIZE,
               offset,
             },
             signal,
           )
         : new Promise<never>(() => undefined),
-    [ready, isSpam, funnelId, stageId, search, sortKey, waitingKey, offset],
+    [ready, isSpam, funnelId, stageId, search, sortKey, waitingKey, nextStepKey, offset],
   )
   const page = useResource(loadLeads)
   // Stages belong to a funnel (ADR-0009), so the stage filter offers one
@@ -186,7 +204,7 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
     <section className="screen">
       <header className="screen-head">
         <div className="screen-title">
-          <h1>{isSpam ? 'Spam' : 'Leads'}</h1>
+          <h1>{isSpam ? 'Spam' : followUps ? 'Follow-ups' : 'Leads'}</h1>
           <p className="count" aria-live="polite">
             {page.loading && page.data === undefined
               ? 'Loading…'
@@ -268,6 +286,25 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
 
         {!isSpam && (
           <label className="field">
+            <span className="field-label">Next step</span>
+            <select
+              value={nextStepKey}
+              onChange={(event) => {
+                setNextStepKey(event.target.value)
+                setOffset(0)
+              }}
+            >
+              {Object.entries(NEXT_STEPS).map(([key, option]) => (
+                <option key={key} value={key}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {!isSpam && (
+          <label className="field">
             <span className="field-label">Waiting</span>
             <select
               value={waitingKey}
@@ -296,7 +333,9 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
         <p className="empty">
           {isSpam
             ? 'Nothing is quarantined.'
-            : search !== '' || stageId !== undefined || funnelId !== undefined || waitingKey !== 'any'
+            : followUps && nextStepKey === 'due' && search === '' && stageId === undefined && waitingKey === 'any'
+              ? 'Nothing is due. Every promise is kept or still ahead.'
+            : search !== '' || stageId !== undefined || funnelId !== undefined || waitingKey !== 'any' || nextStepKey !== 'any'
               ? 'No leads match those filters.'
               : 'No leads yet. They appear here as the intake form is submitted.'}
         </p>
@@ -311,6 +350,7 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
                 {!isSpam && <th scope="col">Stage</th>}
                 {!isSpam && <th scope="col">In stage</th>}
                 {!isSpam && <th scope="col">Last contact</th>}
+                {!isSpam && <th scope="col">Next step</th>}
                 <th scope="col">Source</th>
                 <th scope="col">Received</th>
                 {isSpam && <th scope="col">Action</th>}
@@ -343,6 +383,18 @@ export function LeadList({ isSpam, onSessionExpired }: LeadListProps) {
                       title={lead.lastContactAt === null ? undefined : formatDateTime(lead.lastContactAt)}
                     >
                       {lead.lastContactAt === null ? 'None' : `${formatElapsed(lead.lastContactAt)} ago`}
+                    </td>
+                  )}
+                  {!isSpam && (
+                    <td className="next-step-cell" title={lead.nextStep?.note ?? undefined}>
+                      {lead.nextStep === null ? (
+                        <span className="muted">—</span>
+                      ) : (
+                        <>
+                          <span className="numeric">{formatNextStep(lead.nextStep.at)}</span>{' '}
+                          <NextStepBadge nextStep={lead.nextStep} />
+                        </>
+                      )}
                     </td>
                   )}
                   <td className="muted">{lead.source ?? '—'}</td>

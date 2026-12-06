@@ -162,16 +162,16 @@ Each lead can carry the next thing promised to it ("call back Tuesday"), and
 the list shows who is overdue. This is the follow-up list people now keep on
 paper. It does not add an owner: ADR-0012's unowned leads stand.
 
-- [ ] 4.0 New ADR. It should decide:
+- [x] 4.0 [ADR-0017](adr/0017-next-step-date.md). It decides:
   - the columns: a nullable `next_step_at` plus a short note
   - who can set or clear it (any user, like `details`)
   - whether a contact note offers to clear it
   - what the timeline records: the date and the note, or only that it changed
   - the overdue reminder channel and when it goes out: a daily push and email
     digest, best-effort under ADR-0004
-- [ ] 4.1 Schema and service: migration, `update_lead`, a `nextStepDue`
-      filter and a sort; REST, SDK and MCP
-- [ ] 4.2 PWA: a list column, a control on the lead, an overdue badge
+- [x] 4.1 Schema and service: migration, `update_lead`, a `nextStepDue`
+      filter and a sort; REST, SDK and MCP (#125)
+- [x] 4.2 PWA: a list column, a control on the lead, an overdue badge (#128)
 - [ ] 4.3 Daily overdue digest
 
 ## Phase 5: two-way email (#82)
