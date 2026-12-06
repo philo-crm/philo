@@ -2,7 +2,8 @@ import { asc, eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { leads, leadEvents, stages } from '../src/db/schema.ts'
 import type { ChangeFeed } from '../src/events/feed.ts'
-import { MAX_RULE_HOURS, MAX_RULES, sweepRules } from '../src/rules/service.ts'
+import { MAX_RULE_HOURS, MAX_RULES, startRuleRunner, sweepRules } from '../src/rules/service.ts'
+import { stageRules } from '../src/db/schema.ts'
 import {
   cleanupTestApps,
   createPerson,
@@ -363,6 +364,105 @@ describe('the sweep', () => {
     expect(note.status).toBeLessThan(300)
     expect(sweepRules(testApp.db, undefined, new Date()).moved).toEqual([])
     expect(stageOf(testApp, lead)).toBe(r.fromStageId)
+  })
+})
+
+describe('the sweep re-checks each move', () => {
+  /** Two due leads, oldest first; `between` runs after the first move is published. */
+  async function twoDue(between: (testApp: TestApp, rule: Rule, second: number) => void) {
+    const testApp = createTestApp()
+    const auth = await setupAdmin(testApp)
+    const now = Date.now()
+    const first = await submit(testApp, 'First')
+    const second = await submit(testApp, 'Second')
+    age(testApp, first, now, 50)
+    age(testApp, second, now, 30)
+    const r = await rule(testApp, auth)
+    await enable(testApp, auth, r, { expectedCount: 2 })
+    const changes: Pick<ChangeFeed, 'publishLead'> = {
+      publishLead: (_db, _type, leadId) => {
+        if (leadId === first) between(testApp, r, second)
+      },
+    }
+    const result = sweepRules(testApp.db, changes, new Date(now))
+    return { testApp, r, first, second, result }
+  }
+
+  it('skips the rest once the rule is turned off', async () => {
+    const { testApp, r, first, second, result } = await twoDue((t, live) => {
+      t.db.update(stageRules).set({ enabled: false }).where(eq(stageRules.id, live.id)).run()
+    })
+    expect(result.moved).toEqual([{ leadId: first, ruleId: r.id }])
+    expect(stageOf(testApp, second)).toBe(r.fromStageId)
+  })
+
+  it('tests the rule as it now stands, not as it was selected', async () => {
+    const { result, first, r } = await twoDue((t, live) => {
+      t.db.update(stageRules).set({ hours: 40 }).where(eq(stageRules.id, live.id)).run()
+    })
+    expect(result.moved).toEqual([{ leadId: first, ruleId: r.id }])
+  })
+
+  it('leaves a lead a person moved in the meantime', async () => {
+    const { testApp, result, first, second, r } = await twoDue((t, _rule, lead) => {
+      const other = funnel(t).stageIds[2]!
+      t.db.update(leads).set({ currentStageId: other }).where(eq(leads.id, lead)).run()
+    })
+    expect(result.moved).toEqual([{ leadId: first, ruleId: r.id }])
+    expect(stageOf(testApp, second)).toBe(funnel(testApp).stageIds[2])
+  })
+
+  it('moves at most the sweep limit, longest overdue first', async () => {
+    const testApp = createTestApp()
+    const auth = await setupAdmin(testApp)
+    const now = Date.now()
+    const newer = await submit(testApp, 'Newer')
+    const older = await submit(testApp, 'Older')
+    age(testApp, newer, now, 30)
+    age(testApp, older, now, 90)
+    const r = await rule(testApp, auth)
+    await enable(testApp, auth, r, { expectedCount: 2 })
+    expect(sweepRules(testApp.db, undefined, new Date(now), 1).moved).toEqual([{ leadId: older, ruleId: r.id }])
+    expect(sweepRules(testApp.db, undefined, new Date(now), 1).moved).toEqual([{ leadId: newer, ruleId: r.id }])
+  })
+
+  it('runs at start through the runner, and stops', async () => {
+    const testApp = createTestApp()
+    const auth = await setupAdmin(testApp)
+    const lead = await submit(testApp, 'Waiting')
+    age(testApp, lead, Date.now(), 30)
+    const r = await rule(testApp, auth)
+    await enable(testApp, auth, r, { expectedCount: 1 })
+    const { calls, changes } = recorder()
+    const stop = startRuleRunner(testApp.db, changes, 60_000)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    stop()
+    expect(stageOf(testApp, lead)).toBe(r.toStageId)
+    expect(calls).toHaveLength(1)
+  })
+})
+
+describe('rule scoping and input', () => {
+  it('does not reach a rule through another funnel', async () => {
+    const testApp = createTestApp()
+    const auth = await setupAdmin(testApp)
+    const r = await rule(testApp, auth)
+    const made = await testApp.app.request('/api/v1/funnels', jsonPost({ name: 'Other' }, { authorization: auth }))
+    const otherId = ((await made.json()) as { funnel: { id: number } }).funnel.id
+    const elsewhere = { ...r, funnelId: otherId }
+    expect((await preview(testApp, auth, elsewhere)).status).toBe(404)
+    expect((await enable(testApp, auth, elsewhere, { expectedCount: 0 })).status).toBe(404)
+    expect((await patch(testApp, auth, elsewhere, { enabled: false })).status).toBe(404)
+    const deleted = await testApp.app.request(`/api/v1/funnels/${otherId}/rules/${r.id}`, request('DELETE', undefined, auth))
+    expect(deleted.status).toBe(404)
+  })
+
+  it('refuses an explicit null rather than keeping the stored value', async () => {
+    const testApp = createTestApp()
+    const auth = await setupAdmin(testApp)
+    const r = await rule(testApp, auth)
+    expect((await patch(testApp, auth, r, { hours: null })).body.error).toBe('invalid_hours')
+    expect((await preview(testApp, auth, r, { fromStageId: null })).body.error).toBe('invalid_stage')
   })
 })
 

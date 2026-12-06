@@ -225,6 +225,12 @@ describe('PhiloClient', () => {
     expect(failure).toMatchObject({ status: 502, code: 'send_failed', detail: '535 nope', retryAfterSeconds: 4 })
   })
 
+  it('keeps the other fields of an error body on extra', async () => {
+    const { fetch } = recorder(() => json({ error: 'preview_changed', count: 3 }, 409))
+    const failure = await new PhiloClient({ fetch }).funnels.rules.enable(1, 2, 1).catch((e) => e)
+    expect(failure).toMatchObject({ status: 409, code: 'preview_changed', extra: { count: 3 } })
+  })
+
   it('leaves the code empty for a non-JSON error body', async () => {
     const { fetch } = recorder(() => new Response('<html>bad gateway</html>', { status: 401 }))
     const failure = await new PhiloClient({ fetch }).auth.session().catch((e) => e)

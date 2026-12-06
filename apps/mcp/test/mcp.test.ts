@@ -473,6 +473,9 @@ describe('mcp lead tools', () => {
       const created = await call('create_stage_rule', { funnelId, fromStageId: from, condition: 'no_contact', hours: 48, toStageId: to })
       const rule = created.data['rule'] as { id: number; enabled: boolean }
       expect(rule.enabled).toBe(false)
+      // The refusal names the blocking rules, as the REST body does.
+      const blocked = await call('delete_stage', { stageId: to })
+      expect(blocked.data).toMatchObject({ error: 'stage_in_use', rules: [rule.id] })
 
       const preview = await call('preview_stage_rule', { funnelId, ruleId: rule.id })
       expect(preview.data).toMatchObject({ total: 0, leads: [] })

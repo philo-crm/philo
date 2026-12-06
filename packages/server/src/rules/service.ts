@@ -23,6 +23,12 @@ export const MAX_RULE_HOURS = 8_760
 export const RULE_PREVIEW_LIMIT = 200
 /** How often the runner sweeps. */
 export const RULE_SWEEP_MS = 60_000
+/**
+ * Moves one sweep makes at most; the rest wait for the next. A rule enabled
+ * over a big backlog then drains it a minute at a time, without holding the
+ * process (and every webhook that move fires) in one long loop.
+ */
+export const RULE_SWEEP_LIMIT = 500
 
 const HOUR_MS = 3_600_000
 
@@ -197,12 +203,14 @@ interface RuleInput {
  * different, a known condition, whole hours in range.
  */
 function shapeOf(db: Reader, funnelId: number, base: Partial<StageRule>, input: RuleInput): Result<RuleShape & { toStageId: number }, RuleError> {
-  const condition = input.condition ?? base.condition
+  // Left out keeps the stored value; an explicit null is refused, not ignored.
+  const pick = <K extends keyof RuleInput & keyof StageRule>(key: K): unknown => (input[key] === undefined ? base[key] : input[key])
+  const condition = pick('condition')
   if (!isCondition(condition)) return err('invalid_condition')
-  const hours = input.hours ?? base.hours
+  const hours = pick('hours')
   if (!isHours(hours)) return err('invalid_hours')
-  const fromStageId = stageInFunnel(db, input.fromStageId ?? base.fromStageId, funnelId)
-  const toStageId = stageInFunnel(db, input.toStageId ?? base.toStageId, funnelId)
+  const fromStageId = stageInFunnel(db, pick('fromStageId'), funnelId)
+  const toStageId = stageInFunnel(db, pick('toStageId'), funnelId)
   if (fromStageId === undefined || toStageId === undefined || fromStageId === toStageId) return err('invalid_stage')
   return ok({ fromStageId, toStageId, condition, hours })
 }
@@ -321,7 +329,12 @@ export interface SweepResult {
  * touched. Each committed move is published as a person's would be, with the
  * rule as the actor.
  */
-export function sweepRules(db: Db, changes: Pick<ChangeFeed, 'publishLead'> | undefined, now = new Date()): SweepResult {
+export function sweepRules(
+  db: Db,
+  changes: Pick<ChangeFeed, 'publishLead'> | undefined,
+  now = new Date(),
+  limit = RULE_SWEEP_LIMIT,
+): SweepResult {
   const enabled = db.select().from(stageRules).where(eq(stageRules.enabled, true)).orderBy(asc(stageRules.id)).all().map(toRule)
   const best = new Map<number, { rule: StageRule; due: number }>()
   for (const rule of enabled) {
@@ -339,28 +352,32 @@ export function sweepRules(db: Db, changes: Pick<ChangeFeed, 'publishLead'> | un
     }
   }
 
+  // Longest overdue first, so a capped sweep drains a backlog in order.
+  const queue = [...best].toSorted(([a, x], [b, y]) => x.due - y.due || a - b).slice(0, limit)
   const moved: SweepResult['moved'] = []
-  for (const [leadId, { rule }] of best) {
+  for (const [leadId, { rule }] of queue) {
     const actor = `rule:${rule.id}` as const
     const outcome = db.transaction((tx) => {
-      const [live] = tx
-        .select({ id: stageRules.id })
+      // Re-read the rule as it is now — enabled, and with its current stages
+      // and hours — and the lead under that rule's condition: still in the
+      // stage, still not spam, still past the deadline.
+      const [row] = tx
+        .select()
         .from(stageRules)
         .where(and(eq(stageRules.id, rule.id), eq(stageRules.enabled, true)))
         .limit(1)
         .all()
-      if (live === undefined) return undefined
-      // Re-read under the same condition the rule was selected by: still in the
-      // stage, still not spam, still past the deadline.
+      if (row === undefined) return undefined
+      const live = toRule(row)
       const [still] = tx
         .select({ stageId: leads.currentStageId, stageName: stages.name, funnelId: stages.pipelineId })
         .from(leads)
         .innerJoin(stages, eq(stages.id, leads.currentStageId))
-        .where(and(eq(leads.id, leadId), dueWhere(rule, now)))
+        .where(and(eq(leads.id, leadId), dueWhere(live, now)))
         .limit(1)
         .all()
       if (still === undefined) return undefined
-      const result = moveLeadInTx(tx, leadId, rule.toStageId, actor, { rule: rule.id })
+      const result = moveLeadInTx(tx, leadId, live.toStageId, actor, { rule: live.id })
       return result === 'moved' ? still : undefined
     })
     if (outcome === undefined) continue

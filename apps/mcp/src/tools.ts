@@ -87,10 +87,10 @@ function json(value: unknown): CallToolResult {
  * A refusal. `isError` rather than a thrown exception, so the model sees the
  * code and can correct the call instead of the whole request failing.
  */
-function failure(error: string, detail?: string | undefined): CallToolResult {
+function failure(error: string, detail?: string | undefined, extra: Readonly<Record<string, unknown>> = {}): CallToolResult {
   return {
     content: [
-      { type: 'text', text: JSON.stringify({ error, ...(detail === undefined ? {} : { detail }) }) },
+      { type: 'text', text: JSON.stringify({ ...extra, error, ...(detail === undefined ? {} : { detail }) }) },
     ],
     isError: true,
   }
@@ -109,7 +109,7 @@ async function call(key: string | null, request: () => Promise<unknown>): Promis
     const value = await request()
     return json(key === null ? value : { [key]: value })
   } catch (error) {
-    if (error instanceof ApiError) return failure(error.code === '' ? `http_${error.status}` : error.code, error.detail)
+    if (error instanceof ApiError) return failure(error.code === '' ? `http_${error.status}` : error.code, error.detail, error.extra)
     throw error
   }
 }
