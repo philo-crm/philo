@@ -15,6 +15,7 @@ import {
   updateLeadChecklist,
   updateLeadDetails,
   updateLeadFieldValues,
+  updateLeadNextStep,
   uploadAttachment,
   CONTACT_KINDS,
   MAX_ATTACHMENT_BYTES,
@@ -38,6 +39,13 @@ import {
 import { useFunnels } from './FunnelPicker.tsx'
 import { LeadChecklistPanel } from './LeadChecklist.tsx'
 import { LeadFieldsPanel } from './LeadFields.tsx'
+import {
+  EMPTY_NOTE_NEXT_STEP,
+  NextStepPanel,
+  NoteNextStepFields,
+  noteNextStep,
+  type NoteNextStepState,
+} from './LeadNextStep.tsx'
 import { Link, navigate } from './router.tsx'
 import { useLiveChanges } from './live.ts'
 import { useResource, useSessionGuard } from './useResource.ts'
@@ -82,6 +90,8 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
   const [contactKind, setContactKind] = useState<ContactKind | ''>('')
   /** Empty: it happened now. */
   const [contactedAt, setContactedAt] = useState('')
+  /** What a contact note does to the next step — ADR-0017. */
+  const [noteStep, setNoteStep] = useState<NoteNextStepState>(EMPTY_NOTE_NEXT_STEP)
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [busy, setBusy] = useState(false)
 
@@ -160,15 +170,17 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
     event.preventDefault()
     const trimmed = note.trim()
     if (busy || trimmed === '') return
+    const nextStep = contactKind === '' || record === undefined ? undefined : noteNextStep(noteStep, record.nextStep)
     const input =
       contactKind === ''
         ? trimmed
-        : { note: trimmed, contact: contactKind, contactedAt: localInputToIso(contactedAt) }
+        : { note: trimmed, contact: contactKind, contactedAt: localInputToIso(contactedAt), nextStep }
     // Cleared only on success, so a failed send does not lose what was typed.
     if (await run(() => addLeadNote(leadId, input))) {
       setNote('')
       setContactKind('')
       setContactedAt('')
+      setNoteStep(EMPTY_NOTE_NEXT_STEP)
     }
   }
 
@@ -327,6 +339,14 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
         </div>
       </div>
 
+      {!record.isSpam && (
+        <NextStepPanel
+          nextStep={record.nextStep}
+          busy={busy}
+          onSave={(nextStep) => run(() => updateLeadNextStep(leadId, nextStep))}
+        />
+      )}
+
       <LeadFieldsPanel
         fields={fieldDefinitions.data}
         values={record.fieldValues}
@@ -408,6 +428,9 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
               </label>
             )}
           </div>
+          {contactKind !== '' && !record.isSpam && (
+            <NoteNextStepFields current={record.nextStep} state={noteStep} onChange={setNoteStep} />
+          )}
           <button type="submit" disabled={busy || note.trim() === ''}>
             {busy ? 'Saving…' : 'Add note'}
           </button>

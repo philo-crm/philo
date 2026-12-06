@@ -127,6 +127,8 @@ export interface FakeApi {
   password: string
   /** Every invite or reset link the fake handed out — the server keeps only their hashes. */
   links: string[]
+  /** The instance's time zone — ADR-0017. */
+  timezone: string
   /** Every request the app made, in order. */
   calls: {
     method: string
@@ -303,6 +305,7 @@ function listLeads(api: FakeApi, query: URLSearchParams) {
   const search = query.get('search')?.toLowerCase() ?? ''
   const limit = Number(query.get('limit') ?? '50')
   const offset = Number(query.get('offset') ?? '0')
+  const nextStep = query.get('nextStep')
   const noContactOver = query.get('noContactOver')
   const cutoff = noContactOver === null ? undefined : Date.now() - Number(noContactOver) * 3_600_000
 
@@ -312,7 +315,12 @@ function listLeads(api: FakeApi, query: URLSearchParams) {
       (stage === null || lead.stageId === Number(stage)) &&
       (funnel === null || lead.funnelId === Number(funnel)) &&
       (search === '' || searchable(lead).includes(search)) &&
-      (cutoff === undefined || lead.lastContactAt === null || Date.parse(lead.lastContactAt) <= cutoff),
+      (cutoff === undefined || lead.lastContactAt === null || Date.parse(lead.lastContactAt) <= cutoff) &&
+      (nextStep === null ||
+        (nextStep === 'none' && lead.nextStep === null) ||
+        (nextStep === 'set' && lead.nextStep !== null) ||
+        (nextStep === 'due' && lead.nextStep?.due === true) ||
+        (nextStep === 'overdue' && lead.nextStep?.overdue === true)),
   )
   return {
     leads: matched.slice(offset, offset + limit),
@@ -320,6 +328,28 @@ function listLeads(api: FakeApi, query: URLSearchParams) {
     limit,
     offset,
   }
+}
+
+/** A next step as the server reads it back, against UTC's clock — ADR-0017. */
+export function fakeNextStep(at: string, note: string | null = null) {
+  const now = new Date().toISOString()
+  const today = now.slice(0, 10)
+  const overdue = at.length === 10 ? at < today : at < now.slice(0, 16)
+  return { at, note, overdue, due: overdue || at.slice(0, 10) === today }
+}
+
+/** Applies a `nextStep` write and records it, as the server's one transaction does. */
+function applyNextStep(lead: LeadDetail, raw: unknown) {
+  if (raw === undefined) return
+  const write = raw as { at: string; note?: string | null } | null
+  const next = write === null ? null : fakeNextStep(write.at, write.note ?? null)
+  if (next?.at === lead.nextStep?.at && next?.note === lead.nextStep?.note) return
+  pushEvent(lead, {
+    type: 'next_step_changed',
+    payload: { from: lead.nextStep?.at ?? null, to: next?.at ?? null },
+    actor: `user:${TEST_USER.id}`,
+  })
+  lead.nextStep = next
 }
 
 function defaultFunnel(api: FakeApi): number {
@@ -796,6 +826,16 @@ function toSettingsResponse(stored: StoredEmailSettings): EmailSettings {
  */
 function handleEmailSettings(api: FakeApi, method: string, path: string, body: unknown): Response | undefined {
   const payload = (body ?? {}) as Record<string, unknown>
+
+  if (path === '/api/v1/settings/schedule' && method === 'GET') {
+    return jsonResponse(200, { settings: { timezone: api.timezone } })
+  }
+  if (path === '/api/v1/settings/schedule' && method === 'PATCH') {
+    const timezone = payload['timezone']
+    if (typeof timezone !== 'string' || timezone === '') return jsonResponse(400, { error: 'invalid_timezone' })
+    api.timezone = timezone
+    return jsonResponse(200, { settings: { timezone } })
+  }
 
   if (path === '/api/v1/settings/email' && method === 'GET') {
     return jsonResponse(200, { settings: toSettingsResponse(api.emailSettings) })
@@ -1532,6 +1572,7 @@ function handle(
     }
     lead.checklist = Object.fromEntries(results)
     lead.checklistStatus = checklistStatusOf(api, lead)
+    applyNextStep(lead, payload['nextStep'])
     return jsonResponse(200, { lead })
   }
   if (method === 'POST' && action === '/notes') {
@@ -1547,6 +1588,7 @@ function handle(
     if (Date.parse(contactedAt) > Date.now() + 60_000) return jsonResponse(400, { error: 'invalid_contacted_at' })
     pushEvent(lead, { type: 'note_added', payload: { note, contact, contactedAt }, actor: `user:${TEST_USER.id}` })
     if (lead.lastContactAt === null || contactedAt > lead.lastContactAt) lead.lastContactAt = contactedAt
+    applyNextStep(lead, payload['nextStep'])
     return jsonResponse(200, { lead })
   }
   if (method === 'POST' && action === '/stage') {
@@ -1694,6 +1736,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     rolesManagedByIdp: false,
     password: TEST_PASSWORD,
     links: [],
+    timezone: 'UTC',
     calls: [],
     ...rest,
   }

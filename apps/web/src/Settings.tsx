@@ -12,6 +12,7 @@ import { ApiKeys } from './ApiKeys.tsx'
 import { FunnelList } from './FunnelSettings.tsx'
 import { isStandalone, isIosSafari } from './install.ts'
 import { People } from './People.tsx'
+import { ScheduleSettings } from './ScheduleSettings.tsx'
 import {
   disablePush,
   enablePush,
@@ -26,6 +27,7 @@ import { Webhooks } from './Webhooks.tsx'
 /** The server's own settings, as opposed to a funnel's — each one a page of the area. */
 export const SETTINGS_SECTIONS = {
   email: 'Email & business',
+  schedule: 'Time zone',
   funnels: 'Funnels',
   people: 'People',
   notifications: 'Notifications',
@@ -65,6 +67,7 @@ export function Settings({ section, isAdmin, currentUserId, onSessionExpired }: 
     >
       {!allowed && <AdminOnly />}
       {allowed && showing === 'email' && <EmailSettings onSessionExpired={onSessionExpired} />}
+      {allowed && showing === 'schedule' && <ScheduleSettings onSessionExpired={onSessionExpired} />}
       {allowed && showing === 'funnels' && <FunnelList onSessionExpired={onSessionExpired} />}
       {allowed && showing === 'people' && <People currentUserId={currentUserId} onSessionExpired={onSessionExpired} />}
       {showing === 'notifications' && <PushNotifications onSessionExpired={onSessionExpired} />}
