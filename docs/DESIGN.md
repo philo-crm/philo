@@ -449,7 +449,10 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   through Resend (`smtp.resend.com`); any SMTP provider works without code
   changes. SPF/DKIM/domain verification is provider-side — a docs section.
 - **Replies go to a real inbox.** The acknowledgment sets `Reply-To` to the
-  configured business address. Philo does not receive inbound email.
+  configured business address. Philo does not receive inbound email yet:
+  [ADR-0019](adr/0019-two-way-email.md) designs two-way email (messages on
+  the timeline, plus-addressed reply tokens, IMAP intake), and each ROADMAP
+  phase 5 slice updates this section as it lands.
 - **Templates live in the DB**, editable in the UI and via MCP. Engine:
   **Handlebars** (HTML-escaping by default). Variables: `{{lead.name}}`,
   `{{lead.email}}`, `{{lead.phone}}`, `{{lead.source}}`,

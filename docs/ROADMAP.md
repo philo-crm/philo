@@ -179,10 +179,10 @@ paper. It does not add an owner: ADR-0012's unowned leads stand.
 Depends on 1.1. Phase 4 is optional: a sent email can offer to move the next
 step.
 
-Slices are ordered so that each one is useful alone. SMS is not scheduled
-until decision D2 is made.
+Slices are ordered so that each one is useful alone. D1 and D2 were decided on
+2026-12-06; SMS is still not scheduled.
 
-- [ ] 5.0 New ADR for #82. It should decide:
+- [x] 5.0 New ADR for #82 ([ADR-0019](adr/0019-two-way-email.md)). It decides:
   - message storage: bodies in their own table, pointed to by timeline
     events, as ADR-0014 suggests, with erasure cascading to that table and to
     the review queue
@@ -206,7 +206,7 @@ until decision D2 is made.
       drafts and a person approves
 - [ ] 5.5 Import an existing thread, or forward one to a lead's address
 - [ ] 5.6 Flag inbound content that looks sensitive, in the form D1 settles
-- [ ] SMS: its own ADR after D2. Not scheduled.
+- [ ] SMS: its own ADR, honoring opt-outs only (D2). Not scheduled.
 
 ## Phase 6: saved views and a close reason
 
@@ -269,8 +269,8 @@ it.
 
 | # | Decision | Blocks | Options |
 |---|---|---|---|
-| D1 | #82 asks that flagged sensitive content be restricted to permitted users. ADR-0012 says every user works every lead, and there are no per-field permissions. | 5.0, 5.6 | Flag only, with no new permissions (recommended for the first version). Or admin-only visibility for flagged content, amending ADR-0012. Or drop the requirement. |
-| D2 | SMS needs STOP and HELP handling. #82 also asks for a consent audit trail, which comes close to the compliance record-keeping that the guardrail rules out. | SMS | Honor opt-outs only. Or keep a consent trail, as a deliberate exception to the guardrail recorded in an ADR. Or leave SMS out. |
+| D1 | #82 asks that flagged sensitive content be restricted to permitted users. ADR-0012 says every user works every lead, and there are no per-field permissions. | 5.0, 5.6 | **Decided 2026-12-06: flag only, with no new permissions** (ADR-0019). |
+| D2 | SMS needs STOP and HELP handling. #82 also asks for a consent audit trail, which comes close to the compliance record-keeping that the guardrail rules out. | SMS | **Decided 2026-12-06: honor opt-outs only**, no consent trail (ADR-0019). |
 
 ## Not on the roadmap
 
