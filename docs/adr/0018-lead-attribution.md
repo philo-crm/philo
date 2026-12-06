@@ -134,12 +134,13 @@ sample form and in the docs. Philo does not host it: the operator's page
 carries the code itself, so Philo is never a third-party script on their
 site.
 
-- On any page load whose URL has a UTM tag or a click id, and when nothing
-  is stored yet for this browser tab, it stores the tags, the click ids, the
-  landing path (no query) and the referrer's host (only when the referrer is
-  another site) in `sessionStorage`. The first such page wins, so a visitor
-  who clicks an ad and then browses three pages still submits the ad's
-  tags.
+- On any page load whose URL has a UTM tag or a click id, or whose referrer
+  is another site, and when nothing is stored yet for this browser tab, it
+  stores the tags, the click ids, the landing path (no query) and the
+  referrer's host (only when the referrer is another site) in
+  `sessionStorage`. The first such page wins, so a visitor who clicks an ad
+  and then browses three pages still submits the ad's tags, and one who
+  arrives from a job board with no tags still records the board's host.
 - On every page, it fills hidden inputs with those values in each form that
   posts to a Philo intake URL, adding the inputs if the form has none.
 - It sets no cookies, keeps nothing past the tab, and sends nothing on its
