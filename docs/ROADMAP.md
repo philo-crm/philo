@@ -97,15 +97,9 @@ Depends on 1.3 and 1.4.
 Rules gain conditions on typed field values and checklist results, so a lead
 can be routed by what it answered as well as by time.
 
-- [ ] 3.0 ADR amending ADR-0014. It should decide:
-  - the field conditions: equals, includes, empty or set, number above or
-    below, and date before or after
-  - the checklist conditions: the overall result, or one item's result
-  - whether a rule may combine a time condition with an answer condition
-  - when answer conditions are checked (the minute sweep, or also on write)
-  - what this phase keeps from ADR-0014: one action (move), created
-    disabled, a forced preview, and the actor `rule:<id>`. A rule never
-    messages the lead. Philo ships no sample rules.
+- [x] 3.0 [ADR-0016](adr/0016-rules-read-answers.md), amending ADR-0014
+      (#111). Rules may move on answers alone, with no wait; a cycle of
+      no-wait rules is refused. Answers are checked on the minute sweep only.
 - [ ] 3.1 Field-value conditions: service, runner, preview, REST, SDK, MCP
 - [ ] 3.2 Checklist conditions, same layers
 - [ ] 3.3 PWA rule editor support for both
