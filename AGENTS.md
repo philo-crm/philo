@@ -83,10 +83,12 @@ What it does not do, permanently:
 - Implement compliance-mandated forms or record-keeping workflows
 - Run or integrate background checks, consumer reports, or similar
   third-party screening
-- Hardcode use-case-specific PII as schema columns — sensitive data lives in
-  operator-defined `details`, never in typed columns
+- Hardcode use-case-specific PII as schema columns — sensitive data lives
+  only where the operator puts it: free-form `details`, or the typed fields
+  a funnel defines ([ADR-0014](docs/adr/0014-typed-fields-checklists-stage-timers.md)).
+  Philo ships and seeds no field definitions or checklist items of its own.
 
-If you find yourself building a regulated workflow or a typed PII column,
+If you find yourself building a regulated workflow or a hardcoded PII column,
 stop and flag it to the human instead of building it.
 
 ## Build and test

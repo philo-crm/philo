@@ -9,10 +9,12 @@ instance. Multi-tenancy is a permanent non-goal. Contributions that fit that
 scope are welcome; features outside it will not be merged into the core.
 
 Philo is a CRM, not a regulated workflow. Compliance-mandated forms or
-record-keeping, background-check or consumer-report integrations, and typed PII
-columns are out of scope and will not be merged; sensitive data an operator
+record-keeping, background-check or consumer-report integrations, and hardcoded
+PII columns are out of scope and will not be merged; sensitive data an operator
 chooses to keep lives in a lead's free-form `details`
-([ADR-0008](docs/adr/0008-lead-details-and-attachments.md)).
+([ADR-0008](docs/adr/0008-lead-details-and-attachments.md)) or in fields the
+operator defines for a funnel
+([ADR-0014](docs/adr/0014-typed-fields-checklists-stage-timers.md)).
 
 ## Developer Certificate of Origin (DCO)
 
