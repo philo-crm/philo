@@ -15,6 +15,70 @@ export function sampleForm(intakeUrl: string): string {
 </form>`
 }
 
+/** The intake path every form key sits under: what the script looks for in a form's action. */
+function intakePrefix(intakeUrl: string): string {
+  const at = intakeUrl.lastIndexOf('/api/intake/')
+  return at === -1 ? intakeUrl : intakeUrl.slice(0, at + '/api/intake/'.length)
+}
+
+/**
+ * The attribution snippet — ADR-0018. Pasted on the operator's own pages, never
+ * served by Philo. It remembers the first page of the visit that carried UTM
+ * tags, a click id or another site as referrer, in sessionStorage only, and
+ * fills hidden inputs on any form posting to this Philo. Written as plain ES5
+ * so it runs on whatever page it lands on, and kept short enough to read.
+ */
+export function attributionScript(intakeUrl: string): string {
+  return `<script>
+/* Philo: remembers where this visit came from (UTM tags, ad click ids, the
+   referring site's name) and adds it to forms that post to Philo. No cookies;
+   kept only in this tab, and sent only with the visitor's own form. */
+(function () {
+  var INTAKE = ${JSON.stringify(intakePrefix(intakeUrl))};
+  var KEY = 'philo_attribution';
+  var PARAMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
+    'fbclid', 'gclid', 'gbraid', 'wbraid', 'ttclid', 'li_fat_id'];
+  var store, saved = null;
+  try { store = window.sessionStorage; store.getItem(KEY); } catch (e) { return; }
+  try { saved = JSON.parse(store.getItem(KEY)); } catch (e) {}
+  if (!saved) {
+    var query = new URLSearchParams(location.search), found = {}, any = false, host = '';
+    PARAMS.forEach(function (name) {
+      var value = query.get(name);
+      if (value) { found[name] = value.slice(0, 500); any = true; }
+    });
+    try { host = new URL(document.referrer).hostname; } catch (e) {}
+    if (host && host !== location.hostname) { found._referrer = host; any = true; }
+    if (any) {
+      found._landing_page = location.pathname;
+      saved = found;
+      try { store.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
+    }
+  }
+  if (!saved) return;
+  function fill(form) {
+    var action = '';
+    try { action = new URL(form.getAttribute('action') || '', location.href).href; } catch (e) {}
+    if (action.indexOf(INTAKE) !== 0) return;
+    Object.keys(saved).forEach(function (name) {
+      var input = form.querySelector('input[name="' + name + '"]');
+      if (!input) {
+        input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = name;
+        form.appendChild(input);
+      }
+      if (!input.value) input.value = saved[name];
+    });
+  }
+  function fillAll() { Array.prototype.forEach.call(document.forms, fill); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fillAll);
+  else fillAll();
+  document.addEventListener('submit', function (event) { fill(event.target); }, true);
+})();
+</script>`
+}
+
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false)
 
@@ -41,6 +105,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
  */
 export function IntakeDetails({ form }: { form: FunnelForm }) {
   const sample = sampleForm(form.intakeUrl)
+  const script = attributionScript(form.intakeUrl)
   return (
     <div className="intake">
       <div className="field">
@@ -60,6 +125,18 @@ export function IntakeDetails({ form }: { form: FunnelForm }) {
         <summary>Sample form</summary>
         <pre className="intake-sample">{sample}</pre>
         <CopyButton text={sample} label={`Copy the ${form.name} sample form`} />
+      </details>
+      <details>
+        <summary>Where leads come from</summary>
+        <p className="hint">
+          Paste this script on every page of your website, before the closing <code>{'</body>'}</code>, to
+          record each lead&apos;s campaign (UTM tags), ad click id and the name of the site that sent them.
+          It sets no cookies, keeps what it found only in the visitor&apos;s open tab, and sends it only
+          with their form. Whether it needs the visitor&apos;s consent first depends on the law where you
+          operate, as with any ad tag.
+        </p>
+        <pre className="intake-sample">{script}</pre>
+        <CopyButton text={script} label={`Copy the ${form.name} attribution script`} />
       </details>
     </div>
   )
