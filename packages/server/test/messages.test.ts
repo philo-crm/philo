@@ -156,5 +156,6 @@ describe('textOfHtml', () => {
   it('leaves no tag behind, even one split around another', () => {
     expect(textOfHtml('<p>Hi <b>there</b></p><<script>script>alert(1)<</script>/script>ok')).not.toMatch(/<script/i)
     expect(textOfHtml('<p>One</p><p>Two &amp; three</p>')).toBe('One\nTwo & three')
+    expect(textOfHtml('<style>p { color: red }</style>Hello<br>world')).toBe('Hello\nworld')
   })
 })

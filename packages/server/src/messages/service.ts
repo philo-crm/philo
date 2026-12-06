@@ -135,18 +135,38 @@ function newMessageId(fromAddress: string): string {
   return `<${randomUUID()}@${domain}>`
 }
 
-/** HTML stripped to something readable, for the thread view of a template email. */
+/** Block-level closers that read as a line break. */
+const BREAK_TAGS = new Set(['br', 'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'tr'])
+
+/**
+ * HTML reduced to something readable, for the thread view and the plain-text
+ * part of a template email. A scan rather than a regex strip: every `<...>`
+ * is dropped whole, and a script or style element with all it holds. The
+ * result is shown and sent as text, never as HTML.
+ */
 export function textOfHtml(html: string): string {
-  // The result is plain text, never HTML, but strip until nothing changes so
-  // no tag can be reassembled from the pieces of another.
-  let text = html
-  for (let previous = ''; previous !== text; ) {
-    previous = text
-    text = text
-      .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n')
-      .replace(/<[^>]*>/g, '')
+  let text = ''
+  let i = 0
+  while (i < html.length) {
+    const open = html.indexOf('<', i)
+    if (open === -1) {
+      text += html.slice(i)
+      break
+    }
+    text += html.slice(i, open)
+    const close = html.indexOf('>', open + 1)
+    if (close === -1) break
+    const tag = /^\/?\s*([a-z0-9]+)/i.exec(html.slice(open + 1, close))?.[1]?.toLowerCase() ?? ''
+    const closing = html[open + 1] === '/'
+    i = close + 1
+    if (!closing && (tag === 'script' || tag === 'style')) {
+      const end = html.toLowerCase().indexOf(`</${tag}`, i)
+      if (end === -1) break
+      const after = html.indexOf('>', end)
+      i = after === -1 ? html.length : after + 1
+    } else if (BREAK_TAGS.has(tag) && (closing || tag === 'br')) {
+      text += '\n'
+    }
   }
   return text
     .replace(/&nbsp;/g, ' ')
