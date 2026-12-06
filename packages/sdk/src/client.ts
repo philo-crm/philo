@@ -18,6 +18,7 @@ import type {
   ChangeEvent,
   EmailSettings,
   EmailSettingsPatch,
+  ScheduleSettings,
   EmailTemplate,
   EmailTemplateDraft,
   EmailTemplatePatch,
@@ -94,6 +95,7 @@ function leadQueryString(query: LeadQuery): string {
     if (value !== '') params.set(key, value)
   }
   for (const check of query.checks ?? []) params.set(`check.${check.key}`, check.result)
+  if (query.nextStep !== undefined) params.set('nextStep', query.nextStep)
   if (query.sortField !== undefined) params.set('sort', `field:${query.sortField}`)
   else if (query.sort !== undefined) params.set('sort', query.sort)
   if (query.order !== undefined) params.set('order', query.order)
@@ -191,6 +193,7 @@ export class PhiloClient {
         ...(body.contactedAt === undefined
           ? {}
           : { contactedAt: body.contactedAt instanceof Date ? body.contactedAt.toISOString() : body.contactedAt }),
+        ...(body.nextStep === undefined ? {} : { nextStep: body.nextStep }),
       })
     },
 
@@ -498,6 +501,25 @@ export class PhiloClient {
     delete: async (id: number): Promise<StageRecord[]> => {
       const body = await this.#http.request<{ stages: StageRecord[] }>('DELETE', `${API}/stages/${id}`)
       return body.stages
+    },
+  }
+
+  /** The business's clock — ADR-0017. Admin only. */
+  readonly scheduleSettings = {
+    get: async (signal?: AbortSignal): Promise<ScheduleSettings> => {
+      const body = await this.#http.request<{ settings: ScheduleSettings }>(
+        'GET',
+        `${API}/settings/schedule`,
+        undefined,
+        signal,
+      )
+      return body.settings
+    },
+
+    /** An IANA zone name, such as `America/Chicago`; refused with `invalid_timezone` otherwise. */
+    update: async (patch: Partial<ScheduleSettings>): Promise<ScheduleSettings> => {
+      const body = await this.#http.request<{ settings: ScheduleSettings }>('PATCH', `${API}/settings/schedule`, patch)
+      return body.settings
     },
   }
 
