@@ -137,11 +137,18 @@ function newMessageId(fromAddress: string): string {
 
 /** HTML stripped to something readable, for the thread view of a template email. */
 export function textOfHtml(html: string): string {
-  return html
-    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
+  // The result is plain text, never HTML, but strip until nothing changes so
+  // no tag can be reassembled from the pieces of another.
+  let text = html
+  for (let previous = ''; previous !== text; ) {
+    previous = text
+    text = text
+      .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n')
+      .replace(/<[^>]*>/g, '')
+  }
+  return text
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')

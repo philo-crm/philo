@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { leadEvents, leadMessages, leads } from '../src/db/schema.ts'
-import { sweepMessages } from '../src/messages/service.ts'
+import { sweepMessages, textOfHtml } from '../src/messages/service.ts'
 import {
   cleanupTestApps,
   configureEmail,
@@ -149,5 +149,12 @@ describe('GET /api/v1/leads/:id/messages', () => {
     const res = await testApp.app.request(`/api/v1/leads/${leadId}`, request('DELETE', undefined, user))
     expect(res.status).toBe(204)
     expect(testApp.db.select().from(leadMessages).all()).toEqual([])
+  })
+})
+
+describe('textOfHtml', () => {
+  it('leaves no tag behind, even one split around another', () => {
+    expect(textOfHtml('<p>Hi <b>there</b></p><<script>script>alert(1)<</script>/script>ok')).not.toMatch(/<script/i)
+    expect(textOfHtml('<p>One</p><p>Two &amp; three</p>')).toBe('One\nTwo & three')
   })
 })
