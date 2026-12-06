@@ -21,6 +21,7 @@ import {
   MAX_DETAIL_KEY_LENGTH,
   MAX_NOTE_LENGTH,
   type ContactKind,
+  type Attribution,
   type LeadAttachmentRecord,
   type LeadDetail as LeadDetailRecord,
 } from './api.ts'
@@ -326,6 +327,8 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
           )}
         </div>
       </div>
+
+      <AttributionPanel attribution={record.attribution} />
 
       <LeadFieldsPanel
         fields={fieldDefinitions.data}
@@ -662,6 +665,51 @@ function AttachmentsPanel({ attachments, busy, onUpload, onDownload, onRemove, o
         <span className="field-label">Attach a file</span>
         <input type="file" disabled={busy} onChange={handleFile} />
       </label>
+    </div>
+  )
+}
+
+/** What each captured attribution key is called on the lead page, in reading order — ADR-0018. */
+const ATTRIBUTION_LABELS: ReadonlyArray<[keyof Attribution, string]> = [
+  ['utmSource', 'Source'],
+  ['utmMedium', 'Medium'],
+  ['utmCampaign', 'Campaign'],
+  ['utmTerm', 'Term'],
+  ['utmContent', 'Content'],
+  ['referrerHost', 'Referred by'],
+  ['landingPath', 'Landing page'],
+  ['fbclid', 'Meta ad click'],
+  ['gclid', 'Google ad click'],
+  ['gbraid', 'Google ad click (iOS app)'],
+  ['wbraid', 'Google ad click (iOS web)'],
+  ['ttclid', 'TikTok ad click'],
+  ['liFatId', 'LinkedIn ad click'],
+]
+
+/**
+ * Where the lead came from, as captured at intake: read-only, and hidden when
+ * the website sent nothing for it. Click ids are long opaque strings, so they
+ * say only that one was captured, with the id itself on hover.
+ */
+function AttributionPanel({ attribution }: { attribution: Attribution }) {
+  const rows = ATTRIBUTION_LABELS.filter(([key]) => attribution[key] !== undefined)
+  if (rows.length === 0) return null
+  return (
+    <div className="panel">
+      <h2>Where they came from</h2>
+      <dl className="pairs">
+        {rows.map(([key, label]) => {
+          const value = attribution[key]!
+          const isClickId = key !== 'landingPath' && key !== 'referrerHost' && !key.startsWith('utm')
+          return (
+            <div key={key} className="pair">
+              <dt>{label}</dt>
+              <dd title={isClickId ? value : undefined}>{isClickId ? 'Captured' : value}</dd>
+            </div>
+          )
+        })}
+      </dl>
+      <p className="hint">The first page of the visit that ended in the form. Recorded once, at intake.</p>
     </div>
   )
 }

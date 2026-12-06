@@ -136,8 +136,8 @@ and does not follow visitors around a site.
       touch in the browser's session storage across pages, and fills the
       form's hidden inputs. Consent for it is the website's call, and the
       docs say so. (#127)
-- [ ] 10.3 PWA: attribution on the lead page, and source and campaign
-      filters in the lead list
+- [x] 10.3 PWA: attribution on the lead page, and source and campaign
+      filters in the lead list (#PR). Phase 10 is complete.
 
 ## Phase 3: rules that read answers
 

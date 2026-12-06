@@ -296,6 +296,11 @@ function pushEvent(lead: LeadDetail, event: Omit<LeadEventRecord, 'id' | 'create
   lead.events.push({ ...event, id: nextEventId, createdAt: new Date().toISOString() })
 }
 
+/** Exact and ignoring case, as the server matches attribution — ADR-0018. */
+function matchesUtm(value: string | undefined, wanted: string | null): boolean {
+  return wanted === null || value?.toLowerCase() === wanted.toLowerCase()
+}
+
 function listLeads(api: FakeApi, query: URLSearchParams) {
   const isSpam = query.get('spam') === 'true'
   const stage = query.get('stage')
@@ -312,7 +317,10 @@ function listLeads(api: FakeApi, query: URLSearchParams) {
       (stage === null || lead.stageId === Number(stage)) &&
       (funnel === null || lead.funnelId === Number(funnel)) &&
       (search === '' || searchable(lead).includes(search)) &&
-      (cutoff === undefined || lead.lastContactAt === null || Date.parse(lead.lastContactAt) <= cutoff),
+      (cutoff === undefined || lead.lastContactAt === null || Date.parse(lead.lastContactAt) <= cutoff) &&
+      matchesUtm(lead.attribution.utmSource, query.get('utmSource')) &&
+      matchesUtm(lead.attribution.utmMedium, query.get('utmMedium')) &&
+      matchesUtm(lead.attribution.utmCampaign, query.get('utmCampaign')),
   )
   return {
     leads: matched.slice(offset, offset + limit),

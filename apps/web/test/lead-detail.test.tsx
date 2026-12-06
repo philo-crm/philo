@@ -34,6 +34,31 @@ describe('LeadDetail', () => {
     expect(screen.getByText('No')).toBeDefined()
   })
 
+  it('shows where the lead came from, and hides the panel when nothing was captured — ADR-0018', async () => {
+    installFakeApi({
+      leads: [
+        makeLead({
+          id: 5,
+          name: 'Dana Okafor',
+          attribution: { utmSource: 'facebook', utmCampaign: 'winter', referrerHost: 'm.social.example.com', fbclid: 'IwAR0' },
+        }),
+        makeLead({ id: 6, name: 'Sam Reyes' }),
+      ],
+    })
+    const first = renderDetail(5)
+    expect(await screen.findByRole('heading', { name: 'Where they came from' })).toBeDefined()
+    expect(screen.getByText('facebook')).toBeDefined()
+    expect(screen.getByText('winter')).toBeDefined()
+    expect(screen.getByText('m.social.example.com')).toBeDefined()
+    expect(screen.getByText('Meta ad click')).toBeDefined()
+    expect(screen.getByTitle('IwAR0').textContent).toBe('Captured')
+    first.unmount()
+
+    renderDetail(6)
+    await screen.findByRole('heading', { name: 'Sam Reyes' })
+    expect(screen.queryByRole('heading', { name: 'Where they came from' })).toBeNull()
+  })
+
   it('shows the timeline without leaking the intake form key', async () => {
     installFakeApi({ leads: [applicant()] })
     renderDetail()

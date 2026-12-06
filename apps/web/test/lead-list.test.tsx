@@ -183,4 +183,28 @@ describe('LeadList', () => {
 
     await waitFor(() => expect(onSessionExpired).toHaveBeenCalled())
   })
+
+  it('filters by ad source and campaign through the API — ADR-0018', async () => {
+    const api = installFakeApi({
+      leads: [
+        makeLead({ id: 1, name: 'Dana Okafor', attribution: { utmSource: 'Facebook', utmCampaign: 'winter' } }),
+        makeLead({ id: 2, name: 'Sam Reyes', attribution: { utmSource: 'google', utmCampaign: 'winter' } }),
+        makeLead({ id: 3, name: 'Kim Lee' }),
+      ],
+    })
+    render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+    await screen.findByText('Kim Lee')
+
+    fireEvent.change(screen.getByLabelText('Ad source'), { target: { value: ' facebook ' } })
+    await waitForElementToBeRemoved(() => screen.queryByText('Sam Reyes'), { timeout: SETTLE_MS * 3 })
+    expect(screen.getByText('Dana Okafor')).toBeDefined()
+    expect(screen.queryByText('Kim Lee')).toBeNull()
+    expect(api.calls.some((call) => call.query.get('utmSource') === 'facebook')).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('Ad source'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Campaign'), { target: { value: 'WINTER' } })
+    expect(await screen.findByText('Sam Reyes', {}, { timeout: SETTLE_MS * 3 })).toBeDefined()
+    expect(screen.queryByText('Kim Lee')).toBeNull()
+    expect(api.calls.some((call) => call.query.get('utmCampaign') === 'WINTER' && !call.query.has('utmSource'))).toBe(true)
+  })
 })

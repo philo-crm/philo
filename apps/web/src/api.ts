@@ -95,6 +95,7 @@ export type {
   LeadDetail,
   LeadEventRecord,
   LeadPage,
+  Attribution,
   LeadRecord,
   LeadSort,
   LiveNotification,
@@ -135,6 +136,7 @@ export const PAGE_SIZE = 50
 export const BOARD_COLUMN_SIZE = 25
 
 export {
+  MAX_UTM_LENGTH,
   CHANGE_TYPES,
   MAX_CONVERSION_INTAKE_KEY_LENGTH,
   MAX_META_EVENT_NAME_LENGTH,
