@@ -6,6 +6,9 @@ import {
   CHECKLIST_RESULTS,
   CHECKLIST_STATUSES,
   CONTACT_KINDS,
+  CONVERSION_PROVIDERS,
+  MAX_CONVERSION_INTAKE_KEY_LENGTH,
+  MAX_META_EVENT_NAME_LENGTH,
   DEFAULT_PAGE_SIZE,
   FIELD_TYPES,
   LEAD_EVENT_TYPES,
@@ -1021,6 +1024,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
 
   registerFunnelTools(server, philo)
   registerWebhookTools(server, philo)
+  registerConversionTools(server, philo)
 
   return server
 }
@@ -1063,6 +1067,10 @@ export const ADMIN_TOOLS: ReadonlySet<string> = new Set([
   'update_webhook',
   'test_webhook',
   'delete_webhook',
+  'create_conversion_connection',
+  'update_conversion_connection',
+  'test_conversion_connection',
+  'delete_conversion_connection',
 ])
 
 /**
@@ -1246,5 +1254,123 @@ function registerWebhookTools(server: McpServer, philo: PhiloClient): void {
       await philo.webhooks.delete(args.webhookId)
       return args.webhookId
     }),
+  )
+}
+
+const CONNECTION_ID = z.number().int().positive().describe('The connection id, from list_conversion_connections.')
+const INTAKE_KEY = z.string().max(MAX_CONVERSION_INTAKE_KEY_LENGTH)
+
+/** The settings every provider shares, all optional: on update a key left out keeps its value. */
+const CONNECTION_SHAPE = {
+  config: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('The platform account. Meta: { datasetId: "<pixel id>", testEventCode?: "<Events Manager test code>" }.'),
+  secret: z
+    .record(z.string(), z.unknown())
+    .nullable()
+    .optional()
+    .describe('Credentials, never answered back. Meta: { accessToken: "<Conversions API token>" }. Null clears them.'),
+  stageEvents: z
+    .array(
+      z.object({
+        stageId: STAGE_ID,
+        eventName: z
+          .string()
+          .max(MAX_META_EVENT_NAME_LENGTH)
+          .optional()
+          .describe('What the platform calls it. Left out: the stage name.'),
+      }),
+    )
+    .optional()
+    .describe('The stages reported when a lead enters them. Replaces the whole list.'),
+  clickIdKeys: z
+    .record(z.string(), INTAKE_KEY)
+    .optional()
+    .describe('Platform id type to the intake key in `fields` that holds it. Meta: lead_id (Instant Forms leadgen id), fbc.'),
+  sendContact: z.boolean().optional().describe('Add SHA-256 hashes of email and phone. Default true.'),
+  requirePlatformId: z
+    .boolean()
+    .optional()
+    .describe('Send only leads carrying an id this platform issued. Default true; turning it off reports every lead.'),
+  consentKey: INTAKE_KEY.optional().describe('Intake key whose answer must be true for a lead to be sent. Empty: not checked.'),
+  phoneCountryCode: z.string().max(5).optional().describe('Calling code for a phone written without +, e.g. "1". Empty: not sent.'),
+}
+
+/**
+ * Conversion tracking — ADR-0015: stage changes reported to an ad platform as
+ * platform ids and hashed email and phone, opt-in per funnel.
+ */
+function registerConversionTools(server: McpServer, philo: PhiloClient): void {
+  server.registerTool(
+    'list_conversion_connections',
+    {
+      title: 'List a funnel\'s ad-platform connections',
+      description:
+        'Which ad platforms this funnel reports stage changes to, which stages, whether each is on, and ' +
+        'how its last call went. Credentials are never listed, only hasSecret.',
+      inputSchema: { funnelId: FUNNEL_ID },
+      annotations: { readOnlyHint: true },
+    },
+    (args) => call('connections', () => philo.funnels.conversions.list(args.funnelId)),
+  )
+
+  server.registerTool(
+    'create_conversion_connection',
+    {
+      title: 'Connect a funnel to an ad platform',
+      description:
+        'Adds a connection, always off. Once on, each lead entering a listed stage is sent to the platform ' +
+        'as its platform ids and SHA-256 hashes of email and phone; names, details and field values never ' +
+        'are. Hashed contact details are still personal data: confirm with the person before turning it on ' +
+        'with update_conversion_connection. Sent events cannot be taken back.',
+      inputSchema: { funnelId: FUNNEL_ID, provider: z.enum(CONVERSION_PROVIDERS), ...CONNECTION_SHAPE },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    ({ funnelId, ...connection }) => call('connection', () => philo.funnels.conversions.create(funnelId, connection)),
+  )
+
+  server.registerTool(
+    'update_conversion_connection',
+    {
+      title: 'Change or turn on an ad-platform connection',
+      description:
+        'Changes settings, or turns it on or off with `enabled`. Turning on needs credentials and at least ' +
+        'one stage, and starts sending from the next stage change: nothing already past is sent. Changing ' +
+        'the account in config clears credentials unless secret comes with it.',
+      inputSchema: {
+        funnelId: FUNNEL_ID,
+        connectionId: CONNECTION_ID,
+        enabled: z.boolean().optional(),
+        ...CONNECTION_SHAPE,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    ({ funnelId, connectionId, ...patch }) =>
+      call('connection', () => philo.funnels.conversions.update(funnelId, connectionId, patch)),
+  )
+
+  server.registerTool(
+    'test_conversion_connection',
+    {
+      title: 'Test an ad-platform connection',
+      description:
+        'One call to the platform now. Meta: with a testEventCode set, sends a test event to Events Manager\'s ' +
+        'Test Events tab; without one, checks the token can read the dataset. Answers with how it went.',
+      inputSchema: { funnelId: FUNNEL_ID, connectionId: CONNECTION_ID },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    (args) => call('outcome', () => philo.funnels.conversions.test(args.funnelId, args.connectionId)),
+  )
+
+  server.registerTool(
+    'delete_conversion_connection',
+    {
+      title: 'Disconnect an ad platform',
+      description: 'Deletes the connection and drops what is waiting to send. What the platform already received stays there.',
+      inputSchema: { funnelId: FUNNEL_ID, connectionId: CONNECTION_ID },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    (args) => call('connections', () => philo.funnels.conversions.delete(args.funnelId, args.connectionId)),
   )
 }

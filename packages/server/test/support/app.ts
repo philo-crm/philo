@@ -1,3 +1,4 @@
+import type { ConversionTuning } from '../../src/conversions/dispatch.ts'
 import { serve, type ServerType } from '@hono/node-server'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -70,6 +71,7 @@ export function createTestApp(
     liveTuning?: LiveTuning | undefined
     changeFeed?: ChangeFeed | undefined
     webhookTuning?: DeliveryTuning | undefined
+    conversionTuning?: ConversionTuning | undefined
     webHost?: WebHostConfig | undefined
   } = {},
 ): TestApp {
@@ -98,6 +100,7 @@ export function createTestApp(
     liveTuning: options.liveTuning,
     changeFeed: options.changeFeed,
     webhookTuning: options.webhookTuning,
+    conversionTuning: options.conversionTuning,
     webHost: options.webHost,
   })
   return { app, db, dataDir, vapidPublicKey, signingKey }

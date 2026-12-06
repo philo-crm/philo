@@ -133,6 +133,9 @@ email and webhook tools are for admins):
   \`update_email_template\`, \`preview_email_template\`
 - Webhooks: \`list_webhooks\`, \`create_webhook\`, \`update_webhook\`,
   \`test_webhook\`, \`delete_webhook\`
+- Ad-platform conversion tracking: \`list_conversion_connections\`,
+  \`create_conversion_connection\`, \`update_conversion_connection\`,
+  \`test_conversion_connection\`, \`delete_conversion_connection\`
 
 ## The REST surface
 
@@ -244,6 +247,16 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   \`secret\`, once. PATCH takes only \`{"authHeader": {...}}\`, or null to
   remove it; a webhook lists the header's name as \`authHeaderName\`, never
   its value.
+- GET /funnels/{id}/conversions, POST, PATCH and DELETE
+  /funnels/{id}/conversions/{connectionId}, POST .../{connectionId}/test — a
+  funnel's ad-platform connections (Meta for now): \`{"provider": "meta",
+  "config": {"datasetId": "..."}, "secret": {"accessToken": "..."},
+  "stageEvents": [{"stageId": n, "eventName": "..."}], "clickIdKeys":
+  {"lead_id": "<intake key>", "fbc": "<intake key>"}}\`. Created off; PATCH
+  \`{"enabled": true}\` turns one on. A lead entering a listed stage is sent
+  as the platform's own ids and SHA-256 hashes of its email and phone, never
+  its name, details or field values, and by default only if it carries an id
+  the platform issued. The secret is never answered back.
 
 ## Changes, as they happen
 

@@ -1,0 +1,71 @@
+/*
+ * What an ad platform adapter is — ADR-0015. The core decides which leads go
+ * out and what may be read about them; an adapter only knows its platform's
+ * credentials, wire format and normalization quirks. It is never handed a
+ * plaintext email or phone, a name, `details` or a field value.
+ */
+
+import type { Result } from '../result.ts'
+
+/** One conversion, as the core hands it to an adapter. Everything personal in it is already hashed. */
+export interface Conversion {
+  /** Unique to the change it reports, so the platform drops a resend: `philo-<lead>-<change>`. */
+  eventId: string
+  eventName: string
+  occurredAt: Date
+  /** The platform's own ids for the lead, by id type, already checked by `normalizeId`. */
+  ids: Record<string, string>
+  /** SHA-256 hex of the normalized email, when it may be sent. */
+  emailHash?: string | undefined
+  /** SHA-256 hex of the phone in E.164 digits, when it may be sent. */
+  phoneHash?: string | undefined
+  /** SHA-256 hex of the instance salt and the lead id: ties a lead's conversions together. */
+  externalId: string
+  /** The lead's consent answer, when the connection names a consent key. */
+  consent?: boolean | undefined
+}
+
+export interface SendOutcome {
+  /** Null when there was no HTTP answer at all. */
+  status: number | null
+  ok: boolean
+  /** A failure a retry cannot fix — a revoked token, a malformed id. Not retried. */
+  permanent: boolean
+  error: string | null
+}
+
+/** How an adapter reaches its platform. Tests substitute their own. */
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>
+
+export interface SendContext {
+  fetch: Fetch
+  timeoutMs: number
+}
+
+export interface ConversionProvider<Config = Record<string, unknown>, Secret = Record<string, unknown>> {
+  readonly id: string
+  /** The kinds of platform-issued id a connection may map to intake keys. */
+  readonly idTypes: readonly string[]
+  readonly maxBatch: number
+  /** A conversion older than this cannot be sent, so a retry past it is dropped. */
+  readonly maxAgeMs: number
+  /**
+   * Checks and normalizes the non-secret settings, merged over what is stored.
+   * Answers an error code for the caller to show.
+   */
+  parseConfig(raw: Record<string, unknown>): Result<Config, 'invalid_config'>
+  parseSecret(raw: unknown): Result<Secret, 'invalid_secret'>
+  /** Which account the credentials belong to. When it changes, stored credentials are cleared. */
+  accountOf(config: Config): string
+  /** A stage's event name when the connection gives none. */
+  defaultEventName(stageName: string): string
+  /** The normalized name, or undefined when the platform would refuse it. */
+  normalizeEventName(raw: string): string | undefined
+  /** The normalized id, or undefined when it is not one the platform issues. Never sent if undefined. */
+  normalizeId(type: string, raw: unknown): string | undefined
+  /** A stricter email normalization the platform defines, applied after the core's, before hashing. */
+  normalizeEmail?(email: string): string
+  send(conversions: Conversion[], config: Config, secret: Secret, context: SendContext): Promise<SendOutcome>
+  /** The settings screen's Test: the platform's test event where it has one, else a credentials check. */
+  test(config: Config, secret: Secret, context: SendContext): Promise<SendOutcome>
+}

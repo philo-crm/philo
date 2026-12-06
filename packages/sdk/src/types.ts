@@ -1,4 +1,4 @@
-import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, FieldType, LeadEventType, LeadSort, RuleCondition } from './limits.ts'
+import type { ChangeType, ConversionProvider, ChecklistResult, ChecklistStatus, ContactKind, FieldType, LeadEventType, LeadSort, RuleCondition } from './limits.ts'
 
 // The REST shapes are the contract. Each one mirrors a response the server
 // builds; a change on either side lands in the same PR.
@@ -615,4 +615,71 @@ export interface NewWebhookResult {
   webhook: WebhookRecord
   /** Signs every delivery (`X-Philo-Signature`). Shown once; nothing stores it for you. */
   secret: string
+}
+
+/** A stage a conversion connection reports, and what the platform calls it. */
+export interface ConversionStageEvent {
+  stageId: number
+  eventName: string
+}
+
+/** How the last call to the platform went. */
+export interface ConversionOutcome {
+  at: string
+  /** Null when there was no HTTP answer at all. */
+  status: number | null
+  ok: boolean
+  error: string | null
+}
+
+/**
+ * A funnel's link to one ad platform account — ADR-0015. Mirrors
+ * packages/server/src/conversions/service.ts. Credentials are never answered:
+ * only whether there are any.
+ */
+export interface ConversionConnection {
+  id: number
+  funnelId: number
+  provider: ConversionProvider
+  enabled: boolean
+  /** The adapter's non-secret settings. Meta: `{ datasetId, testEventCode }`. */
+  config: Record<string, unknown>
+  hasSecret: boolean
+  stageEvents: ConversionStageEvent[]
+  /** The adapter's id type to the intake key in `fields` that holds it. Meta: `lead_id`, `fbc`. */
+  clickIdKeys: Record<string, string>
+  sendContact: boolean
+  requirePlatformId: boolean
+  /** Empty: not checked. */
+  consentKey: string
+  /** Empty: a phone written without `+` is not sent. */
+  phoneCountryCode: string
+  actor: string
+  createdAt: string
+  lastOutcome: ConversionOutcome | null
+  sentSinceBoot: number
+  skippedSinceBoot: number
+}
+
+/**
+ * A connection's settings. On update a key left out keeps its value. A
+ * connection is created off; turning it on needs credentials and a stage.
+ * Changing the account in `config` clears stored credentials unless `secret`
+ * comes with it. `eventName` left out names the event after the stage.
+ */
+export interface ConversionConnectionInput {
+  enabled?: boolean | undefined
+  config?: Record<string, unknown> | undefined
+  /** Meta: `{ accessToken }`. Null clears it. Never answered back. */
+  secret?: Record<string, unknown> | null | undefined
+  stageEvents?: Array<{ stageId: number; eventName?: string | undefined }> | undefined
+  clickIdKeys?: Record<string, string> | undefined
+  sendContact?: boolean | undefined
+  requirePlatformId?: boolean | undefined
+  consentKey?: string | undefined
+  phoneCountryCode?: string | undefined
+}
+
+export interface NewConversionConnection extends ConversionConnectionInput {
+  provider: ConversionProvider
 }

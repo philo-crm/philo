@@ -12,6 +12,7 @@ import type { Db } from './db/index.ts'
 import type { EmailSenderFactory } from './email/transport.ts'
 import { ChangeFeed } from './events/feed.ts'
 import { createEventRoutes } from './events/routes.ts'
+import type { ConversionTuning } from './conversions/dispatch.ts'
 import { createFunnelRoutes } from './funnels/routes.ts'
 import { createEmailPreviewFrameRoutes, EMAIL_PREVIEW_FRAME_PATH } from './email/preview-frame.ts'
 import { createIntakeRoutes, type IntakeTuning } from './intake/routes.ts'
@@ -108,6 +109,7 @@ export const USER_API_ROUTES: readonly RouteKey[] = [
   ['GET', `${API_PREFIX}/funnels/:id/fields`],
   ['GET', `${API_PREFIX}/funnels/:id/checklist`],
   ['GET', `${API_PREFIX}/funnels/:id/rules`],
+  ['GET', `${API_PREFIX}/funnels/:id/conversions`],
   ['GET', `${API_PREFIX}/stages`],
   ['GET', `${API_PREFIX}/events`],
   ['GET', `${API_PREFIX}/users`],
@@ -171,6 +173,8 @@ export interface AppOptions {
   changeFeed?: ChangeFeed | undefined
   /** The webhook Test button's timeout. Defaults are the production ones. */
   webhookTuning?: DeliveryTuning | undefined
+  /** How a conversion connection's Test reaches its platform — ADR-0015. Tests substitute it. */
+  conversionTuning?: ConversionTuning | undefined
   /** Login throttle and hash-concurrency limits. Defaults are the production ones. */
   authTuning?: AuthTuning
   /** Intake rate limit and dedupe window. Defaults are the production ones. */
@@ -320,7 +324,12 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
   app.route(`${API_PREFIX}/stages`, createStageRoutes({ db: options.db, changes }))
   app.route(
     `${API_PREFIX}/funnels`,
-    createFunnelRoutes({ db: options.db, publicBaseUrl: options.publicBaseUrl, changes }),
+    createFunnelRoutes({
+      db: options.db,
+      publicBaseUrl: options.publicBaseUrl,
+      changes,
+      conversionTuning: options.conversionTuning,
+    }),
   )
   app.route(`${API_PREFIX}/events`, createEventRoutes({ changes, streams, liveTuning: options.liveTuning }))
   app.route(

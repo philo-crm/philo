@@ -222,7 +222,9 @@ actor only. No soft delete, undo window, bulk delete or retention schedule.
 Copies already sent out are not reached: a webhook receiver (ADR-0010) holds
 whatever lead events it was delivered, details included. Deleting sends
 `lead.deleted` so a receiver can drop its own copy, and a delivery still
-waiting to retry is dropped rather than re-sending the deleted lead.
+waiting to retry is dropped rather than re-sending the deleted lead. The same
+holds for ad platforms (ADR-0015): conversions waiting to send or retry are
+dropped, and what a platform already received, hashed, stays with it.
 
 Gone from the tables is not gone from the file. Three things, all of them
 needed (measured: drop any one and the deleted values can still be read out of
@@ -359,6 +361,40 @@ Full rationale: [ADR-0010](adr/0010-change-feed-and-webhooks.md).
   API.
 - These are an integration surface, not a third notification channel: email
   stays the guaranteed path for a new lead (ADR-0004).
+
+## Conversion tracking
+
+Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
+
+- **A third consumer of the change feed**, in `packages/server/src/conversions`.
+  A funnel's admin adds a connection to an ad platform account
+  (`/funnels/{id}/conversions`), lists the stages to report, and turns it on.
+  Each lead entering a listed stage, by any actor including a rule, becomes one
+  conversion, gathered for 5 seconds per connection and sent in a batch.
+- **What may be read is fixed in the core** (`dispatch.ts`), not by adapters or
+  settings: the platform's own ids from the intake keys the connection names,
+  SHA-256 hashes of `leads.email` (trimmed, lowercased) and `leads.phone` (E.164
+  digits; a number without `+` gets the connection's country code, or is not
+  sent), a hash of a per-instance salt and the lead id as the external id, and
+  the consent answer if a consent key is named. Names, `details`, typed field
+  values, checklist answers, attachments, IP addresses and user agents are never
+  sent. By default a lead without an id the platform issued is skipped.
+- **Delivery** follows webhooks: a failure is retried twice (10 s, 60 s) unless
+  the adapter says it is permanent, a retry is dropped once the lead is deleted
+  or the conversion is past the platform's maximum age, and nothing survives a
+  restart. The last outcome and counts since boot are on the connection.
+- **Credentials** are stored as-is in `conversion_connections.secret`, written
+  by admins and never answered back, and cleared when the account in `config`
+  changes.
+- **Providers are code.** Meta (`meta.ts`): `config` is `{ datasetId,
+  testEventCode }`, `secret` is `{ accessToken }`, ids are `lead_id` (15–17
+  digits) and `fbc`. Events go to `graph.facebook.com/<META_GRAPH_VERSION>/<dataset>/events`
+  with `action_source: "system_generated"` and `custom_data: { event_source:
+  "crm", lead_event_source: "Philo" }`, up to 1,000 per batch, at most 7 days
+  old. Test sends a `PhiloTest` event when a test code is set, and otherwise
+  checks the token can read the dataset.
+- **Erasure** drops what is waiting for a deleted lead. What a platform already
+  received stays there; none of these APIs can take an event back.
 
 ## Email
 
@@ -549,6 +585,10 @@ MVP tool set:
   `delete_stage_rule` (ADR-0014; all but the list admin-only)
 - **Webhooks:** `list_webhooks`, `create_webhook`, `update_webhook` (the auth
   header only), `test_webhook`, `delete_webhook` (ADR-0010, ADR-0011)
+- **Conversion tracking:** `list_conversion_connections`,
+  `create_conversion_connection`, `update_conversion_connection`,
+  `test_conversion_connection`, `delete_conversion_connection` (ADR-0015; all
+  but the list admin-only)
 - **Stages:** `list_stages`, `create_stage`, `update_stage` (rename,
   terminal flag), `reorder_stages` (whole funnel), `delete_stage` (empty,
   non-last stages only) — scoped by an optional `funnelId`

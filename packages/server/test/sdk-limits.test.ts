@@ -12,6 +12,8 @@ import * as fields from '../src/fields/service.ts'
 import * as checklist from '../src/checklist/service.ts'
 import * as rules from '../src/rules/service.ts'
 import * as webhooks from '../src/webhooks/service.ts'
+import * as conversions from '../src/conversions/service.ts'
+import * as meta from '../src/conversions/meta.ts'
 import * as intake from '../src/intake/payload.ts'
 import * as people from '../src/users/routes.ts'
 import * as sdk from '../../sdk/src/limits.ts'
@@ -68,6 +70,9 @@ describe('limits mirror the server', () => {
       MAX_WEBHOOK_URL_LENGTH: sdk.MAX_WEBHOOK_URL_LENGTH,
       MAX_AUTH_HEADER_NAME_LENGTH: sdk.MAX_AUTH_HEADER_NAME_LENGTH,
       MAX_AUTH_HEADER_VALUE_LENGTH: sdk.MAX_AUTH_HEADER_VALUE_LENGTH,
+      CONVERSION_PROVIDERS: sdk.CONVERSION_PROVIDERS,
+      MAX_CONVERSION_INTAKE_KEY_LENGTH: sdk.MAX_CONVERSION_INTAKE_KEY_LENGTH,
+      MAX_META_EVENT_NAME_LENGTH: sdk.MAX_META_EVENT_NAME_LENGTH,
       CHANGE_TYPES: sdk.CHANGE_TYPES,
       HONEYPOT_FIELD: sdk.HONEYPOT_FIELD,
     }).toEqual({
@@ -118,6 +123,9 @@ describe('limits mirror the server', () => {
       MAX_WEBHOOK_URL_LENGTH: webhooks.MAX_WEBHOOK_URL_LENGTH,
       MAX_AUTH_HEADER_NAME_LENGTH: webhooks.MAX_AUTH_HEADER_NAME_LENGTH,
       MAX_AUTH_HEADER_VALUE_LENGTH: webhooks.MAX_AUTH_HEADER_VALUE_LENGTH,
+      CONVERSION_PROVIDERS: conversions.PROVIDER_IDS,
+      MAX_CONVERSION_INTAKE_KEY_LENGTH: conversions.MAX_INTAKE_KEY_LENGTH,
+      MAX_META_EVENT_NAME_LENGTH: meta.MAX_EVENT_NAME_LENGTH,
       CHANGE_TYPES: feed.CHANGE_TYPES,
       HONEYPOT_FIELD: intake.HONEYPOT_FIELD,
     })

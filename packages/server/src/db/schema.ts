@@ -523,3 +523,42 @@ export const webhooks = sqliteTable('webhooks', {
   lastStatus: integer('last_status'),
   lastError: text('last_error'),
 })
+
+/**
+ * A funnel's link to one ad platform account — ADR-0015. Off when created. The
+ * provider is code, never configuration: `provider` names an adapter shipped in
+ * this release. `secret` holds the adapter's credentials, kept as-is because
+ * sending needs them, and never listed.
+ */
+export const conversionConnections = sqliteTable(
+  'conversion_connections',
+  {
+    id: id(),
+    pipelineId: integer('pipeline_id')
+      .notNull()
+      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),
+    /** JSON object: the adapter's non-secret settings, such as an account id. */
+    config: text('config').notNull().default('{}'),
+    /** JSON object of the adapter's credentials, or null when none are set. */
+    secret: text('secret'),
+    /** JSON array of `{ stageId, eventName }`: the stages reported, and what each is called. */
+    stageEvents: text('stage_events').notNull().default('[]'),
+    /** JSON object: the adapter's id type to the intake key in `fields` that holds it. */
+    clickIdKeys: text('click_id_keys').notNull().default('{}'),
+    sendContact: integer('send_contact', { mode: 'boolean' }).notNull().default(true),
+    requirePlatformId: integer('require_platform_id', { mode: 'boolean' }).notNull().default(true),
+    /** Intake key whose answer must be true for a lead to be sent. Empty: not checked. */
+    consentKey: text('consent_key').notNull().default(''),
+    /** Calling code for a phone written without `+`. Empty: such a number is not sent. */
+    phoneCountryCode: text('phone_country_code').notNull().default(''),
+    actor: text('actor').notNull(),
+    createdAt: createdAt(),
+    lastAttemptAt: timestamp('last_attempt_at'),
+    /** The HTTP status; null when there was none — a timeout or a refused connection. */
+    lastStatus: integer('last_status'),
+    lastError: text('last_error'),
+  },
+  (table) => [uniqueIndex('conversion_connections_pipeline_provider_idx').on(table.pipelineId, table.provider)],
+)

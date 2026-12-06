@@ -5,6 +5,8 @@ import type { Db } from '../db/index.ts'
 import type { ChangeFeed } from '../events/feed.ts'
 import { registerChecklistRoutes } from '../checklist/routes.ts'
 import { registerRuleRoutes } from '../rules/routes.ts'
+import { registerConversionRoutes } from '../conversions/routes.ts'
+import type { ConversionTuning } from '../conversions/dispatch.ts'
 import { registerFieldRoutes } from '../fields/routes.ts'
 import { readJsonBody } from '../json-body.ts'
 import type { Result } from '../result.ts'
@@ -25,6 +27,8 @@ export interface FunnelRoutesDeps {
   publicBaseUrl: string
   /** Told when a funnel is renamed, created or deleted — ADR-0010. */
   changes: ChangeFeed
+  /** Test sends only; tests substitute the platform. */
+  conversionTuning?: ConversionTuning | undefined
 }
 
 const FUNNEL_STATUS: Record<FunnelError, ContentfulStatusCode> = {
@@ -107,6 +111,7 @@ export function createFunnelRoutes(deps: FunnelRoutesDeps): Hono<AuthEnv> {
   registerFieldRoutes(routes, deps)
   registerChecklistRoutes(routes, deps)
   registerRuleRoutes(routes, deps)
+  registerConversionRoutes(routes, deps)
 
   return routes
 }

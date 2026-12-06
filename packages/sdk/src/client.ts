@@ -37,6 +37,10 @@ import type {
   LiveNotification,
   LeadPage,
   LeadQuery,
+  ConversionConnection,
+  ConversionConnectionInput,
+  ConversionOutcome,
+  NewConversionConnection,
   NewLead,
   NewWebhook,
   NewWebhookResult,
@@ -384,6 +388,63 @@ export class PhiloClient {
       delete: async (funnelId: number, ruleId: number): Promise<StageRule[]> => {
         const body = await this.#http.request<{ rules: StageRule[] }>('DELETE', `${API}/funnels/${funnelId}/rules/${ruleId}`)
         return body.rules
+      },
+    },
+
+    /**
+     * A funnel's ad-platform conversion tracking — ADR-0015. Reading is open to
+     * everyone, without credentials; the rest needs an admin.
+     */
+    conversions: {
+      list: async (funnelId: number, signal?: AbortSignal): Promise<ConversionConnection[]> => {
+        const body = await this.#http.request<{ connections: ConversionConnection[] }>(
+          'GET',
+          `${API}/funnels/${funnelId}/conversions`,
+          undefined,
+          signal,
+        )
+        return body.connections
+      },
+
+      /** Created off. */
+      create: async (funnelId: number, connection: NewConversionConnection): Promise<ConversionConnection> => {
+        const body = await this.#http.request<{ connection: ConversionConnection }>(
+          'POST',
+          `${API}/funnels/${funnelId}/conversions`,
+          connection,
+        )
+        return body.connection
+      },
+
+      update: async (
+        funnelId: number,
+        connectionId: number,
+        patch: ConversionConnectionInput,
+      ): Promise<ConversionConnection> => {
+        const body = await this.#http.request<{ connection: ConversionConnection }>(
+          'PATCH',
+          `${API}/funnels/${funnelId}/conversions/${connectionId}`,
+          patch,
+        )
+        return body.connection
+      },
+
+      /** One call to the platform now. A refused one still answers, with `ok: false`. */
+      test: async (funnelId: number, connectionId: number): Promise<ConversionOutcome> => {
+        const body = await this.#http.request<{ outcome: ConversionOutcome }>(
+          'POST',
+          `${API}/funnels/${funnelId}/conversions/${connectionId}/test`,
+        )
+        return body.outcome
+      },
+
+      /** Drops whatever is waiting to send. Answers with the remaining connections. */
+      delete: async (funnelId: number, connectionId: number): Promise<ConversionConnection[]> => {
+        const body = await this.#http.request<{ connections: ConversionConnection[] }>(
+          'DELETE',
+          `${API}/funnels/${funnelId}/conversions/${connectionId}`,
+        )
+        return body.connections
       },
     },
   }
