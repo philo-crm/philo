@@ -200,7 +200,7 @@ Slices are ordered so that each one is useful alone. D1 and D2 were decided on
       was designed at kickoff. This slice may ship before 4.0.
 - [x] 5.2 Compose and send from Philo (#134): messages table, `message_sent` event,
       `last_contact_at` moves; REST, SDK, MCP, PWA
-- [ ] 5.3 Inbound replies threaded onto the lead, an unmatched-reply review
+- [x] 5.3 Inbound replies threaded onto the lead (#135, #136), an unmatched-reply review
       queue, `last_reply_at`. Mail arrives through Philo's own SMTP receiver
       on a reply subdomain ([ADR-0020](adr/0020-inbound-smtp-receiver.md),
       decided 2026-12-06), not IMAP
