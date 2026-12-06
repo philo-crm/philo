@@ -458,3 +458,164 @@ describe('lead attachment quotas', () => {
     expect(storedBytes(testApp)).toBe(3)
   }, 60_000)
 })
+
+/** A body that errors after its first chunk, as a client that hangs up mid-upload does. */
+function uploadBroken(testApp: TestApp, authorization: string, id: number): Promise<Response> {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(1024).fill(3))
+      controller.error(new Error('client went away'))
+    },
+  })
+  return testApp.app.request(`/api/v1/leads/${id}/attachments?filename=broken.bin`, {
+    method: 'POST',
+    headers: { authorization, 'content-type': 'application/octet-stream' },
+    body,
+    duplex: 'half',
+  })
+}
+
+/** A chunked body that counts how many times it was read. */
+function uploadCounted(
+  testApp: TestApp,
+  authorization: string,
+  path: string,
+  data: Uint8Array,
+): { response: Promise<Response>; pulls: () => number } {
+  let pulls = 0
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls += 1
+      controller.enqueue(data)
+      controller.close()
+    },
+  }, { highWaterMark: 0 })
+  const response = testApp.app.request(path, {
+    method: 'POST',
+    headers: { authorization, 'content-type': 'application/octet-stream' },
+    body,
+    duplex: 'half',
+  })
+  return { response, pulls: () => pulls }
+}
+
+/** Both upload slots can be claimed at once: two held uploads are read side by side, then both commit. */
+async function expectBothSlotsFree(testApp: TestApp, authorization: string, id: number): Promise<void> {
+  const gate = deferred()
+  const pulls: string[] = []
+  const held = (name: string) =>
+    uploadDeclared(testApp, authorization, id, 1, () => {
+      pulls.push(name)
+    }, `${name}.bin`, gate.promise)
+  const first = held('slot-a')
+  const second = held('slot-b')
+  try {
+    await until(() => pulls.length >= 2)
+  } finally {
+    gate.resolve()
+  }
+  const done = await Promise.all([first, second])
+  expect(done.map((res) => res.status)).toEqual([201, 201])
+}
+
+describe('lead attachment upload slots and refusals', () => {
+  it('refuses a body longer than its declared Content-Length, counting the bytes it reads', async () => {
+    const { testApp, authorization } = await setup()
+    const id = await createLead(testApp, authorization, 'a@example.com')
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(MAX_ATTACHMENT_BYTES + 1).fill(5))
+        controller.close()
+      },
+    })
+    const res = await testApp.app.request(`/api/v1/leads/${id}/attachments?filename=liar.bin`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/octet-stream', 'content-length': '1' },
+      body,
+      duplex: 'half',
+    })
+    expect(res.status).toBe(413)
+    await expect(res.json()).resolves.toEqual({ error: 'attachment_too_large' })
+    expect(blobCount(testApp)).toBe(0)
+    expect(addedEvents(testApp)).toBe(0)
+  }, 60_000)
+
+  it('refuses a chunked body past the room the lead has left, though under the per-file cap', async () => {
+    const { testApp, authorization } = await setup()
+    const id = await createLead(testApp, authorization, 'a@example.com')
+    await fill(testApp, authorization, id, MAX_LEAD_ATTACHMENT_BYTES - 10, 'pad')
+    const over = await uploadChunked(testApp, authorization, id, new Uint8Array(11).fill(1), 'over.bin')
+    expect(over.status).toBe(413)
+    await expect(over.json()).resolves.toEqual({ error: ATTACHMENT_QUOTA_ERROR })
+    expect(storedBytes(testApp)).toBe(MAX_LEAD_ATTACHMENT_BYTES - 10)
+
+    const fits = await uploadChunked(testApp, authorization, id, new Uint8Array(10).fill(1), 'fits.bin')
+    expect(fits.status).toBe(201)
+    expect(storedBytes(testApp)).toBe(MAX_LEAD_ATTACHMENT_BYTES)
+  }, 60_000)
+
+  it('refuses a chunked upload to a full lead, or to no lead, without reading it', async () => {
+    const { testApp, authorization } = await setup()
+    const id = await createLead(testApp, authorization, 'a@example.com')
+    await fill(testApp, authorization, id, MAX_LEAD_ATTACHMENT_BYTES, 'pad')
+
+    const full = uploadCounted(testApp, authorization, `/api/v1/leads/${id}/attachments?filename=x.bin`, new Uint8Array([1]))
+    const fullRes = await full.response
+    expect(fullRes.status).toBe(413)
+    await expect(fullRes.json()).resolves.toEqual({ error: ATTACHMENT_QUOTA_ERROR })
+    expect(full.pulls()).toBe(0)
+
+    const missing = uploadCounted(testApp, authorization, `/api/v1/leads/${id + 999}/attachments?filename=x.bin`, new Uint8Array([1]))
+    const missingRes = await missing.response
+    expect(missingRes.status).toBe(404)
+    await expect(missingRes.json()).resolves.toEqual({ error: 'not_found' })
+    expect(missing.pulls()).toBe(0)
+  }, 60_000)
+
+  it('turns an anonymous upload away before reading it or taking a slot', async () => {
+    const { testApp, authorization } = await setup()
+    const id = await createLead(testApp, authorization, 'a@example.com')
+    for (let i = 0; i < MAX_CONCURRENT_ATTACHMENT_UPLOADS + 1; i++) {
+      const anon = uploadCounted(testApp, '', `/api/v1/leads/${id}/attachments?filename=x.bin`, new Uint8Array([1]))
+      expect((await anon.response).status).toBe(401)
+      expect(anon.pulls()).toBe(0)
+    }
+    await expectBothSlotsFree(testApp, authorization, id)
+  })
+
+  it('gives its slot back after a body that breaks mid-read, runs over the cap, or is empty', async () => {
+    const { testApp, authorization } = await setup()
+    const id = await createLead(testApp, authorization, 'a@example.com')
+    for (let i = 0; i < MAX_CONCURRENT_ATTACHMENT_UPLOADS + 1; i++) {
+      const broken = await uploadBroken(testApp, authorization, id)
+      expect(broken.status).toBeGreaterThanOrEqual(400)
+      const tooBig = await uploadChunked(testApp, authorization, id, new Uint8Array(MAX_ATTACHMENT_BYTES + 1), 'big.bin')
+      expect(tooBig.status).toBe(413)
+      await expect(tooBig.json()).resolves.toEqual({ error: 'attachment_too_large' })
+      const empty = await uploadChunked(testApp, authorization, id, new Uint8Array(0), 'empty.bin')
+      expect(empty.status).toBe(400)
+    }
+    expect(blobCount(testApp)).toBe(0)
+    await expectBothSlotsFree(testApp, authorization, id)
+  }, 60_000)
+
+  it('frees the bytes of a lead that is deleted', async () => {
+    const { testApp, authorization } = await setup()
+    const leadA = await createLead(testApp, authorization, 'a@example.com')
+    const leadB = await createLead(testApp, authorization, 'b@example.com')
+    const leadC = await createLead(testApp, authorization, 'c@example.com')
+    await fill(testApp, authorization, leadA, MAX_LEAD_ATTACHMENT_BYTES, 'a')
+    await fill(testApp, authorization, leadB, MAX_INSTANCE_ATTACHMENT_BYTES - MAX_LEAD_ATTACHMENT_BYTES, 'b')
+
+    const refused = await upload(testApp, authorization, leadC, new Uint8Array([1]), 'c.bin')
+    expect(refused.status).toBe(413)
+    await expect(refused.json()).resolves.toEqual({ error: ATTACHMENT_QUOTA_ERROR })
+
+    const deleted = await testApp.app.request(`/api/v1/leads/${leadA}`, { method: 'DELETE', headers: { authorization } })
+    expect(deleted.status).toBe(204)
+    expect(storedBytes(testApp)).toBe(MAX_INSTANCE_ATTACHMENT_BYTES - MAX_LEAD_ATTACHMENT_BYTES)
+
+    const accepted = await upload(testApp, authorization, leadC, new Uint8Array(MAX_ATTACHMENT_BYTES).fill(1), 'c.bin')
+    expect(accepted.status).toBe(201)
+  }, 60_000)
+})
