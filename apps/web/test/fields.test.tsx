@@ -68,7 +68,8 @@ describe('funnel fields settings', () => {
       ],
       intakeKeys: ['endorsements', 'cdl_endorsements'],
     })
-    expect(await screen.findByText('Several choices')).toBeDefined()
+    // The type picker offers "Several choices" too, so look in the list itself.
+    await waitFor(() => expect(document.querySelector('.fielddef-list')?.textContent).toContain('Several choices'))
   })
 
   it('refuses a key the funnel already has before sending it', async () => {
