@@ -112,7 +112,8 @@ and SQLite orders text above every number. A filter a person reads can live
 with that; an unattended move cannot. So number conditions match only a JSON
 number, date conditions only a string shaped `YYYY-MM-DD`, boolean conditions
 only `true`/`false`, and select conditions only a current option value. `set`
-and `empty` look only at whether the key holds a value.
+and `empty` look only at whether the key holds a value; an empty string or an
+empty list counts as empty.
 
 ### No wait, and no loops
 
