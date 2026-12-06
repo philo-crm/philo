@@ -169,6 +169,13 @@ export const metaProvider: ConversionProvider<MetaConfig, MetaSecret> = {
     return undefined
   },
 
+  // A site without Meta's pixel has no `fbc` cookie to post, but the ad click
+  // still put `fbclid` on the landing URL. Meta's format, with the time Philo
+  // first saw it — ADR-0018. Subdomain index 1: the site's registrable domain.
+  idsFromAttribution(attribution, filedAt) {
+    return attribution.fbclid === undefined ? {} : { fbc: `fb.1.${filedAt.getTime()}.${attribution.fbclid}` }
+  },
+
   send(conversions, config, secret, context) {
     return post(config, secret, conversions.map(toEvent), context)
   },

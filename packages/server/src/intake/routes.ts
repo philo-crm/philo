@@ -8,6 +8,7 @@ import { intakeForms, leadEvents, leads, stages } from '../db/schema.ts'
 import { defaultFunnelId } from '../funnels/service.ts'
 import { fieldsOf, intakeFieldValues } from '../fields/service.ts'
 import { notifyLeadCreated, type CreatedLead, type LeadCreatedHook } from '../notify.ts'
+import { extractAttribution } from './attribution.ts'
 import { DedupeWindow } from './dedupe.ts'
 import { TokenBucket, type TokenBucketOptions } from './rate-limit.ts'
 import {
@@ -241,6 +242,8 @@ function createLead(db: Db, form: IntakeForm, submission: Submission): CreatedLe
         fields: JSON.stringify(submission.fields),
         fieldValues: JSON.stringify(typed.values),
         fieldIssues: JSON.stringify(typed.issues),
+        // First touch, from fixed keys; a value that does not fit is dropped — ADR-0018.
+        attribution: JSON.stringify(extractAttribution(submission.fields)),
         isSpam: submission.isSpam,
         createdAt: now,
         stageEnteredAt: now,

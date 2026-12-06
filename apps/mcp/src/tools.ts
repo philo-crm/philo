@@ -43,6 +43,7 @@ import {
   MAX_TEMPLATE_BODY_LENGTH,
   MAX_TEMPLATE_SUBJECT_LENGTH,
   MAX_TIMER_HOURS,
+  MAX_UTM_LENGTH,
   MAX_WEBHOOK_URL_LENGTH,
   TEMPLATE_TRIGGERS,
   type FieldFilter,
@@ -76,6 +77,9 @@ Two things worth knowing before you write anything:
   (list_stage_rules); those moves show actor rule:<id>. Anything else you
   learn goes in
   \`details\` (update_lead) or as a file (add_lead_attachment).
+  Where a lead came from (UTM tags, the referring site's host, the landing
+  path, ad click ids) is in \`attribution\`, captured once at intake and
+  read-only; list_leads filters by utmSource, utmMedium and utmCampaign.
   Both may hold sensitive personal data when the business needs it; the
   timeline records which detail keys changed, never their values.
 - Email templates are live. Editing one changes what the business sends out
@@ -141,6 +145,8 @@ function parseDate(raw: string | undefined): Date | undefined | typeof INVALID_D
 const TRIGGER = z
   .enum(TEMPLATE_TRIGGERS)
   .describe('Which email: new_lead_notify goes to the business, new_lead_ack to the lead.')
+
+const UTM_FILTER = z.string().trim().min(1).max(MAX_UTM_LENGTH).optional()
 
 const LEAD_ID = z.number().int().positive().describe('The lead id.')
 
@@ -320,6 +326,9 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
             'One item\'s result each, all of which must hold; unknown also matches an item not yet answered. ' +
               'Within one funnel, as fieldFilters; an item the checklist lacks is refused with unknown_checklist_item.',
           ),
+        utmSource: UTM_FILTER.describe('Only leads whose attribution utmSource is exactly this, ignoring case.'),
+        utmMedium: UTM_FILTER.describe('Only leads whose attribution utmMedium is exactly this, ignoring case.'),
+        utmCampaign: UTM_FILTER.describe('Only leads whose attribution utmCampaign is exactly this, ignoring case.'),
         limit: z
           .number()
           .int()
@@ -355,6 +364,9 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           sortField: args.sortField,
           checklist: args.checklist,
           checks: args.checks,
+          utmSource: args.utmSource,
+          utmMedium: args.utmMedium,
+          utmCampaign: args.utmCampaign,
           nextStep: args.nextStep,
           limit: args.limit ?? DEFAULT_PAGE_SIZE,
           offset: args.offset ?? 0,

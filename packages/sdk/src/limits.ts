@@ -46,6 +46,8 @@ export type NextStepFilter = (typeof NEXT_STEP_FILTERS)[number]
 
 /** A lead's whole `fieldValues`, serialized. */
 export const MAX_FIELD_VALUES_BYTES = 256_000
+/** packages/server/src/intake/attribution.ts: a UTM value, and so a `utmSource`-style filter — ADR-0018. */
+export const MAX_UTM_LENGTH = 200
 
 /** packages/server/src/fields/service.ts — typed fields a funnel defines, ADR-0014. */
 export const FIELD_TYPES = ['text', 'number', 'date', 'boolean', 'select', 'multi_select'] as const

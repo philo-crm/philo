@@ -258,6 +258,7 @@ export function makeLead(overrides: Partial<LeadDetail> & { id: number }): LeadD
     details: {},
     fieldValues: {},
     fieldIssues: [],
+    attribution: {},
     checklist: {},
     checklistStatus: 'none',
     attachments: [],

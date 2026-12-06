@@ -226,6 +226,13 @@ export const leads = sqliteTable(
      * hand in its migration, for the reason given on `field_values`.
      */
     checklist: text('checklist').notNull().default('{}'),
+    /**
+     * Where the lead came from — ADR-0018: UTM tags, the referrer's host, the
+     * landing path and platform click ids, filled once at intake and never
+     * changed. Not searched (the same values are in `fields`). Its `json_valid`
+     * CHECK is on the column, for the reason given on `field_values`.
+     */
+    attribution: text('attribution').notNull().default('{}'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

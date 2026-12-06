@@ -48,8 +48,9 @@ export function sendContext(tuning: ConversionTuning): SendContext {
 /**
  * The conversion for `lead` entering its stage, or undefined when the rules say
  * it must not go: no consent, no id the platform issued while one is required,
- * or nothing left to match on. Reads the platform ids, the email, the phone and
- * the consent answer, and nothing else about the lead.
+ * or nothing left to match on. Reads the platform ids (from the named intake
+ * keys and the captured click ids), the email, the phone and the consent
+ * answer, and nothing else about the lead.
  */
 export function buildConversion(
   target: ConversionTarget,
@@ -64,6 +65,13 @@ export function buildConversion(
   const ids: Record<string, string> = {}
   for (const [type, key] of Object.entries(target.clickIdKeys)) {
     const value = provider.normalizeId(type, lead.fields[key])
+    if (value !== undefined) ids[type] = value
+  }
+  // Click ids captured at intake, for a type the intake keys gave nothing for — ADR-0018.
+  const derived = provider.idsFromAttribution?.(lead.attribution, new Date(lead.createdAt)) ?? {}
+  for (const [type, raw] of Object.entries(derived)) {
+    if (ids[type] !== undefined || !provider.idTypes.includes(type)) continue
+    const value = provider.normalizeId(type, raw)
     if (value !== undefined) ids[type] = value
   }
   if (target.requirePlatformId && Object.keys(ids).length === 0) return undefined

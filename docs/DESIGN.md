@@ -120,7 +120,11 @@ Full rationale for the generality decision:
   `{result: pass | flag | unknown, answer, at, by}`, not searched; the
   overall result (`flag`, `pass`, `pending`, or `none` for a funnel with no
   items) is derived from the funnel's current items on every read, never
-  stored; **`details` (JSON)** holds what users and agents add
+  stored; **`attribution` (JSON object)** holds where the lead came from,
+  captured once at intake and never changed: UTM tags, the referrer's host,
+  the landing path and platform click ids, first touch only, `{}` for a lead
+  entered by hand or submitted without them; not searched
+  ([ADR-0018](adr/0018-lead-attribution.md)); **`details` (JSON)** holds what users and agents add
   as the lead moves through the funnel, sensitive data included
   ([ADR-0008](adr/0008-lead-details-and-attachments.md)). Two timers
   ([ADR-0014](adr/0014-typed-fields-checklists-stage-timers.md)):
@@ -285,6 +289,15 @@ DEPLOYMENT.md (Backup).
   everything else lands untouched in `fields` JSON. A renamed or added form
   field can never drop a submission. Only validation: at least one of email
   or phone, else 422.
+- **Attribution** ([ADR-0018](adr/0018-lead-attribution.md)): the fixed keys
+  `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`,
+  `_referrer` (reduced to its host), `_landing_page` (reduced to its path) and
+  the click ids `fbclid`, `gclid`, `gbraid`, `wbraid`, `ttclid` and
+  `li_fat_id` are copied, cleaned and capped, into `leads.attribution`. A
+  value that does not fit is dropped from it, never a reason to refuse the
+  lead, and every key stays in `fields` as sent. The lead list filters by
+  `utmSource`, `utmMedium` and `utmCampaign`, exact and ignoring case.
+  Philo cannot see the landing page, so the website captures these.
 - **Spam:** hidden honeypot field (`_hp`) + per-caller rate limit (in-process;
   single instance) + request size cap. Honeypot hits are **accepted with
   `is_spam = true`** — the same `201` and the same body a real submission gets,
@@ -398,6 +411,8 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   conversion, gathered for 5 seconds per connection and sent in a batch.
 - **What may be read is fixed in the core** (`dispatch.ts`), not by adapters or
   settings: the platform's own ids from the intake keys the connection names,
+  or else built by the adapter from a click id in `attribution` (Meta's `fbc`
+  from `fbclid` and the time the lead was filed, ADR-0018),
   SHA-256 hashes of `leads.email` (trimmed, lowercased) and `leads.phone` (E.164
   digits; a number without `+` gets the connection's country code, or is not
   sent), a hash of a per-instance salt and the lead id as the external id, and

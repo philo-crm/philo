@@ -28,6 +28,8 @@ export interface LeadRecord {
   fieldValues: Record<string, unknown>
   /** Keys whose intake answer did not fit the field's type. */
   fieldIssues: string[]
+  /** Where the lead came from, filled once at intake and never changed — ADR-0018. `{}` when nothing was captured. */
+  attribution: Attribution
   /**
    * Screening results by checklist item key — ADR-0014. A key the funnel's
    * checklist no longer has is a result kept from a removed item.
@@ -43,6 +45,28 @@ export interface LeadRecord {
   nextStep: NextStep | null
   createdAt: string
   updatedAt: string
+}
+
+/**
+ * A lead's first touch — ADR-0018. Each key is present only when intake
+ * captured a value for it; the same values are in `fields` as the site sent them.
+ */
+export interface Attribution {
+  utmSource?: string
+  utmMedium?: string
+  utmCampaign?: string
+  utmTerm?: string
+  utmContent?: string
+  /** The referring site's hostname only. */
+  referrerHost?: string
+  /** The landing page's path, without query. */
+  landingPath?: string
+  fbclid?: string
+  gclid?: string
+  gbraid?: string
+  wbraid?: string
+  ttclid?: string
+  liFatId?: string
 }
 
 /**
@@ -145,6 +169,10 @@ export interface LeadQuery {
   fieldIssues?: boolean | undefined
   /** The overall checklist result. */
   checklist?: ChecklistStatus | undefined
+  /** Exact attribution matches, ignoring case — ADR-0018. At most 200 characters each. */
+  utmSource?: string | undefined
+  utmMedium?: string | undefined
+  utmCampaign?: string | undefined
   /** One item's result; `unknown` also matches an item not yet answered. Narrows to the funnel like `fields`. */
   checks?: readonly { key: string; result: ChecklistResult }[] | undefined
   /** By next step — ADR-0017; read against the instance's time zone. */

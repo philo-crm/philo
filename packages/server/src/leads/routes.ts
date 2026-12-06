@@ -4,6 +4,7 @@ import { actorOf, type AuthEnv } from '../auth/middleware.ts'
 import type { ConcurrencyGate } from '../auth/rate-limit.ts'
 import type { Db } from '../db/index.ts'
 import type { ChangeFeed } from '../events/feed.ts'
+import { MAX_UTM_LENGTH } from '../intake/attribution.ts'
 import { readJsonBody } from '../json-body.ts'
 import { notifyLeadCreated, type LeadCreatedHook } from '../notify.ts'
 import { declaredLength, discardUnreadBody, readCapped } from '../request-body.ts'
@@ -268,6 +269,18 @@ function parseCheckQuery(
   return ok({ funnelId: scoped, itemFilters })
 }
 
+/**
+ * `utmSource` / `utmMedium` / `utmCampaign` — ADR-0018. Trimmed; empty is no
+ * filter, and one longer than a stored value could be is a 400 rather than a
+ * filter that quietly matches nothing.
+ */
+function parseUtmFilter(raw: string | undefined): string | undefined | 'invalid' {
+  if (raw === undefined) return undefined
+  const value = raw.trim()
+  if (value === '') return undefined
+  return value.length > MAX_UTM_LENGTH ? 'invalid' : value
+}
+
 type ListQueryError = 'invalid_request' | 'unknown_field' | 'unknown_checklist_item'
 
 function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryError> {
@@ -284,6 +297,9 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
   const sort = query['sort']?.startsWith('field:') === true ? undefined : parseOneOf<LeadSort>(query['sort'], LEAD_SORTS)
   const fieldIssues = parseBoolean(query['fieldIssues'])
   const checklistStatus = parseOneOf<ChecklistStatus>(query['checklist'], CHECKLIST_STATUSES)
+  const utmSource = parseUtmFilter(query['utmSource'])
+  const utmMedium = parseUtmFilter(query['utmMedium'])
+  const utmCampaign = parseUtmFilter(query['utmCampaign'])
   const nextStep = parseOneOf<NextStepFilter>(query['nextStep'], NEXT_STEP_FILTERS)
   const order = parseOneOf(query['order'], ['asc', 'desc'] as const)
   const limit = parseBoundedInt(query['limit'], DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE)
@@ -296,6 +312,9 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
     order === 'invalid' ||
     fieldIssues === 'invalid' ||
     checklistStatus === 'invalid' ||
+    utmSource === 'invalid' ||
+    utmMedium === 'invalid' ||
+    utmCampaign === 'invalid' ||
     nextStep === 'invalid' ||
     funnelId === 'invalid' ||
     stageId === 'invalid' ||
@@ -328,6 +347,9 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
     order,
     fieldIssues,
     checklistStatus,
+    utmSource,
+    utmMedium,
+    utmCampaign,
     nextStep,
     limit,
     offset,

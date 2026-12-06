@@ -5,6 +5,7 @@
  * plaintext email or phone, a name, `details` or a field value.
  */
 
+import type { Attribution } from '../intake/attribution.ts'
 import type { Result } from '../result.ts'
 
 /** One conversion, as the core hands it to an adapter. Everything personal in it is already hashed. */
@@ -63,6 +64,13 @@ export interface ConversionProvider<Config = Record<string, unknown>, Secret = R
   normalizeEventName(raw: string): string | undefined
   /** The normalized id, or undefined when it is not one the platform issues. Never sent if undefined. */
   normalizeId(type: string, raw: unknown): string | undefined
+  /**
+   * Ids this platform builds from the click ids captured in the lead's
+   * attribution — ADR-0018 — by id type, before `normalizeId`. Used only for a
+   * type the connection's intake keys gave no valid id for. `filedAt` is when
+   * the lead was filed, which is when Philo first saw the click id.
+   */
+  idsFromAttribution?(attribution: Attribution, filedAt: Date): Record<string, string>
   /** A stricter email normalization the platform defines, applied after the core's, before hashing. */
   normalizeEmail?(email: string): string
   send(conversions: Conversion[], config: Config, secret: Secret, context: SendContext): Promise<SendOutcome>

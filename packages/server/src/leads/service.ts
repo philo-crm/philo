@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from
 import { truncateWal, type Db } from '../db/index.ts'
 import { leadAttachments, leadEvents, leads, stages } from '../db/schema.ts'
 import { resolveFunnelId } from '../funnels/service.ts'
+import { parseAttribution, type Attribution } from '../intake/attribution.ts'
 import { isWithinDepthLimit } from '../intake/payload.ts'
 import { err, errKey, ok, type Result } from '../result.ts'
 import {
@@ -142,6 +143,8 @@ export interface LeadRecord {
   fieldValues: Record<string, unknown>
   /** Keys whose intake answer did not fit the field. Keys only, never the answer. */
   fieldIssues: string[]
+  /** Where the lead came from, filled once at intake — ADR-0018. `{}` when nothing was captured. */
+  attribution: Attribution
   /**
    * Screening results by item key — ADR-0014. Results for items the funnel no
    * longer has are kept, and shown apart.
@@ -227,6 +230,10 @@ export interface ListLeadsFilters {
   fieldIssues?: boolean | undefined
   /** The derived overall checklist result — ADR-0014. */
   checklistStatus?: ChecklistStatus | undefined
+  /** Exact matches on attribution, ignoring case — ADR-0018. */
+  utmSource?: string | undefined
+  utmMedium?: string | undefined
+  utmCampaign?: string | undefined
   /** `check.<key>=` conditions, keys already checked against the funnel's items. */
   itemFilters?: readonly { key: string; result: ChecklistResult }[] | undefined
   /** `nextStep=` — ADR-0017, read against the instance's time zone. */
@@ -346,6 +353,7 @@ const LEAD_COLUMNS = {
   details: leads.details,
   fieldValues: leads.fieldValues,
   fieldIssues: leads.fieldIssues,
+  attribution: leads.attribution,
   checklist: leads.checklist,
   checklistStatus: CHECKLIST_STATUS_SQL,
   stageEnteredAt: leads.stageEnteredAt,
@@ -372,6 +380,7 @@ function toRecord(
     details: string
     fieldValues: string
     fieldIssues: string
+    attribution: string
     checklist: string
     checklistStatus: ChecklistStatus
     stageEnteredAt: Date
@@ -398,6 +407,7 @@ function toRecord(
     details: parseJsonObject(row.details),
     fieldValues: parseJsonObject(row.fieldValues),
     fieldIssues: parseFieldIssues(row.fieldIssues),
+    attribution: parseAttribution(row.attribution),
     checklist: parseChecklist(row.checklist),
     checklistStatus: row.checklistStatus,
     stageEnteredAt: row.stageEnteredAt.toISOString(),
@@ -433,6 +443,11 @@ function buildFilters(filters: ListLeadsFilters, match: string | undefined, cloc
     )
   }
   if (filters.checklistStatus !== undefined) conditions.push(sql`${CHECKLIST_STATUS_SQL} = ${filters.checklistStatus}`)
+  for (const key of ['utmSource', 'utmMedium', 'utmCampaign'] as const) {
+    const value = filters[key]
+    // Stored as sent; matched ignoring case, so `Facebook` and `facebook` group together.
+    if (value !== undefined) conditions.push(sql`lower(json_extract(${leads.attribution}, ${`$.${key}`})) = lower(${value})`)
+  }
   for (const filter of filters.itemFilters ?? []) conditions.push(itemResultCondition(filter.key, filter.result))
   if (filters.nextStep !== undefined) conditions.push(nextStepCondition(filters.nextStep, clock))
   if (match !== undefined) {
