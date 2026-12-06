@@ -75,11 +75,11 @@ never field values.
 
 - [x] 2.0 [ADR-0015](adr/0015-conversion-tracking-integrations.md),
       conversion tracking with Meta first (#110)
-- [ ] 2.1 Core module and the Meta adapter: the `conversion_connections`
+- [x] 2.1 Core module and the Meta adapter: the `conversion_connections`
       table, per-funnel settings, change-feed consumer, normalization and
       hashing, batching and retries, dropping queued sends on erasure; REST,
       SDK and admin MCP tools; the AGENTS.md guardrail wording. Split the
-      adapter into its own PR if the slice is too large to review as one.
+      adapter into its own PR if the slice is too large to review as one. (#112)
 - [ ] 2.2 PWA connection settings in funnel settings, with the last outcome
       and a test send, and docs saying that hashed contact details are
       personal data and that a sent event can't be taken back
