@@ -63,6 +63,15 @@ export type ChecklistResult = (typeof CHECKLIST_RESULTS)[number]
 export const CHECKLIST_STATUSES = ['pass', 'flag', 'pending', 'none'] as const
 export type ChecklistStatus = (typeof CHECKLIST_STATUSES)[number]
 
+/** Stage-timer rules — packages/server/src/rules/service.ts, ADR-0014. */
+export const RULE_CONDITIONS = ['time_in_stage', 'no_contact'] as const
+export type RuleCondition = (typeof RULE_CONDITIONS)[number]
+export const MAX_RULES = 20
+/** `hours` is a whole number in 1..this: a year. */
+export const MAX_RULE_HOURS = 8_760
+/** Leads a preview lists; its `total` counts them all. */
+export const RULE_PREVIEW_LIMIT = 200
+
 /** packages/server/src/leads/attachments.ts */
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 export const MAX_ATTACHMENT_FILENAME_LENGTH = 255

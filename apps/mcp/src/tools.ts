@@ -10,6 +10,7 @@ import {
   FIELD_TYPES,
   LEAD_EVENT_TYPES,
   LEAD_SORTS,
+  RULE_CONDITIONS,
   MAX_ATTACHMENT_BYTES,
   MAX_AUTH_HEADER_NAME_LENGTH,
   MAX_AUTH_HEADER_VALUE_LENGTH,
@@ -27,6 +28,7 @@ import {
   MAX_NOTE_LENGTH,
   MAX_NOTIFY_RECIPIENTS,
   MAX_PAGE_SIZE,
+  MAX_RULE_HOURS,
   MAX_SEARCH_LENGTH,
   MAX_SETTINGS_NAME_LENGTH,
   MAX_STAGE_NAME_LENGTH,
@@ -61,7 +63,9 @@ Two things worth knowing before you write anything:
   screening checklist (list_checklist_items): record each item's result (pass,
   flag, unknown) in the lead's \`checklist\` with update_lead; \`checklistStatus\`
   is the overall result. It is a working aid for sorting candidates, not a
-  compliance record. Anything else you learn goes in
+  compliance record. A funnel may also move leads by itself after a time in a
+  stage (list_stage_rules); those moves show actor rule:<id>. Anything else you
+  learn goes in
   \`details\` (update_lead) or as a file (add_lead_attachment).
   Both may hold sensitive personal data when the business needs it; the
   timeline records which detail keys changed, never their values.
@@ -83,10 +87,10 @@ function json(value: unknown): CallToolResult {
  * A refusal. `isError` rather than a thrown exception, so the model sees the
  * code and can correct the call instead of the whole request failing.
  */
-function failure(error: string, detail?: string | undefined): CallToolResult {
+function failure(error: string, detail?: string | undefined, extra: Readonly<Record<string, unknown>> = {}): CallToolResult {
   return {
     content: [
-      { type: 'text', text: JSON.stringify({ error, ...(detail === undefined ? {} : { detail }) }) },
+      { type: 'text', text: JSON.stringify({ ...extra, error, ...(detail === undefined ? {} : { detail }) }) },
     ],
     isError: true,
   }
@@ -105,7 +109,7 @@ async function call(key: string | null, request: () => Promise<unknown>): Promis
     const value = await request()
     return json(key === null ? value : { [key]: value })
   } catch (error) {
-    if (error instanceof ApiError) return failure(error.code === '' ? `http_${error.status}` : error.code, error.detail)
+    if (error instanceof ApiError) return failure(error.code === '' ? `http_${error.status}` : error.code, error.detail, error.extra)
     throw error
   }
 }
@@ -178,6 +182,7 @@ function toFieldFilter(filter: z.infer<typeof FIELD_FILTER>): FieldFilter {
 const FIELD_ID = z.number().int().positive().describe('The field id, from list_fields.')
 
 const CHECKLIST_ITEM_ID = z.number().int().positive().describe('The item id, from list_checklist_items.')
+const RULE_ID = z.number().int().positive().describe('The rule id, from list_stage_rules.')
 
 const FIELD_OPTIONS = z
   .array(
@@ -840,6 +845,109 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
   )
 
   server.registerTool(
+    'list_stage_rules',
+    {
+      title: 'List a funnel\'s stage-timer rules',
+      description:
+        'The automatic moves a funnel defines: after `hours` in fromStageId (time_in_stage), or `hours` ' +
+        'without contact counted from the later of the last contact and the stage entry (no_contact), ' +
+        'a lead moves to toStageId. A move made by a rule shows on the timeline with actor rule:<id>.',
+      inputSchema: { funnelId: FUNNEL_ID },
+      annotations: { readOnlyHint: true },
+    },
+    (args) => call('rules', () => philo.funnels.rules.list(args.funnelId)),
+  )
+
+  const RULE_SHAPE = {
+    fromStageId: STAGE_ID.describe('The stage the rule watches.'),
+    condition: z.enum(RULE_CONDITIONS).describe('time_in_stage, or no_contact (no contact logged for `hours`).'),
+    hours: z.number().int().min(1).max(MAX_RULE_HOURS),
+    toStageId: STAGE_ID.describe('Where the lead moves. Another stage of the same funnel.'),
+  }
+
+  server.registerTool(
+    'create_stage_rule',
+    {
+      title: 'Add a stage-timer rule',
+      description:
+        'Adds a rule, always disabled. It applies to leads already in its stage, so before enabling it ' +
+        'call preview_stage_rule and show the person who would move.',
+      inputSchema: { funnelId: FUNNEL_ID, ...RULE_SHAPE },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    ({ funnelId, ...rule }) => call('rule', () => philo.funnels.rules.create(funnelId, rule)),
+  )
+
+  server.registerTool(
+    'preview_stage_rule',
+    {
+      title: 'Preview a stage-timer rule',
+      description:
+        'Who the rule would move right now: `total`, and the leads longest in the stage first. Changes ' +
+        'nothing. Pass any of fromStageId, condition, hours or toStageId to preview an edit before ' +
+        'saving it.',
+      inputSchema: { funnelId: FUNNEL_ID, ruleId: RULE_ID, ...partialShape() },
+      annotations: { readOnlyHint: true },
+    },
+    ({ funnelId, ruleId, ...draft }) => call(null, () => philo.funnels.rules.preview(funnelId, ruleId, draft)),
+  )
+
+  server.registerTool(
+    'enable_stage_rule',
+    {
+      title: 'Turn on a stage-timer rule',
+      description:
+        'Turns the rule on; it starts moving leads within a minute, including leads already past its ' +
+        'condition. Show the person the preview_stage_rule result first and pass its `total` as ' +
+        'expectedCount, once they agree. Refused with preview_changed (and the new count) if more leads ' +
+        'would move now than that: preview again.',
+      inputSchema: { funnelId: FUNNEL_ID, ruleId: RULE_ID, expectedCount: z.number().int().min(0) },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    (args) => call('rule', () => philo.funnels.rules.enable(args.funnelId, args.ruleId, args.expectedCount)),
+  )
+
+  server.registerTool(
+    'update_stage_rule',
+    {
+      title: 'Change or turn off a stage-timer rule',
+      description:
+        'Changes stages, condition or hours, or turns the rule off with enabled: false. To turn it on, ' +
+        'use enable_stage_rule. Changing what an enabled rule tests needs expectedCount, the total ' +
+        'preview_stage_rule showed for the edit.',
+      inputSchema: {
+        funnelId: FUNNEL_ID,
+        ruleId: RULE_ID,
+        ...partialShape(),
+        enabled: z.literal(false).optional(),
+        expectedCount: z.number().int().min(0).optional(),
+      },
+      annotations: { readOnlyHint: false, idempotentHint: true },
+    },
+    ({ funnelId, ruleId, ...patch }) => call('rule', () => philo.funnels.rules.update(funnelId, ruleId, patch)),
+  )
+
+  server.registerTool(
+    'delete_stage_rule',
+    {
+      title: 'Delete a stage-timer rule',
+      description: 'Deletes the rule and answers with the rules that remain. Moves it already made stay.',
+      inputSchema: { funnelId: FUNNEL_ID, ruleId: RULE_ID },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    (args) => call('rules', () => philo.funnels.rules.delete(args.funnelId, args.ruleId)),
+  )
+
+  function partialShape() {
+    return {
+      fromStageId: RULE_SHAPE.fromStageId.optional(),
+      condition: RULE_SHAPE.condition.optional(),
+      hours: RULE_SHAPE.hours.optional(),
+      toStageId: RULE_SHAPE.toStageId.optional(),
+    }
+  }
+
+  server.registerTool(
     'list_email_templates',
     {
       title: 'List email templates',
@@ -941,6 +1049,11 @@ export const ADMIN_TOOLS: ReadonlySet<string> = new Set([
   'update_checklist_item',
   'reorder_checklist_items',
   'delete_checklist_item',
+  'create_stage_rule',
+  'preview_stage_rule',
+  'enable_stage_rule',
+  'update_stage_rule',
+  'delete_stage_rule',
   'list_email_templates',
   'get_email_template',
   'update_email_template',

@@ -1057,6 +1057,82 @@ export function updateLead(
   return requireLead(db, id)
 }
 
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
+
+export type MoveOutcome = 'moved' | 'unchanged' | 'not_found' | 'invalid_stage'
+
+/**
+ * The move itself, inside a caller's transaction, so a caller that must check
+ * something first (the stage-rule runner) does the check and the move as one.
+ * `extra` is merged into the `stage_changed` payload — a rule's id, say.
+ */
+export function moveLeadInTx(
+  tx: Tx,
+  id: number,
+  targetId: number,
+  actor: string,
+  extra: Record<string, unknown> = {},
+): MoveOutcome {
+  const [lead] = tx
+    .select({ currentStageId: leads.currentStageId, fieldIssues: leads.fieldIssues })
+    .from(leads)
+    .where(eq(leads.id, id))
+    .limit(1)
+    .all()
+  if (lead === undefined) return 'not_found'
+
+  const [target] = tx
+    .select({ id: stages.id, name: stages.name, pipelineId: stages.pipelineId })
+    .from(stages)
+    .where(eq(stages.id, targetId))
+    .limit(1)
+    .all()
+  if (target === undefined) return 'invalid_stage'
+  if (lead.currentStageId === target.id) return 'unchanged'
+
+  const [from] = tx
+    .select({ id: stages.id, name: stages.name, pipelineId: stages.pipelineId })
+    .from(stages)
+    .where(eq(stages.id, lead.currentStageId))
+    .limit(1)
+    .all()
+
+  // Into another funnel (ADR-0009, still silent): an issue about a key the new
+  // funnel does not define is about nothing, so it goes — ADR-0014. Values
+  // stay; a key the new funnel defines with a type the value fits simply
+  // becomes that field's value.
+  let fieldIssues: string | undefined
+  if (from !== undefined && from.pipelineId !== target.pipelineId) {
+    const defined = new Set(fieldsOf(tx, target.pipelineId).map((field) => field.key))
+    const issues = parseFieldIssues(lead.fieldIssues)
+    const kept = issues.filter((key) => defined.has(key))
+    if (kept.length !== issues.length) fieldIssues = JSON.stringify(kept)
+  }
+
+  // The stage clock restarts with the move, in the same write — ADR-0014 —
+  // at the same instant the event records, so the two never disagree.
+  const movedAt = new Date()
+  tx.update(leads)
+    .set({ currentStageId: target.id, stageEnteredAt: movedAt, ...(fieldIssues === undefined ? {} : { fieldIssues }) })
+    .where(eq(leads.id, id))
+    .run()
+  // Same transaction as the move it records — DESIGN.md (Data model).
+  tx.insert(leadEvents)
+    .values({
+      leadId: id,
+      type: 'stage_changed',
+      payload: JSON.stringify({
+        from: { id: lead.currentStageId, name: from?.name ?? null },
+        to: { id: target.id, name: target.name },
+        ...extra,
+      }),
+      actor,
+      createdAt: movedAt,
+    })
+    .run()
+  return 'moved'
+}
+
 /**
  * Transitions are unrestricted — any stage to any stage, per DESIGN.md (Data
  * model). Moving a lead to the stage it is already in writes no event: the
@@ -1072,68 +1148,7 @@ export function moveLeadStage(
   // Validated here rather than in the handler, so the MCP surface (#15) does not
   // have to re-implement it to get the same answer.
   if (!Number.isSafeInteger(stageId) || (stageId as number) <= 0) return err('invalid_stage')
-  const targetId = stageId as number
-
-  const outcome = db.transaction((tx) => {
-    const [lead] = tx
-      .select({ currentStageId: leads.currentStageId, fieldIssues: leads.fieldIssues })
-      .from(leads)
-      .where(eq(leads.id, id))
-      .limit(1)
-      .all()
-    if (lead === undefined) return 'not_found' as const
-
-    const [target] = tx
-      .select({ id: stages.id, name: stages.name, pipelineId: stages.pipelineId })
-      .from(stages)
-      .where(eq(stages.id, targetId))
-      .limit(1)
-      .all()
-    if (target === undefined) return 'invalid_stage' as const
-    if (lead.currentStageId === target.id) return 'unchanged' as const
-
-    const [from] = tx
-      .select({ id: stages.id, name: stages.name, pipelineId: stages.pipelineId })
-      .from(stages)
-      .where(eq(stages.id, lead.currentStageId))
-      .limit(1)
-      .all()
-
-    // Into another funnel (ADR-0009, still silent): an issue about a key the new
-    // funnel does not define is about nothing, so it goes — ADR-0014. Values
-    // stay; a key the new funnel defines with a type the value fits simply
-    // becomes that field's value.
-    let fieldIssues: string | undefined
-    if (from !== undefined && from.pipelineId !== target.pipelineId) {
-      const defined = new Set(fieldsOf(tx, target.pipelineId).map((field) => field.key))
-      const issues = parseFieldIssues(lead.fieldIssues)
-      const kept = issues.filter((key) => defined.has(key))
-      if (kept.length !== issues.length) fieldIssues = JSON.stringify(kept)
-    }
-
-    // The stage clock restarts with the move, in the same write — ADR-0014 —
-    // at the same instant the event records, so the two never disagree.
-    const movedAt = new Date()
-    tx.update(leads)
-      .set({ currentStageId: target.id, stageEnteredAt: movedAt, ...(fieldIssues === undefined ? {} : { fieldIssues }) })
-      .where(eq(leads.id, id))
-      .run()
-    // Same transaction as the move it records — DESIGN.md (Data model).
-    tx.insert(leadEvents)
-      .values({
-        leadId: id,
-        type: 'stage_changed',
-        payload: JSON.stringify({
-          from: { id: lead.currentStageId, name: from?.name ?? null },
-          to: { id: target.id, name: target.name },
-        }),
-        actor,
-        createdAt: movedAt,
-      })
-      .run()
-    return 'moved' as const
-  })
-
+  const outcome = db.transaction((tx) => moveLeadInTx(tx, id, stageId as number, actor))
   if (outcome === 'not_found' || outcome === 'invalid_stage') return err(outcome)
   return requireLead(db, id)
 }
@@ -1321,7 +1336,10 @@ export function clearLeadSpam(db: Db, id: number, actor: string): Result<SpamPro
     if (lead === undefined) return undefined
     if (!lead.isSpam) return { promoted: false, formId: lead.formId }
 
-    tx.update(leads).set({ isSpam: false }).where(eq(leads.id, id)).run()
+    // The lead reaches the funnel now, as its delayed notifications do, so its
+    // stage clock starts now: a rule must not move it at the next sweep for
+    // days it spent in the quarantine — ADR-0014.
+    tx.update(leads).set({ isSpam: false, stageEnteredAt: new Date() }).where(eq(leads.id, id)).run()
     tx.insert(leadEvents)
       .values({
         leadId: id,

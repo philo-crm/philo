@@ -1,0 +1,416 @@
+import { and, asc, eq, isNull, lte, or, type SQL } from 'drizzle-orm'
+import type { Db } from '../db/index.ts'
+import { leads, pipelines, stageRules, stages } from '../db/schema.ts'
+import type { ChangeFeed } from '../events/feed.ts'
+import { moveLeadInTx } from '../leads/service.ts'
+import { err, ok, type Result } from '../result.ts'
+
+// Stage-timer rules — ADR-0014. One narrow kind: after a time condition in one
+// stage, move the lead to another stage of the same funnel. Rules are created
+// disabled and enabled only against a preview's count, because a rule applies
+// to leads already in its stage. The runner is the first writer in Philo that
+// acts with no person behind it, so it re-checks everything inside each move
+// and publishes its own changes.
+
+export const RULE_CONDITIONS = stageRules.condition.enumValues
+export type RuleCondition = (typeof RULE_CONDITIONS)[number]
+
+/** At most this many rules in one funnel. */
+export const MAX_RULES = 20
+/** `hours` is a whole number in 1..this: a year. */
+export const MAX_RULE_HOURS = 8_760
+/** Leads a preview lists; `total` counts them all. */
+export const RULE_PREVIEW_LIMIT = 200
+/** How often the runner sweeps. */
+export const RULE_SWEEP_MS = 60_000
+/**
+ * Moves one sweep makes at most; the rest wait for the next. A rule enabled
+ * over a big backlog then drains it a minute at a time, without holding the
+ * process (and every webhook that move fires) in one long loop.
+ */
+export const RULE_SWEEP_LIMIT = 500
+
+const HOUR_MS = 3_600_000
+
+export type RuleError =
+  | 'funnel_not_found'
+  | 'rule_not_found'
+  | 'invalid_stage'
+  | 'invalid_condition'
+  | 'invalid_hours'
+  | 'invalid_enabled'
+  | 'too_many_rules'
+  | 'expected_count_required'
+  | 'invalid_expected_count'
+  | 'preview_changed'
+
+export interface StageRule {
+  id: number
+  funnelId: number
+  fromStageId: number
+  condition: RuleCondition
+  hours: number
+  toStageId: number
+  enabled: boolean
+  createdAt: string
+  actor: string
+}
+
+export interface RulePreviewLead {
+  id: number
+  name: string | null
+  stageEnteredAt: string
+  lastContactAt: string | null
+}
+
+export interface RulePreview {
+  /** Every lead the rule would move now. */
+  total: number
+  /** The first RULE_PREVIEW_LIMIT of them, longest in the stage first. */
+  leads: RulePreviewLead[]
+}
+
+/** What a rule tests, apart from which rule it is — what a preview of a draft needs. */
+interface RuleShape {
+  fromStageId: number
+  condition: RuleCondition
+  hours: number
+}
+
+function toRule(row: typeof stageRules.$inferSelect): StageRule {
+  return {
+    id: row.id,
+    funnelId: row.pipelineId,
+    fromStageId: row.fromStageId,
+    condition: row.condition,
+    hours: row.hours,
+    toStageId: row.toStageId,
+    enabled: row.enabled,
+    createdAt: row.createdAt.toISOString(),
+    actor: row.actor,
+  }
+}
+
+type Reader = Pick<Db, 'select'>
+
+function funnelExists(db: Reader, funnelId: number): boolean {
+  return db.select({ id: pipelines.id }).from(pipelines).where(eq(pipelines.id, funnelId)).limit(1).all().length > 0
+}
+
+export function rulesOf(db: Reader, funnelId: number): StageRule[] {
+  return db
+    .select()
+    .from(stageRules)
+    .where(eq(stageRules.pipelineId, funnelId))
+    .orderBy(asc(stageRules.id))
+    .all()
+    .map(toRule)
+}
+
+export function listRules(db: Db, funnelId: number): Result<StageRule[], RuleError> {
+  return funnelExists(db, funnelId) ? ok(rulesOf(db, funnelId)) : err('funnel_not_found')
+}
+
+function findRule(db: Reader, funnelId: number, ruleId: number): StageRule | undefined {
+  const [row] = db
+    .select()
+    .from(stageRules)
+    .where(and(eq(stageRules.id, ruleId), eq(stageRules.pipelineId, funnelId)))
+    .limit(1)
+    .all()
+  return row === undefined ? undefined : toRule(row)
+}
+
+/** The rules that name a stage, either side — what keeps the stage from being deleted. */
+export function rulesNamingStage(db: Reader, stageId: number): number[] {
+  return db
+    .select({ id: stageRules.id })
+    .from(stageRules)
+    .where(or(eq(stageRules.fromStageId, stageId), eq(stageRules.toStageId, stageId)))
+    .orderBy(asc(stageRules.id))
+    .all()
+    .map((row) => row.id)
+}
+
+function stageInFunnel(db: Reader, stageId: unknown, funnelId: number): number | undefined {
+  if (!Number.isSafeInteger(stageId) || (stageId as number) <= 0) return undefined
+  const [row] = db
+    .select({ id: stages.id })
+    .from(stages)
+    .where(and(eq(stages.id, stageId as number), eq(stages.pipelineId, funnelId)))
+    .limit(1)
+    .all()
+  return row?.id
+}
+
+function isCondition(raw: unknown): raw is RuleCondition {
+  return typeof raw === 'string' && (RULE_CONDITIONS as readonly string[]).includes(raw)
+}
+
+function isHours(raw: unknown): raw is number {
+  return Number.isSafeInteger(raw) && (raw as number) >= 1 && (raw as number) <= MAX_RULE_HOURS
+}
+
+/**
+ * The leads a rule is due for at `now`: in its stage, not spam, and past the
+ * condition. `no_contact` measures from the later of the last contact and the
+ * stage entry, so a lead that just arrived is not "48 hours without contact"
+ * in its first minute — ADR-0014.
+ */
+function dueWhere(shape: RuleShape, now: Date): SQL {
+  const cutoff = new Date(now.getTime() - shape.hours * HOUR_MS)
+  const base = and(eq(leads.currentStageId, shape.fromStageId), eq(leads.isSpam, false), lte(leads.stageEnteredAt, cutoff))!
+  if (shape.condition === 'time_in_stage') return base
+  return and(base, or(isNull(leads.lastContactAt), lte(leads.lastContactAt, cutoff)))!
+}
+
+/** When the rule's condition was first met for a lead, in ms. */
+function deadline(shape: RuleShape, lead: { stageEnteredAt: Date; lastContactAt: Date | null }): number {
+  const from =
+    shape.condition === 'no_contact' && lead.lastContactAt !== null
+      ? Math.max(lead.stageEnteredAt.getTime(), lead.lastContactAt.getTime())
+      : lead.stageEnteredAt.getTime()
+  return from + shape.hours * HOUR_MS
+}
+
+function previewShape(db: Reader, shape: RuleShape, now: Date): RulePreview {
+  const rows = db
+    .select({ id: leads.id, name: leads.name, stageEnteredAt: leads.stageEnteredAt, lastContactAt: leads.lastContactAt })
+    .from(leads)
+    .where(dueWhere(shape, now))
+    .orderBy(asc(leads.stageEnteredAt), asc(leads.id))
+    .all()
+  return {
+    total: rows.length,
+    leads: rows.slice(0, RULE_PREVIEW_LIMIT).map((row) => ({
+      id: row.id,
+      name: row.name,
+      stageEnteredAt: row.stageEnteredAt.toISOString(),
+      lastContactAt: row.lastContactAt?.toISOString() ?? null,
+    })),
+  }
+}
+
+interface RuleInput {
+  fromStageId?: unknown
+  toStageId?: unknown
+  condition?: unknown
+  hours?: unknown
+}
+
+/**
+ * A rule merged with a patch and checked: both stages in the rule's funnel and
+ * different, a known condition, whole hours in range.
+ */
+function shapeOf(db: Reader, funnelId: number, base: Partial<StageRule>, input: RuleInput): Result<RuleShape & { toStageId: number }, RuleError> {
+  // Left out keeps the stored value; an explicit null is refused, not ignored.
+  const pick = <K extends keyof RuleInput & keyof StageRule>(key: K): unknown => (input[key] === undefined ? base[key] : input[key])
+  const condition = pick('condition')
+  if (!isCondition(condition)) return err('invalid_condition')
+  const hours = pick('hours')
+  if (!isHours(hours)) return err('invalid_hours')
+  const fromStageId = stageInFunnel(db, pick('fromStageId'), funnelId)
+  const toStageId = stageInFunnel(db, pick('toStageId'), funnelId)
+  if (fromStageId === undefined || toStageId === undefined || fromStageId === toStageId) return err('invalid_stage')
+  return ok({ fromStageId, toStageId, condition, hours })
+}
+
+/** Always disabled: ADR-0014 accepts no `enabled` on create. */
+export function createRule(db: Db, funnelId: number, input: RuleInput & { enabled?: unknown }, actor: string): Result<StageRule, RuleError> {
+  if (!funnelExists(db, funnelId)) return err('funnel_not_found')
+  if (input.enabled !== undefined) return err('invalid_enabled')
+  const shape = shapeOf(db, funnelId, {}, input)
+  if (!shape.ok) return shape
+  const outcome = db.transaction((tx) => {
+    if (rulesOf(tx, funnelId).length >= MAX_RULES) return 'too_many_rules' as const
+    const [row] = tx
+      .insert(stageRules)
+      .values({ pipelineId: funnelId, ...shape.value, enabled: false, actor })
+      .returning({ id: stageRules.id })
+      .all()
+    return row!.id
+  })
+  if (typeof outcome === 'string') return err(outcome)
+  return ok(findRule(db, funnelId, outcome)!)
+}
+
+/**
+ * The dry run: who a rule — or a draft of one, with `draft` overriding the
+ * stored rule — would move now. Changes nothing.
+ */
+export function previewRule(db: Db, funnelId: number, ruleId: number, draft: RuleInput = {}, now = new Date()): Result<RulePreview, RuleError> {
+  const rule = findRule(db, funnelId, ruleId)
+  if (rule === undefined) return err('rule_not_found')
+  const shape = shapeOf(db, funnelId, rule, draft)
+  if (!shape.ok) return shape
+  return ok(previewShape(db, shape.value, now))
+}
+
+export type PreviewChanged = { error: 'preview_changed'; count: number }
+
+/** Refused when more leads would move now than the caller was shown; fewer is fine. */
+function checkExpected(expected: unknown, count: number): RuleError | PreviewChanged | undefined {
+  if (expected === undefined) return 'expected_count_required'
+  if (!Number.isSafeInteger(expected) || (expected as number) < 0) return 'invalid_expected_count'
+  return count > (expected as number) ? { error: 'preview_changed', count } : undefined
+}
+
+export type RuleResult = Result<StageRule, RuleError> | { ok: false; error: 'preview_changed'; count: number }
+
+function refused(problem: RuleError | PreviewChanged): RuleResult {
+  return typeof problem === 'string' ? err(problem) : { ok: false, error: 'preview_changed', count: problem.count }
+}
+
+/** Turns a rule on, against the count its preview showed. */
+export function enableRule(db: Db, funnelId: number, ruleId: number, expectedCount: unknown, now = new Date()): RuleResult {
+  return db.transaction((tx) => {
+    const rule = findRule(tx, funnelId, ruleId)
+    if (rule === undefined) return err('rule_not_found')
+    if (rule.enabled) return ok(rule)
+    const problem = checkExpected(expectedCount, previewShape(tx, rule, now).total)
+    if (problem !== undefined) return refused(problem)
+    tx.update(stageRules).set({ enabled: true }).where(eq(stageRules.id, ruleId)).run()
+    return ok(findRule(tx, funnelId, ruleId)!)
+  })
+}
+
+/**
+ * Stages, condition and hours; `enabled: false` turns it off. Enabling goes
+ * through enableRule. Changing what a live rule tests takes `expectedCount`,
+ * as enabling does, since the edit could put a new set of leads in its path.
+ */
+export function updateRule(
+  db: Db,
+  funnelId: number,
+  ruleId: number,
+  patch: RuleInput & { enabled?: unknown; expectedCount?: unknown },
+  now = new Date(),
+): RuleResult {
+  if (patch.enabled !== undefined && patch.enabled !== false) return err('invalid_enabled')
+  return db.transaction((tx) => {
+    const rule = findRule(tx, funnelId, ruleId)
+    if (rule === undefined) return err('rule_not_found')
+    const shape = shapeOf(tx, funnelId, rule, patch)
+    if (!shape.ok) return shape
+    const enabled = patch.enabled === false ? false : rule.enabled
+    const tested =
+      shape.value.fromStageId !== rule.fromStageId ||
+      shape.value.condition !== rule.condition ||
+      shape.value.hours !== rule.hours ||
+      shape.value.toStageId !== rule.toStageId
+    if (enabled && tested) {
+      const problem = checkExpected(patch.expectedCount, previewShape(tx, shape.value, now).total)
+      if (problem !== undefined) return refused(problem)
+    }
+    tx.update(stageRules).set({ ...shape.value, enabled }).where(eq(stageRules.id, ruleId)).run()
+    return ok(findRule(tx, funnelId, ruleId)!)
+  })
+}
+
+export function deleteRule(db: Db, funnelId: number, ruleId: number): Result<StageRule[], RuleError> {
+  if (findRule(db, funnelId, ruleId) === undefined) return err('rule_not_found')
+  db.delete(stageRules).where(eq(stageRules.id, ruleId)).run()
+  return ok(rulesOf(db, funnelId))
+}
+
+// ---------------------------------------------------------------------------
+// The runner
+
+export interface SweepResult {
+  moved: { leadId: number; ruleId: number }[]
+}
+
+/**
+ * One sweep: every enabled rule, every lead it is due for. When several rules
+ * are due on one lead, the one whose deadline passed first moves it, the lower
+ * id breaking a tie — ADR-0014. Each move is its own transaction that re-reads
+ * the rule and the lead and moves only if both still say so, so a person who
+ * moved the lead or logged a contact a moment earlier wins. Spam is never
+ * touched. Each committed move is published as a person's would be, with the
+ * rule as the actor.
+ */
+export function sweepRules(
+  db: Db,
+  changes: Pick<ChangeFeed, 'publishLead'> | undefined,
+  now = new Date(),
+  limit = RULE_SWEEP_LIMIT,
+): SweepResult {
+  const enabled = db.select().from(stageRules).where(eq(stageRules.enabled, true)).orderBy(asc(stageRules.id)).all().map(toRule)
+  const best = new Map<number, { rule: StageRule; due: number }>()
+  for (const rule of enabled) {
+    const due = db
+      .select({ id: leads.id, stageEnteredAt: leads.stageEnteredAt, lastContactAt: leads.lastContactAt })
+      .from(leads)
+      .where(dueWhere(rule, now))
+      .all()
+    for (const lead of due) {
+      const at = deadline(rule, lead)
+      const current = best.get(lead.id)
+      if (current === undefined || at < current.due || (at === current.due && rule.id < current.rule.id)) {
+        best.set(lead.id, { rule, due: at })
+      }
+    }
+  }
+
+  // Longest overdue first, so a capped sweep drains a backlog in order.
+  const queue = [...best].toSorted(([a, x], [b, y]) => x.due - y.due || a - b).slice(0, limit)
+  const moved: SweepResult['moved'] = []
+  for (const [leadId, { rule }] of queue) {
+    const actor = `rule:${rule.id}` as const
+    const outcome = db.transaction((tx) => {
+      // Re-read the rule as it is now — enabled, and with its current stages
+      // and hours — and the lead under that rule's condition: still in the
+      // stage, still not spam, still past the deadline.
+      const [row] = tx
+        .select()
+        .from(stageRules)
+        .where(and(eq(stageRules.id, rule.id), eq(stageRules.enabled, true)))
+        .limit(1)
+        .all()
+      if (row === undefined) return undefined
+      const live = toRule(row)
+      const [still] = tx
+        .select({ stageId: leads.currentStageId, stageName: stages.name, funnelId: stages.pipelineId })
+        .from(leads)
+        .innerJoin(stages, eq(stages.id, leads.currentStageId))
+        .where(and(eq(leads.id, leadId), dueWhere(live, now)))
+        .limit(1)
+        .all()
+      if (still === undefined) return undefined
+      const result = moveLeadInTx(tx, leadId, live.toStageId, actor, { rule: live.id })
+      return result === 'moved' ? still : undefined
+    })
+    if (outcome === undefined) continue
+    moved.push({ leadId, ruleId: rule.id })
+    changes?.publishLead(db, 'lead.stage_changed', leadId, actor, {
+      id: outcome.stageId,
+      name: outcome.stageName,
+      funnelId: outcome.funnelId,
+    })
+  }
+  return { moved }
+}
+
+/**
+ * Sweeps at boot and every RULE_SWEEP_MS, `unref`'d so it never holds the
+ * process open. A rule missed while the instance was down fires at the next
+ * sweep; the event records when it actually ran. A failing sweep is logged and
+ * the next one tries again.
+ */
+export function startRuleRunner(db: Db, changes: Pick<ChangeFeed, 'publishLead'>, intervalMs = RULE_SWEEP_MS): () => void {
+  const run = () => {
+    try {
+      sweepRules(db, changes)
+    } catch (error) {
+      console.error('stage rules: sweep failed', error)
+    }
+  }
+  const first = setTimeout(run, 0)
+  first.unref()
+  const timer = setInterval(run, intervalMs)
+  timer.unref()
+  return () => {
+    clearTimeout(first)
+    clearInterval(timer)
+  }
+}

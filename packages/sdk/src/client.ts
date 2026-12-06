@@ -3,6 +3,11 @@ import type {
   Account,
   AccountPatch,
   ChecklistItem,
+  NewStageRule,
+  StageRule,
+  StageRuleDraft,
+  StageRulePatch,
+  StageRulePreview,
   InviteResult,
   PeopleList,
   Person,
@@ -338,6 +343,47 @@ export class PhiloClient {
           { itemIds },
         )
         return body.items
+      },
+    },
+
+    /**
+     * A funnel's stage-timer rules — ADR-0014. Reading is open to everyone; the
+     * rest needs an admin. A rule is created disabled: preview it, show the
+     * person who would move, then enable it with the total they saw. `enable`
+     * fails with `preview_changed` (409, with the new `count`) when more leads
+     * would move than that.
+     */
+    rules: {
+      list: async (funnelId: number, signal?: AbortSignal): Promise<StageRule[]> => {
+        const body = await this.#http.request<{ rules: StageRule[] }>('GET', `${API}/funnels/${funnelId}/rules`, undefined, signal)
+        return body.rules
+      },
+
+      create: async (funnelId: number, rule: NewStageRule): Promise<StageRule> => {
+        const body = await this.#http.request<{ rule: StageRule }>('POST', `${API}/funnels/${funnelId}/rules`, rule)
+        return body.rule
+      },
+
+      update: async (funnelId: number, ruleId: number, patch: StageRulePatch): Promise<StageRule> => {
+        const body = await this.#http.request<{ rule: StageRule }>('PATCH', `${API}/funnels/${funnelId}/rules/${ruleId}`, patch)
+        return body.rule
+      },
+
+      /** The dry run; `draft` previews an unsaved edit of the rule. Changes nothing. */
+      preview: (funnelId: number, ruleId: number, draft: StageRuleDraft = {}): Promise<StageRulePreview> =>
+        this.#http.request('POST', `${API}/funnels/${funnelId}/rules/${ruleId}/preview`, draft),
+
+      enable: async (funnelId: number, ruleId: number, expectedCount: number): Promise<StageRule> => {
+        const body = await this.#http.request<{ rule: StageRule }>('POST', `${API}/funnels/${funnelId}/rules/${ruleId}/enable`, {
+          expectedCount,
+        })
+        return body.rule
+      },
+
+      /** Answers with the remaining rules. */
+      delete: async (funnelId: number, ruleId: number): Promise<StageRule[]> => {
+        const body = await this.#http.request<{ rules: StageRule[] }>('DELETE', `${API}/funnels/${funnelId}/rules/${ruleId}`)
+        return body.rules
       },
     },
   }

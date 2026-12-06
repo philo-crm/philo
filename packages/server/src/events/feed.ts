@@ -24,7 +24,7 @@ export type ChangeType = (typeof CHANGE_TYPES)[number]
  * request (`user:<id>`, `api_key:<id>`, `oauth:<client_id>`), or the form a
  * submission came through (`form:<form_key>`).
  */
-export type ChangeActor = Principal['actor'] | `form:${string}`
+export type ChangeActor = Principal['actor'] | `form:${string}` | `rule:${number}`
 
 export interface StageRef {
   id: number

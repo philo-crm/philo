@@ -137,7 +137,7 @@ Full rationale for the generality decision:
   (`created` | `stage_changed` | `note_added` | `email_sent` |
   `details_changed` | `fields_changed` | `checklist_updated` | `attachment_added` |
   `attachment_removed`), `payload`
-  (JSON), `actor` (user/API key/OAuth client/form), `created_at`. Written in the same
+  (JSON), `actor` (user/API key/OAuth client/form/rule), `created_at`. Written in the same
   transaction as the mutation it records. Events are a log, never the source
   of truth — nothing replays them; on disagreement the lead row wins.
 - **`pipelines`** — a **funnel**: one per intake flow
@@ -159,6 +159,12 @@ Full rationale for the generality decision:
   `created_at`. Up to 100 per funnel; none seeded. Deleting one keeps the
   results on leads, shown apart. A working aid, not a compliance record: no
   sign-off, lock or retention rule.
+- **`stage_rules`** — a funnel's stage-timer rules (ADR-0014): `id`,
+  `pipeline_id`, `from_stage_id`, `condition` (`time_in_stage` |
+  `no_contact`), `hours` (1 to 8,760), `to_stage_id`, `enabled`, `created_at`,
+  `actor`. Up to 20 per funnel. Created disabled and enabled only against a
+  preview's count; an in-process sweep every minute moves due leads as
+  `rule:<id>`. A stage a rule names will not delete (`409 stage_in_use`).
 - **`stages`** — `id`, `pipeline_id`, `name`, `position`, `is_terminal`.
   User-definable in the app: create, rename, reorder, delete-if-empty.
   Transitions are unrestricted — any stage to any stage. First boot seeds
@@ -332,8 +338,9 @@ Full rationale: [ADR-0010](adr/0010-change-feed-and-webhooks.md).
   `bootServer` returns the feed as `changes`, listen-only, and `ChangeEvent`
   is exported from `@philo/server`.
   Every event names its `actor` in the timeline's words — `user:<id>`,
-  `api_key:<id>`, `oauth:<client_id>`, or `form:<form_key>` for an intake
-  submission; a lead promoted out of spam names whoever promoted it. A receiver
+  `api_key:<id>`, `oauth:<client_id>`, `form:<form_key>` for an intake
+  submission, or `rule:<id>` for a stage-timer rule's move (ADR-0014); a lead
+  promoted out of spam names whoever promoted it. A receiver
   that writes back uses it to skip its own changes, and an integration to tell
   a person from an agent.
 - **The PWA stays current.** `GET /api/v1/events` (optional `?funnel=`) streams
@@ -537,6 +544,9 @@ MVP tool set:
 - **Checklist:** `list_checklist_items`, `create_checklist_item`,
   `update_checklist_item` (the question), `reorder_checklist_items`,
   `delete_checklist_item` (ADR-0014; all but the list admin-only)
+- **Rules:** `list_stage_rules`, `create_stage_rule`, `preview_stage_rule`,
+  `enable_stage_rule` (takes the previewed count), `update_stage_rule`,
+  `delete_stage_rule` (ADR-0014; all but the list admin-only)
 - **Webhooks:** `list_webhooks`, `create_webhook`, `update_webhook` (the auth
   header only), `test_webhook`, `delete_webhook` (ADR-0010, ADR-0011)
 - **Stages:** `list_stages`, `create_stage`, `update_stage` (rename,

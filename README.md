@@ -131,6 +131,7 @@ architecture, [docs/adr/](docs/adr/) for the contested calls.
 | [docs/EMAIL.md](docs/EMAIL.md) | SMTP setup, Resend walkthrough, deliverability, templates |
 | [docs/DESIGN.md](docs/DESIGN.md) | Product and architecture |
 | [docs/adr/](docs/adr/) | Architecture decision records |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | The order of feature work after the MVP |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, tests, database changes |
 | [AGENTS.md](AGENTS.md) | Guide for AI coding agents working on this repo |
 | `GET /llms.txt` | On a running instance: the agent tour of its own API |

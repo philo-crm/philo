@@ -5,6 +5,7 @@ import {
   MAX_FUNNEL_NAME_LENGTH,
   MAX_NOTIFY_RECIPIENTS,
   MAX_PERSON_NAME_LENGTH,
+  MAX_RULE_HOURS,
   MAX_SETTINGS_NAME_LENGTH,
   MAX_STAGE_NAME_LENGTH,
   MAX_TEMPLATE_BODY_LENGTH,
@@ -28,6 +29,10 @@ import {
   type FunnelPatch,
   type FunnelRecord,
   type NewField,
+  type NewStageRule,
+  type StageRule,
+  type StageRulePatch,
+  type StageRulePreview,
   type LeadDetail,
   type LeadPage,
   type LeadSort,
@@ -90,7 +95,10 @@ export type {
   LiveNotification,
   NewNote,
   ContactKind,
+  RuleCondition,
   StageRecord,
+  StageRule,
+  StageRulePreview,
 } from '@philo/sdk'
 
 /** The screens always say which view they want and page explicitly. */
@@ -120,6 +128,8 @@ export const BOARD_COLUMN_SIZE = 25
 
 export {
   CHANGE_TYPES,
+  MAX_RULE_HOURS,
+  RULE_PREVIEW_LIMIT,
   CHECKLIST_RESULTS,
   CONTACT_KINDS,
   FIELD_KEY_PATTERN,
@@ -179,6 +189,7 @@ const STAGE_MESSAGES: Record<string, string> = {
   invalid_order: 'The funnel changed while that reorder was in flight. Reload and try again.',
   stage_not_empty: 'Move its leads to another stage before deleting this one.',
   last_stage: 'A funnel has to keep at least one stage.',
+  stage_in_use: 'An automatic rule uses this stage. Delete that rule under Funnel settings, Rules, first.',
   too_many_stages: 'That is as many stages as one funnel can hold.',
   no_pipeline: 'The funnel is unavailable. Reload and try again.',
   funnel_not_found: 'That funnel no longer exists. Reload and try again.',
@@ -690,4 +701,46 @@ export function deleteChecklistItem(funnelId: number, itemId: number): Promise<C
 
 export function reorderChecklistItems(funnelId: number, itemIds: number[]): Promise<ChecklistItem[]> {
   return philo.funnels.checklist.reorder(funnelId, itemIds)
+}
+
+const RULE_MESSAGES: Record<string, string> = {
+  invalid_stage: 'Pick two different stages of this funnel.',
+  invalid_condition: 'Pick when the rule applies.',
+  invalid_hours: `Hours must be a whole number from 1 to ${MAX_RULE_HOURS.toLocaleString('en-US')}.`,
+  too_many_rules: 'That is as many rules as one funnel can hold.',
+  rule_not_found: 'That rule no longer exists. Reload and try again.',
+  preview_changed: 'More leads would move now than the preview showed. Check the new preview before turning it on.',
+}
+
+export function ruleErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const message = RULE_MESSAGES[error.code]
+    if (message !== undefined) return message
+  }
+  return apiErrorMessage(error)
+}
+
+export function fetchRules(funnelId: number, signal?: AbortSignal): Promise<StageRule[]> {
+  return philo.funnels.rules.list(funnelId, signal)
+}
+
+export function createRule(funnelId: number, rule: NewStageRule): Promise<StageRule> {
+  return philo.funnels.rules.create(funnelId, rule)
+}
+
+export function previewRule(funnelId: number, ruleId: number): Promise<StageRulePreview> {
+  return philo.funnels.rules.preview(funnelId, ruleId)
+}
+
+/** `expectedCount` is the total the person was shown. */
+export function enableRule(funnelId: number, ruleId: number, expectedCount: number): Promise<StageRule> {
+  return philo.funnels.rules.enable(funnelId, ruleId, expectedCount)
+}
+
+export function updateRule(funnelId: number, ruleId: number, patch: StageRulePatch): Promise<StageRule> {
+  return philo.funnels.rules.update(funnelId, ruleId, patch)
+}
+
+export function deleteRule(funnelId: number, ruleId: number): Promise<StageRule[]> {
+  return philo.funnels.rules.delete(funnelId, ruleId)
 }

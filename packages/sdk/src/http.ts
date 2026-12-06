@@ -20,8 +20,21 @@ export class ApiError extends Error {
    * client can go and ask for.
    */
   readonly challenge: string | undefined
+  /**
+   * Anything else the error body carried beside `error`, `detail` and
+   * `retryAfterSeconds` — e.g. `count` on `preview_changed`, `rules` on
+   * `stage_in_use` (ADR-0014). Empty when there was none.
+   */
+  readonly extra: Readonly<Record<string, unknown>>
 
-  constructor(status: number, code: string, retryAfterSeconds?: number, detail?: string, challenge?: string) {
+  constructor(
+    status: number,
+    code: string,
+    retryAfterSeconds?: number,
+    detail?: string,
+    challenge?: string,
+    extra: Record<string, unknown> = {},
+  ) {
     super(`HTTP ${status}${code === '' ? '' : ` (${code})`}`)
     this.name = 'ApiError'
     this.status = status
@@ -29,6 +42,7 @@ export class ApiError extends Error {
     this.retryAfterSeconds = retryAfterSeconds
     this.detail = detail
     this.challenge = challenge
+    this.extra = extra
   }
 }
 
@@ -89,7 +103,9 @@ async function toApiError(res: Response): Promise<ApiError> {
   const retryAfter = typeof body.retryAfterSeconds === 'number' ? body.retryAfterSeconds : undefined
   const detail = typeof body.detail === 'string' && body.detail !== '' ? body.detail : undefined
   const challenge = res.headers.get('www-authenticate') ?? undefined
-  return new ApiError(res.status, code, retryAfter, detail, challenge)
+  const { error: _error, retryAfterSeconds: _retry, detail: _detail, ...extra } =
+    typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {}
+  return new ApiError(res.status, code, retryAfter, detail, challenge, extra)
 }
 
 export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'

@@ -198,11 +198,37 @@ describe('PhiloClient', () => {
     ])
   })
 
+  it('manages a funnel\'s stage-timer rules — ADR-0014', async () => {
+    const { calls, fetch } = recorder(() => json({ rule: { id: 3 }, rules: [], total: 0, leads: [] }))
+    const rules = new PhiloClient({ fetch }).funnels.rules
+    await rules.list(2)
+    await rules.create(2, { fromStageId: 1, condition: 'no_contact', hours: 48, toStageId: 5 })
+    await rules.preview(2, 3, { hours: 24 })
+    await rules.enable(2, 3, 7)
+    await rules.update(2, 3, { enabled: false })
+    await rules.delete(2, 3)
+    expect(calls.map((call) => `${call.init?.method ?? 'GET'} ${call.url}`)).toEqual([
+      'GET /api/v1/funnels/2/rules',
+      'POST /api/v1/funnels/2/rules',
+      'POST /api/v1/funnels/2/rules/3/preview',
+      'POST /api/v1/funnels/2/rules/3/enable',
+      'PATCH /api/v1/funnels/2/rules/3',
+      'DELETE /api/v1/funnels/2/rules/3',
+    ])
+    expect(JSON.parse(String(calls[3]!.init?.body))).toEqual({ expectedCount: 7 })
+  })
+
   it('throws ApiError with the code, detail and retry hint the server sent', async () => {
     const { fetch } = recorder(() => json({ error: 'send_failed', detail: '535 nope', retryAfterSeconds: 4 }, 502))
     const failure = await new PhiloClient({ fetch }).emailSettings.sendTest('a@example.com').catch((e) => e)
     expect(failure).toBeInstanceOf(ApiError)
     expect(failure).toMatchObject({ status: 502, code: 'send_failed', detail: '535 nope', retryAfterSeconds: 4 })
+  })
+
+  it('keeps the other fields of an error body on extra', async () => {
+    const { fetch } = recorder(() => json({ error: 'preview_changed', count: 3 }, 409))
+    const failure = await new PhiloClient({ fetch }).funnels.rules.enable(1, 2, 1).catch((e) => e)
+    expect(failure).toMatchObject({ status: 409, code: 'preview_changed', extra: { count: 3 } })
   })
 
   it('leaves the code empty for a non-JSON error body', async () => {

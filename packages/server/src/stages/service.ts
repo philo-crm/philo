@@ -3,6 +3,7 @@ import type { Db } from '../db/index.ts'
 import { leads, stages } from '../db/schema.ts'
 import { resolveFunnelId } from '../funnels/service.ts'
 import { err, ok, type Result } from '../result.ts'
+import { rulesNamingStage } from '../rules/service.ts'
 
 export const MAX_STAGE_NAME_LENGTH = 80
 /** Enough for any funnel a person will read; a ceiling so reorder stays cheap. */
@@ -14,6 +15,7 @@ export type StageError =
   | 'invalid_terminal'
   | 'invalid_order'
   | 'stage_not_empty'
+  | 'stage_in_use'
   | 'last_stage'
   | 'too_many_stages'
   | 'no_pipeline'
@@ -232,6 +234,8 @@ export function deleteStage(db: Db, id: number): Result<StageRecord[], StageErro
       .limit(1)
       .all()
     if (occupant !== undefined) return 'stage_not_empty' as const
+    // A rule is never removed silently — ADR-0014: delete or repoint it first.
+    if (rulesNamingStage(tx, id).length > 0) return 'stage_in_use' as const
 
     tx.delete(stages).where(eq(stages.id, id)).run()
     return 'deleted' as const

@@ -61,13 +61,16 @@ const TOOL_NAMES = [
   'create_funnel',
   'create_lead',
   'create_stage',
+  'create_stage_rule',
   'create_webhook',
   'delete_checklist_item',
   'delete_field',
   'delete_funnel',
   'delete_lead',
   'delete_stage',
+  'delete_stage_rule',
   'delete_webhook',
+  'enable_stage_rule',
   'fill_field_from_intake',
   'get_email_template',
   'get_lead',
@@ -78,10 +81,12 @@ const TOOL_NAMES = [
   'list_fields',
   'list_funnels',
   'list_leads',
+  'list_stage_rules',
   'list_stages',
   'list_webhooks',
   'move_lead_stage',
   'preview_email_template',
+  'preview_stage_rule',
   'remove_lead_attachment',
   'reorder_checklist_items',
   'reorder_fields',
@@ -93,6 +98,7 @@ const TOOL_NAMES = [
   'update_funnel',
   'update_lead',
   'update_stage',
+  'update_stage_rule',
   'update_webhook',
 ]
 
@@ -453,6 +459,35 @@ describe('mcp lead tools', () => {
       const refused = await call('update_lead', { leadId: dana!.id, checklist: { pets: { result: 'pass' } } })
       expect(refused.data).toMatchObject({ error: 'invalid_checklist_item' })
       expect(JSON.stringify(refused.data)).toContain('pets')
+    })
+  })
+
+  it('creates a rule disabled, previews it, and enables it against the count — ADR-0014', async () => {
+    const testApp = createTestApp()
+    const { key } = agentKey(testApp)
+    await submit(testApp, { name: 'Dana Reed', email: 'dana@example.com' })
+
+    await withMcpClient(testApp, key, async (call) => {
+      const funnelId = ((await call('list_funnels')).data['funnels'] as { id: number }[])[0]!.id
+      const [from, to] = ((await call('list_stages', { funnelId })).data['stages'] as { id: number }[]).map((s) => s.id)
+      const created = await call('create_stage_rule', { funnelId, fromStageId: from, condition: 'no_contact', hours: 48, toStageId: to })
+      const rule = created.data['rule'] as { id: number; enabled: boolean }
+      expect(rule.enabled).toBe(false)
+      // The refusal names the blocking rules, as the REST body does.
+      const blocked = await call('delete_stage', { stageId: to })
+      expect(blocked.data).toMatchObject({ error: 'stage_in_use', rules: [rule.id] })
+
+      const preview = await call('preview_stage_rule', { funnelId, ruleId: rule.id })
+      expect(preview.data).toMatchObject({ total: 0, leads: [] })
+      const enabled = await call('enable_stage_rule', { funnelId, ruleId: rule.id, expectedCount: 0 })
+      expect(enabled.data['rule']).toMatchObject({ enabled: true })
+
+      const unconfirmed = await call('update_stage_rule', { funnelId, ruleId: rule.id, hours: 24 })
+      expect(unconfirmed.data).toMatchObject({ error: 'expected_count_required' })
+      const off = await call('update_stage_rule', { funnelId, ruleId: rule.id, enabled: false })
+      expect(off.data['rule']).toMatchObject({ enabled: false })
+      expect((await call('list_stage_rules', { funnelId })).data['rules']).toHaveLength(1)
+      expect((await call('delete_stage_rule', { funnelId, ruleId: rule.id })).data).toEqual({ rules: [] })
     })
   })
 
@@ -965,6 +1000,12 @@ describe('roles — ADR-0012', () => {
     update_checklist_item: { funnelId: 1, itemId: 1, question: 'Licence?' },
     reorder_checklist_items: { funnelId: 1, itemIds: [1] },
     delete_checklist_item: { funnelId: 1, itemId: 1 },
+    list_stage_rules: { funnelId: 1 },
+    create_stage_rule: { funnelId: 1, fromStageId: 1, condition: 'time_in_stage', hours: 24, toStageId: 2 },
+    preview_stage_rule: { funnelId: 1, ruleId: 1 },
+    enable_stage_rule: { funnelId: 1, ruleId: 1, expectedCount: 0 },
+    update_stage_rule: { funnelId: 1, ruleId: 1, enabled: false },
+    delete_stage_rule: { funnelId: 1, ruleId: 1 },
     create_lead: { name: 'Pat', email: 'pat@example.com' },
     update_lead: { leadId: 1, name: 'Pat' },
     move_lead_stage: { leadId: 1, stageId: 1 },

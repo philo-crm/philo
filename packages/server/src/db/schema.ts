@@ -111,6 +111,36 @@ export const funnelChecklistItems = sqliteTable(
   ],
 )
 
+/**
+ * A stage-timer rule — ADR-0014: after a time condition in one stage, move the
+ * lead to another stage of the same funnel. Created disabled; enabled only
+ * against a preview's count. The one unattended writer in Philo.
+ */
+export const stageRules = sqliteTable(
+  'stage_rules',
+  {
+    id: id(),
+    pipelineId: integer('pipeline_id')
+      .notNull()
+      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    // The service refuses to delete a stage a rule names; the cascade is only
+    // for a whole funnel going, which takes its stages and rules together.
+    fromStageId: integer('from_stage_id')
+      .notNull()
+      .references(() => stages.id, { onDelete: 'cascade' }),
+    condition: text('condition', { enum: ['time_in_stage', 'no_contact'] }).notNull(),
+    hours: integer('hours').notNull(),
+    toStageId: integer('to_stage_id')
+      .notNull()
+      .references(() => stages.id, { onDelete: 'cascade' }),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),
+    createdAt: createdAt(),
+    /** Who created it, in the timeline's words. */
+    actor: text('actor').notNull(),
+  },
+  (table) => [index('stage_rules_pipeline_idx').on(table.pipelineId), index('stage_rules_from_stage_idx').on(table.fromStageId)],
+)
+
 export const intakeForms = sqliteTable('intake_forms', {
   id: id(),
   name: text('name').notNull(),

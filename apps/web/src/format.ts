@@ -97,6 +97,8 @@ export function actorLabel(actor: string, currentUserId: number, people?: Readon
   if (colleague !== undefined) return people?.get(Number(colleague)) ?? 'A user'
   if (actor.startsWith('user:')) return 'A user'
   if (actor.startsWith('form:')) return 'Intake form'
+  // ADR-0014: a stage-timer rule moved the lead, with no person behind it.
+  if (actor.startsWith('rule:')) return 'Automatic rule'
   // What the REST and MCP surfaces write for a headless caller — see
   // actorOf in packages/server/src/auth/middleware.ts. Without the `oauth:` branch a connector's
   // writes fall through to 'System' and become indistinguishable from

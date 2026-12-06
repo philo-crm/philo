@@ -226,7 +226,9 @@ Two columns on `leads`:
 - **`stage_entered_at`** — set when the lead is created, by intake, REST or
   MCP alike, and whenever `current_stage_id` changes, in the same write;
   backfilled by the migration from the lead's latest `stage_changed` event,
-  else `created_at`. Time in stage is `now - stage_entered_at`.
+  else `created_at`. Time in stage is `now - stage_entered_at`. Promoting a
+  lead out of spam also restarts it: time held in quarantine is not time in
+  the stage, so a rule never fires on a lead the moment it is promoted.
 - **`last_contact_at`** — the last time the business reached the lead. Until
   #82, that means a note logged as a contact, and only that: Philo sends no
   email that a person wrote today, and the automatic acknowledgment is not a
