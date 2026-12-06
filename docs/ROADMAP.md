@@ -129,7 +129,7 @@ and does not follow visitors around a site.
       keys stay in `fields` too. Meta's `fbc` is built from a captured
       `fbclid` when the site sent none.
 - [x] 10.1 Intake capture and storage: migration and backfill, mapping, lead
-      read shape, filters; REST, SDK and MCP; Meta's `fbc` from `fbclid` (#PR)
+      read shape, filters; REST, SDK and MCP; Meta's `fbc` from `fbclid` (#126)
 - [ ] 10.2 Website capture snippet: a short, dependency-free script shown
       beside each funnel's sample form and in the docs. It reads UTM tags and
       click ids from the landing URL and `document.referrer`, keeps the first
