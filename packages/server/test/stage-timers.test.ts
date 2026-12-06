@@ -214,7 +214,7 @@ describe('contact notes', () => {
     ['a time with no zone', { note: 'Hi', contact: 'call', contactedAt: '2026-12-01T10:00' }, 'invalid_contacted_at'],
     ['something that is not a time', { note: 'Hi', contact: 'call', contactedAt: 'yesterday' }, 'invalid_contacted_at'],
     ['a non-string time', { note: 'Hi', contact: 'call', contactedAt: 1_700_000_000_000 }, 'invalid_contacted_at'],
-    ['an impossible date', { note: 'Hi', contact: 'call', contactedAt: '2026-02-30T10:00:00Z' }, 'invalid_contacted_at'],
+
     ['a time in the future', { note: 'Hi', contact: 'call', contactedAt: new Date(Date.now() + 2 * HOUR).toISOString() }, 'invalid_contacted_at'],
   ])('400s %s and writes nothing', async (_label, body, error) => {
     const testApp = createTestApp()
@@ -227,6 +227,48 @@ describe('contact notes', () => {
     const lead = await getLead(testApp, authorization, id)
     expect(lead.events?.map((event) => event.type)).toEqual(['created'])
     expect(lead.lastContactAt).toBeNull()
+  })
+
+  it.each(['2025-02-30T10:00:00Z', '2025-02-30', '2025-13-01', '2025-06-10T24:00:00Z', '2025-06-10T10:60:00Z'])(
+    'refuses %s, which is not a real time, even for a lead old enough to have one',
+    async (contactedAt) => {
+      const testApp = createTestApp()
+      const authorization = await setupAdmin(testApp)
+      const id = await submit(testApp, { name: 'Dana Rivers', email: 'dana@example.com' })
+      age(testApp, id, { created: 24 * 365 * 3 })
+
+      const res = await note(testApp, authorization, id, { note: 'Called.', contact: 'call', contactedAt })
+      expect(res.status).toBe(400)
+      await expect(res.json()).resolves.toEqual({ error: 'invalid_contacted_at' })
+    },
+  )
+
+  it("takes today's date for a lead that came in today, recorded no earlier than the lead", async () => {
+    const testApp = createTestApp()
+    const authorization = await setupAdmin(testApp)
+    const id = await submit(testApp, { name: 'Dana Rivers', email: 'dana@example.com' })
+    const today = new Date().toISOString().slice(0, 10)
+
+    const res = await note(testApp, authorization, id, { note: 'Called.', contact: 'call', contactedAt: today })
+    expect(res.status).toBe(200)
+    const { lead } = (await res.json()) as { lead: LeadResponse }
+    expect(Date.parse(lead.lastContactAt!)).toBeGreaterThanOrEqual(Date.parse(lead.createdAt))
+    expect(Date.parse(lead.lastContactAt!)).toBeLessThanOrEqual(Date.now())
+  })
+
+  it("takes tomorrow's UTC date as today for a caller ahead of UTC, but not a day past that", async () => {
+    const testApp = createTestApp()
+    const authorization = await setupAdmin(testApp)
+    const id = await submit(testApp, { name: 'Dana Rivers', email: 'dana@example.com' })
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+    const later = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)
+    const midnightTomorrow = Date.parse(tomorrow)
+
+    const ahead = await note(testApp, authorization, id, { note: 'Called.', contact: 'call', contactedAt: tomorrow })
+    // Only some time of day can tomorrow (UTC) still be today somewhere.
+    expect(ahead.status).toBe(midnightTomorrow - Date.now() <= 14 * HOUR ? 200 : 400)
+    const past = await note(testApp, authorization, id, { note: 'Called.', contact: 'call', contactedAt: later })
+    expect(past.status).toBe(400)
   })
 
   it('refuses a contact dated before the lead existed', async () => {

@@ -819,26 +819,66 @@ export function moveLeadStage(
   return requireLead(db, id)
 }
 
+/** A contact's time as given: an instant, or a whole calendar day. */
+type ContactedAt = { at: Date; wholeDay: boolean }
+
+const CONTACTED_AT_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2}))?$/
+
+/** The widest a caller's zone can be ahead of UTC (UTC+14), for a bare date's "today". */
+const MAX_ZONE_AHEAD_MS = 14 * 3_600_000
+const DAY_MS = 86_400_000
+
 /**
- * `contactedAt` as a Date, INVALID for a value that is not a timestamp, or
- * undefined when absent. ISO 8601 with a time and a zone, or a bare date,
- * which means midnight UTC. A time with no zone is refused rather than read in
- * the server's zone, which is not the caller's.
+ * `contactedAt` as given, INVALID for anything that is not a real calendar
+ * time, or undefined when absent. ISO 8601 with a time and a zone, or a bare
+ * `YYYY-MM-DD`. A time with no zone is refused rather than read in the
+ * server's zone, which is not the caller's. Each part is range-checked
+ * because `Date` would quietly roll 30 February over into March.
  */
-function contactedAtInput(raw: unknown): Date | undefined | typeof INVALID {
+function contactedAtInput(raw: unknown): ContactedAt | undefined | typeof INVALID {
   if (raw === undefined || raw === null) return undefined
-  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2}))?$/.test(raw.trim())) {
+  if (typeof raw !== 'string') return INVALID
+  const match = CONTACTED_AT_PATTERN.exec(raw.trim())
+  if (match === null) return INVALID
+  const [, year, month, day, hour, minute, second] = match.map(Number)
+  const midnight = Date.UTC(year!, month! - 1, day!)
+  const calendar = new Date(midnight)
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month! - 1 || calendar.getUTCDate() !== day) {
     return INVALID
   }
-  const date = new Date(raw.trim())
-  return Number.isNaN(date.getTime()) ? INVALID : date
+  if (match[4] === undefined) return { at: calendar, wholeDay: true }
+  if (hour! > 23 || minute! > 59 || (match[6] !== undefined && second! > 59)) return INVALID
+  const at = new Date(raw.trim())
+  return Number.isNaN(at.getTime()) ? INVALID : { at, wholeDay: false }
+}
+
+/**
+ * The instant a contact is recorded at, or INVALID. An instant must fall
+ * between the lead's creation and now (a minute of clock skew reading as
+ * now). A bare date means some time that day in the caller's own zone, which
+ * the server does not know: it is accepted if any of the day can fall inside
+ * that span, and recorded at its start, pulled forward to the lead's creation
+ * or back to now as needed. So "today" works for a lead that came in this
+ * morning, and for a caller whose today is already tomorrow in UTC.
+ */
+function contactInstant(requested: ContactedAt | undefined, createdAt: Date, now: Date): Date | typeof INVALID {
+  if (requested === undefined) return now
+  const at = requested.at.getTime()
+  if (requested.wholeDay) {
+    if (at > now.getTime() + MAX_ZONE_AHEAD_MS || at + DAY_MS <= createdAt.getTime()) return INVALID
+    return new Date(Math.min(Math.max(at, createdAt.getTime()), now.getTime()))
+  }
+  if (at > now.getTime() + CONTACTED_AT_SKEW_MS || at < createdAt.getTime()) return INVALID
+  return at > now.getTime() ? now : requested.at
 }
 
 /**
  * Appends a note. With a `contact` kind it is also a contact — ADR-0014: the
  * business reached the lead, by call, email, text or meeting. A contact note
  * may be backdated with `contactedAt`, so yesterday's call logged today counts
- * from yesterday; it may not be dated after now, nor before the lead existed.
+ * from yesterday; it may not be dated after now, nor before the lead existed
+ * (see contactInstant for how a bare date is read).
  *
  * `lastContactAt` only moves forward: a late entry for an older call is on the
  * timeline but leaves the clock at the newer contact it already had.
@@ -862,13 +902,6 @@ export function addLeadNote(
   // A time without a kind would be a contact nobody said happened.
   if (requestedAt !== undefined && contact === undefined) return err('invalid_contacted_at')
 
-  const now = new Date()
-  if (requestedAt !== undefined && requestedAt.getTime() > now.getTime() + CONTACTED_AT_SKEW_MS) {
-    return err('invalid_contacted_at')
-  }
-  const contactedAt =
-    contact === undefined ? undefined : requestedAt === undefined || requestedAt > now ? now : requestedAt
-
   const outcome = db.transaction((tx) => {
     const [lead] = tx
       .select({ createdAt: leads.createdAt, lastContactAt: leads.lastContactAt })
@@ -877,7 +910,8 @@ export function addLeadNote(
       .limit(1)
       .all()
     if (lead === undefined) return 'not_found' as const
-    if (contactedAt !== undefined && contactedAt < lead.createdAt) return 'invalid_contacted_at' as const
+    const contactedAt = contact === undefined ? undefined : contactInstant(requestedAt, lead.createdAt, new Date())
+    if (contactedAt === INVALID) return 'invalid_contacted_at' as const
 
     tx.insert(leadEvents)
       .values({

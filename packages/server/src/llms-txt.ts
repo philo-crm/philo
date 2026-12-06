@@ -163,8 +163,9 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 - POST /leads/{id}/notes — \`{"note": "..."}\`. Append-only. Add
   \`"contact": "call" | "email" | "text" | "meeting"\` when the note records
   reaching the lead; that moves \`lastContactAt\`. A contact note may take
-  \`"contactedAt"\` (ISO 8601 with a zone, or a date) for a contact logged
-  late: not in the future, not before the lead was created. A late entry never
+  \`"contactedAt"\` (ISO 8601 with a zone, or a \`YYYY-MM-DD\` date, which
+  means some time that day) for a contact logged late: not in the future, not
+  before the lead was created. A late entry never
   moves \`lastContactAt\` backwards.
 - POST /leads/{id}/not-spam — promotes a quarantined lead and fires the
   notifications that were suppressed when it arrived.

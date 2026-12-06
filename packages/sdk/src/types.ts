@@ -83,7 +83,7 @@ export interface NewNote {
   /**
    * When the contact happened, for one logged late: not in the future, not
    * before the lead was created. Only with `contact`. A `Date`, or an ISO
-   * string with a zone, or a bare `YYYY-MM-DD`.
+   * string with a zone, or a bare `YYYY-MM-DD` meaning some time that day.
    */
   contactedAt?: string | Date | undefined
 }

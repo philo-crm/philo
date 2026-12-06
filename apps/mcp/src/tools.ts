@@ -359,7 +359,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         contactedAt: z
           .string()
           .optional()
-          .describe('When the contact happened, if not now: ISO 8601 with a zone, or YYYY-MM-DD. Needs `contact`.'),
+          .describe(
+            'When the contact happened, if not now: ISO 8601 with a zone, or YYYY-MM-DD for some time ' +
+              'that day (today works). Needs `contact`.',
+          ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
