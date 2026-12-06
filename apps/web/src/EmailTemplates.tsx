@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
+  deleteEmailTemplate,
   emailPreviewFrameUrl,
   fetchEmailTemplates,
+  fetchStages,
   previewEmailTemplate,
   sendTemplateTestEmail,
   settingsErrorMessage,
@@ -11,15 +13,15 @@ import {
   type EmailTemplate,
   type EmailTemplateDraft,
   type EmailTemplatePreview,
+  type StageRecord,
 } from './api.ts'
 import { SettingsSection } from './SettingsLayout.tsx'
 import { useResource, useSessionGuard } from './useResource.ts'
 
 /**
  * What each trigger is, in the words of someone who has to decide whether to
- * switch it off. The enum grows to `stage_changed:<stage>` post-MVP — DESIGN.md
- * (Email) — so an unknown trigger falls back to its own name rather than
- * vanishing from the screen.
+ * switch it off. Stage emails are labelled from their stage (`labelOf`), and
+ * an unknown trigger falls back to its own name rather than vanishing.
  */
 const TEMPLATE_LABELS: Record<string, { title: string; when: string }> = {
   new_lead_notify: {
@@ -44,6 +46,31 @@ const VARIABLES = [
   '{{lead_url}}',
 ]
 
+const STAGE_PREFIX = 'stage_changed:'
+
+function stageIdOf(trigger: string): number | undefined {
+  if (!trigger.startsWith(STAGE_PREFIX)) return undefined
+  const id = Number(trigger.slice(STAGE_PREFIX.length))
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined
+}
+
+function labelOf(trigger: string, stages: StageRecord[]): { title: string; when: string } {
+  const stageId = stageIdOf(trigger)
+  if (stageId === undefined) return TEMPLATE_LABELS[trigger] ?? { title: trigger, when: '' }
+  const name = stages.find((stage) => stage.id === stageId)?.name ?? `Stage ${stageId}`
+  return {
+    title: `${name} stage email`,
+    when:
+      `Offered to whoever moves a lead into ${name}, with a preview; it goes to the lead only if they ` +
+      'choose to send it. A stage rule never sends it. Replies go to your reply-to address.',
+  }
+}
+
+/** A stage email added on this screen and not saved yet. */
+function blankTemplate(trigger: string): EmailTemplate {
+  return { trigger, subject: '', body: '', enabled: true, updatedAt: '' }
+}
+
 export interface EmailTemplatesProps {
   /** Whose templates. Omitted, the server answers for the default funnel. */
   funnelId?: number
@@ -53,8 +80,32 @@ export interface EmailTemplatesProps {
 export function EmailTemplates({ funnelId, onSessionExpired }: EmailTemplatesProps) {
   const load = useCallback((signal: AbortSignal) => fetchEmailTemplates(signal, funnelId), [funnelId])
   const templates = useResource(load)
-  const error = templates.error
+  const loadStages = useCallback((signal: AbortSignal) => fetchStages(signal, funnelId), [funnelId])
+  const stages = useResource(loadStages)
+  const error = templates.error ?? stages.error
   useSessionGuard(error, onSessionExpired)
+  /** Stage emails added here and not yet saved — ADR-0019. */
+  const [added, setAdded] = useState<string[]>([])
+  const [adding, setAdding] = useState('')
+
+  const stored = templates.data ?? []
+  const shown = [
+    ...stored,
+    ...added.filter((trigger) => !stored.some((template) => template.trigger === trigger)).map(blankTemplate),
+  ]
+  const stageList = stages.data ?? []
+  const free = stageList.filter((stage) => !shown.some((template) => template.trigger === `${STAGE_PREFIX}${stage.id}`))
+
+  function handleAdd() {
+    if (adding === '') return
+    setAdded((current) => [...current, `${STAGE_PREFIX}${adding}`])
+    setAdding('')
+  }
+
+  function handleDeleted(trigger: string) {
+    setAdded((current) => current.filter((candidate) => candidate !== trigger))
+    templates.refresh()
+  }
 
   return (
     <SettingsSection title="Email templates">
@@ -79,9 +130,36 @@ export function EmailTemplates({ funnelId, onSessionExpired }: EmailTemplatesPro
             . A variable that does not exist renders as nothing.
           </p>
           {/* Keyed by funnel too: each editor reads its template once, at mount. */}
-          {templates.data.map((template) => (
-            <TemplateEditor key={`${funnelId}:${template.trigger}`} template={template} funnelId={funnelId} />
+          {shown.map((template) => (
+            <TemplateEditor
+              key={`${funnelId}:${template.trigger}`}
+              template={template}
+              funnelId={funnelId}
+              label={labelOf(template.trigger, stageList)}
+              onDeleted={stageIdOf(template.trigger) === undefined ? undefined : () => handleDeleted(template.trigger)}
+            />
           ))}
+          {free.length > 0 && (
+            <div className="panel template-add">
+              <label className="field">
+                <span className="field-label">Add an email for a stage</span>
+                <select value={adding} onChange={(event) => setAdding(event.target.value)}>
+                  <option value="">Choose a stage…</option>
+                  {free.map((stage) => (
+                    <option key={stage.id} value={String(stage.id)}>
+                      {stage.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" disabled={adding === ''} onClick={handleAdd}>
+                Add stage email
+              </button>
+              <p className="hint">
+                Whoever moves a lead into that stage is asked whether to send it. Nothing is sent without that yes.
+              </p>
+            </div>
+          )}
         </>
       )}
     </SettingsSection>
@@ -92,9 +170,12 @@ interface TemplateEditorProps {
   /** Read once, at mount. Everything after that is the editor's own state. */
   template: EmailTemplate
   funnelId: number | undefined
+  label: { title: string; when: string }
+  /** Stage emails only: they can be removed, the arrival pair cannot. */
+  onDeleted?: (() => void) | undefined
 }
 
-function TemplateEditor({ template, funnelId }: TemplateEditorProps) {
+function TemplateEditor({ template, funnelId, label, onDeleted }: TemplateEditorProps) {
   const [subject, setSubject] = useState(template.subject)
   const [body, setBody] = useState(template.body)
   const [enabled, setEnabled] = useState(template.enabled)
@@ -105,7 +186,7 @@ function TemplateEditor({ template, funnelId }: TemplateEditorProps) {
   const [error, setError] = useState<unknown>(undefined)
   const [status, setStatus] = useState<string | undefined>(undefined)
 
-  const label = TEMPLATE_LABELS[template.trigger] ?? { title: template.trigger, when: '' }
+  const [saved, setSaved] = useState(template.updatedAt !== '')
 
   /** The boxes as they stand, so preview and test-send never need a save first. */
   function draft(): EmailTemplateDraft {
@@ -134,12 +215,13 @@ function TemplateEditor({ template, funnelId }: TemplateEditorProps) {
   function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void run(async () => {
-      const saved = await updateEmailTemplate(template.trigger, { subject, body, enabled }, funnelId)
+      const stored = await updateEmailTemplate(template.trigger, { subject, body, enabled }, funnelId)
       // Answered with what was stored, so the boxes show the trimmed subject the
       // server actually kept rather than what was typed at it.
-      setSubject(saved.subject)
-      setBody(saved.body)
-      setEnabled(saved.enabled)
+      setSubject(stored.subject)
+      setBody(stored.body)
+      setEnabled(stored.enabled)
+      setSaved(true)
       // A preview describes the boxes it was taken from. Leaving one up next to
       // "Template saved." would let it be read as a picture of what was stored.
       setPreview(undefined)
@@ -154,6 +236,19 @@ function TemplateEditor({ template, funnelId }: TemplateEditorProps) {
       setPreview(undefined)
       setPreview(await previewEmailTemplate(template.trigger, draft(), funnelId))
       return 'Preview updated.'
+    })
+  }
+
+  function handleDelete() {
+    if (onDeleted === undefined) return
+    if (!saved) {
+      onDeleted()
+      return
+    }
+    void run(async () => {
+      await deleteEmailTemplate(template.trigger, funnelId)
+      onDeleted()
+      return 'Deleted.'
     })
   }
 
@@ -227,6 +322,11 @@ function TemplateEditor({ template, funnelId }: TemplateEditorProps) {
         <button type="button" disabled={busy} onClick={handleTest}>
           Send test to me
         </button>
+        {onDeleted !== undefined && (
+          <button type="button" className="link-button" disabled={busy} onClick={handleDelete}>
+            {saved ? 'Delete' : 'Discard'}
+          </button>
+        )}
         <span className="hint">Preview and test-send use the boxes above, saved or not.</span>
       </div>
 
@@ -268,7 +368,7 @@ const FRAME_RENDER = 'philo:email-preview'
  * only be addressed as `'*'`, which is safe because the window is the one this
  * frame loaded and nothing in it can navigate it elsewhere.
  */
-function PreviewFrame({ html, title }: { html: string; title: string }) {
+export function PreviewFrame({ html, title }: { html: string; title: string }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const ready = useRef(false)
 

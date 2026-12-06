@@ -13,6 +13,7 @@ import {
 } from '../email/settings.ts'
 import {
   isEmailTrigger,
+  deleteEmailTemplate,
   getEmailTemplate,
   listEmailTemplates,
   previewEmailTemplate,
@@ -70,6 +71,8 @@ const TEMPLATE_STATUS: Record<EmailTemplateError, ContentfulStatusCode> = {
   invalid_subject_template: 400,
   invalid_body_template: 400,
   invalid_lead: 400,
+  // The two arrival emails belong to every funnel: switch one off instead.
+  not_deletable: 409,
 }
 
 /**
@@ -180,6 +183,17 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps): Hono<AuthEnv> {
     return c.json({ template: result.value })
   })
 
+  /** A stage's email only — ADR-0019. Saving one with PATCH is what creates it. */
+  routes.delete('/email/templates/:trigger', (c) => {
+    const funnelId = templateFunnel(c, deps.db)
+    if (funnelId instanceof Response) return funnelId
+    const trigger = c.req.param('trigger')
+    if (!isEmailTrigger(trigger)) return c.json({ error: 'not_found' }, 404)
+    const result = deleteEmailTemplate(deps.db, funnelId, trigger)
+    if (!result.ok) return templateError(c, result)
+    return c.body(null, 204)
+  })
+
   /**
    * Renders the draft in the boxes — nothing is saved, so an operator can iterate
    * on a template without committing anything a real lead would then be sent.
@@ -223,9 +237,10 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps): Hono<AuthEnv> {
       {
         subject: rendered.value.subject,
         html: rendered.value.body,
-        // The acknowledgment carries one in production, so the rehearsal has to
-        // as well — a reply-to that is wrong is exactly what this test is for.
-        ...(trigger === 'new_lead_ack' ? { replyTo: ackReplyTo(config) } : {}),
+        // Mail to a lead carries one in production — the acknowledgment and the
+        // stage emails — so the rehearsal has to as well: a reply-to that is
+        // wrong is exactly what this test is for.
+        ...(trigger === 'new_lead_notify' ? {} : { replyTo: ackReplyTo(config) }),
       },
     )
     if (result.ok) return c.json({ ok: true, to: result.to })

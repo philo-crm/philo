@@ -16,6 +16,7 @@ import {
   DEFAULT_EMAIL_SETTINGS,
   type EmailSettings,
 } from '../../src/email/settings.ts'
+import type { RetryTuning, ScheduleRetry } from '../../src/email/retry.ts'
 import type { EmailSenderFactory, OutgoingEmail } from '../../src/email/transport.ts'
 import type { ChangeFeed } from '../../src/events/feed.ts'
 import type { DeliveryTuning } from '../../src/webhooks/deliver.ts'
@@ -73,6 +74,8 @@ export function createTestApp(
     webhookTuning?: DeliveryTuning | undefined
     conversionTuning?: ConversionTuning | undefined
     webHost?: WebHostConfig | undefined
+    emailRetry?: RetryTuning | undefined
+    scheduleEmailRetry?: ScheduleRetry | undefined
   } = {},
 ): TestApp {
   const dataDir = mkdtempSync(join(tmpdir(), 'philo-app-'))
@@ -102,6 +105,8 @@ export function createTestApp(
     webhookTuning: options.webhookTuning,
     conversionTuning: options.conversionTuning,
     webHost: options.webHost,
+    emailRetry: options.emailRetry,
+    scheduleEmailRetry: options.scheduleEmailRetry,
   })
   return { app, db, dataDir, vapidPublicKey, signingKey }
 }

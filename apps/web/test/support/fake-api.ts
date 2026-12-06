@@ -93,6 +93,8 @@ export interface FakeApi {
   emailTemplates: EmailTemplate[]
   /** Every template test-send that went out, rendered as the server would have. */
   templateEmailsSent: { trigger: string; subject: string; body: string }[]
+  /** Every stage email a move asked for — ADR-0019. */
+  stageEmailsSent: { leadId: number; stageId: number; to: string }[]
   /** Rows in `api_keys`, as the server would hold them — no secret among them. */
   apiKeys: ApiKeyRecord[]
   /**
@@ -930,9 +932,28 @@ function handleEmailTemplates(
       : (api.funnelTemplates[funnelId] ??= structuredClone(TEST_EMAIL_TEMPLATES))
   if (method === 'GET' && path === base) return jsonResponse(200, { templates })
 
-  const match = new RegExp(`^${base}/([a-z_]+)(/preview|/test)?$`).exec(path)
+  // The SDK encodes the trigger, so a stage email's colon arrives as %3A.
+  const match = new RegExp(`^${base}/([a-z_]+(?::[0-9]+)?)(/preview|/test)?$`).exec(decodeURIComponent(path))
   if (match === null) return undefined
-  const template = templates.find((row) => row.trigger === match[1])
+  const trigger = match[1]!
+  const isStage = trigger.startsWith('stage_changed:')
+  if (method === 'DELETE' && match[2] === undefined) {
+    if (!isStage) return jsonResponse(409, { error: 'not_deletable' })
+    const index = templates.findIndex((row) => row.trigger === trigger)
+    if (index === -1) return jsonResponse(404, { error: 'not_found' })
+    templates.splice(index, 1)
+    return new Response(null, { status: 204 })
+  }
+  let template = templates.find((row) => row.trigger === trigger)
+  const stageOfFunnel =
+    isStage && api.stages.some((stage) => `stage_changed:${stage.id}` === trigger && funnelOfStage(stage) === funnelId)
+  if (template === undefined && stageOfFunnel) {
+    template = { trigger, subject: '', body: '', enabled: true, updatedAt: '' }
+    if (method === 'PATCH' && match[2] === undefined) {
+      const payload = (body ?? {}) as Record<string, unknown>
+      if (typeof payload['subject'] === 'string' && typeof payload['body'] === 'string') templates.push(template)
+    }
+  }
   if (template === undefined) return jsonResponse(404, { error: 'not_found' })
 
   const payload = (body ?? {}) as Record<string, unknown>
@@ -980,6 +1001,23 @@ function handleEmailTemplates(
     return jsonResponse(200, { ok: true, to: TEMPLATE_TEST_RECIPIENT })
   }
   return undefined
+}
+
+/** The fake's half of GET /leads/:id/stage-email/:stageId — ADR-0019. */
+function stageEmailOffer(
+  api: FakeApi,
+  lead: FakeApi['leads'][number],
+  stageId: number,
+): { email: { to: string; subject: string; body: string }; reason: null } | { email: null; reason: 'no_template' | 'no_email' } {
+  const templates =
+    lead.funnelId === defaultFunnel(api) ? api.emailTemplates : (api.funnelTemplates[lead.funnelId] ?? [])
+  const template = templates.find((row) => row.trigger === `stage_changed:${stageId}`)
+  if (template === undefined || !template.enabled) return { email: null, reason: 'no_template' }
+  if (lead.email === null) return { email: null, reason: 'no_email' }
+  return {
+    email: { to: lead.email, subject: renderFake(template.subject) ?? '', body: renderFake(template.body) ?? '' },
+    reason: null,
+  }
 }
 
 /**
@@ -1534,6 +1572,13 @@ function handle(
   const attachmentAnswer = handleAttachments(api, method, path, query, body)
   if (attachmentAnswer !== undefined) return attachmentAnswer
 
+  const offer = /^\/api\/v1\/leads\/(\d+)\/stage-email\/(\d+)$/.exec(path)
+  if (method === 'GET' && offer !== null) {
+    const offered = api.leads.find((row) => row.id === Number(offer[1]))
+    if (offered === undefined) return jsonResponse(404, { error: 'not_found' })
+    return jsonResponse(200, stageEmailOffer(api, offered, Number(offer[2])))
+  }
+
   const match = /^\/api\/v1\/leads\/(\d+)(\/[a-z-]+)?$/.exec(path)
   const lead = match?.[1] === undefined ? undefined : api.leads.find((row) => row.id === Number(match[1]))
   if (match === null) return jsonResponse(404, { error: 'not_found' })
@@ -1626,6 +1671,7 @@ function handle(
   if (method === 'POST' && action === '/stage') {
     const stage = api.stages.find((row) => row.id === payload['stageId'])
     if (stage === undefined) return jsonResponse(422, { error: 'invalid_stage' })
+    const moved = lead.stageId !== stage.id
     pushEvent(lead, {
       type: 'stage_changed',
       payload: { from: { id: lead.stageId, name: lead.stageName }, to: { id: stage.id, name: stage.name } },
@@ -1634,7 +1680,16 @@ function handle(
     lead.stageId = stage.id
     lead.stageName = stage.name
     lead.funnelId = funnelOfStage(stage)
-    return jsonResponse(200, { lead })
+    if (payload['sendEmail'] !== true) {
+      return jsonResponse(200, { lead, stageEmail: { status: 'not_sent', reason: 'not_requested' } })
+    }
+    if (!moved) return jsonResponse(200, { lead, stageEmail: { status: 'not_sent', reason: 'unchanged' } })
+    const offered = stageEmailOffer(api, lead, stage.id)
+    if (offered.email === null) {
+      return jsonResponse(200, { lead, stageEmail: { status: 'not_sent', reason: offered.reason } })
+    }
+    api.stageEmailsSent.push({ leadId: lead.id, stageId: stage.id, to: offered.email.to })
+    return jsonResponse(200, { lead, stageEmail: { status: 'sending', to: offered.email.to } })
   }
   if (method === 'POST' && action === '/not-spam') {
     if (lead.isSpam) {
@@ -1754,6 +1809,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     testEmailsSent: [],
     emailTemplates: TEST_EMAIL_TEMPLATES,
     templateEmailsSent: [],
+    stageEmailsSent: [],
     apiKeys: TEST_API_KEYS,
     apiKeySecrets: [],
     vapidPublicKey: TEST_VAPID_PUBLIC_KEY,

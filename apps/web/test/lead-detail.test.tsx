@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { LeadDetail } from '../src/LeadDetail.tsx'
-import { installFakeApi, makeLead, TEST_USER } from './support/fake-api.ts'
+import { installFakeApi, makeLead, TEST_EMAIL_TEMPLATES, TEST_USER } from './support/fake-api.ts'
 
 function applicant() {
   return makeLead({
@@ -144,6 +144,64 @@ describe('LeadDetail', () => {
     expect(await screen.findByText('Stage changed')).toBeDefined()
     expect(screen.getByText('New → Contacted')).toBeDefined()
     expect(api.leads[0]?.stageName).toBe('Contacted')
+  })
+
+  describe('a stage with an email (ADR-0019)', () => {
+    function withStageEmail() {
+      return installFakeApi({
+        leads: [applicant()],
+        emailTemplates: [
+          ...structuredClone(TEST_EMAIL_TEMPLATES),
+          { trigger: 'stage_changed:2', subject: 'Next steps', body: '<p>Hello</p>', enabled: true, updatedAt: '' },
+        ],
+      })
+    }
+
+    async function pickContacted() {
+      renderDetail()
+      await screen.findByRole('heading', { name: 'Dana Okafor' })
+      await screen.findByRole('option', { name: 'Contacted' })
+      fireEvent.change(screen.getByLabelText('Stage'), { target: { value: '2' } })
+      return screen.findByRole('dialog', { name: 'Send the Contacted email?' })
+    }
+
+    it('asks before moving, and moves without sending by default', async () => {
+      const api = withStageEmail()
+      const dialog = await pickContacted()
+      expect(dialog.textContent).toContain('lead5@example.com')
+      expect(dialog.textContent).toContain('Next steps')
+      // Nothing has moved while the question is open.
+      expect(api.leads[0]?.stageName).toBe('New')
+      const skip = screen.getByRole('button', { name: 'Move without sending' })
+      expect(document.activeElement).toBe(skip)
+
+      fireEvent.click(skip)
+
+      await waitFor(() => expect(api.leads[0]?.stageName).toBe('Contacted'))
+      expect(api.stageEmailsSent).toEqual([])
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('sends when the mover says so', async () => {
+      const api = withStageEmail()
+      await pickContacted()
+      fireEvent.click(screen.getByRole('button', { name: 'Move and send' }))
+
+      expect(await screen.findByText('Sending the Contacted email to lead5@example.com.')).toBeDefined()
+      expect(api.leads[0]?.stageName).toBe('Contacted')
+      expect(api.stageEmailsSent).toEqual([{ leadId: 5, stageId: 2, to: 'lead5@example.com' }])
+    })
+
+    it('leaves the lead where it was on cancel', async () => {
+      const api = withStageEmail()
+      await pickContacted()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(api.leads[0]?.stageName).toBe('New')
+      expect(api.stageEmailsSent).toEqual([])
+      expect((screen.getByLabelText('Stage') as HTMLSelectElement).value).toBe('1')
+    })
   })
 
   it('promotes a quarantined lead and drops the spam banner', async () => {

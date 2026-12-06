@@ -1559,6 +1559,29 @@ main {
   background: var(--bg);
 }
 
+/* ---- stage email confirm (ADR-0019) ------------------------------------- */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 0.4);
+}
+
+.modal {
+  width: min(40rem, 100%);
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  background: var(--surface);
+}
+
+.stage-email-prompt h2 {
+  margin-top: 0;
+}
+
 /* ---- api keys ----------------------------------------------------------- */
 
 .key-form {

@@ -4,7 +4,6 @@ import {
   createStage,
   deleteStage,
   fetchBoard,
-  moveLeadStage,
   type BoardColumn,
   reorderStages,
   stageErrorMessage,
@@ -17,6 +16,7 @@ import { PlusIcon, SettingsIcon } from './icons.tsx'
 import { useLiveChanges } from './live.ts'
 import { Link } from './router.tsx'
 import { StageColumn, type QuickLead } from './StageColumn.tsx'
+import { useStageEmailMover } from './StageEmailPrompt.tsx'
 import { useResource, useSessionGuard } from './useResource.ts'
 
 export interface FunnelBoardProps {
@@ -38,6 +38,7 @@ export function FunnelBoard({ canConfigure, onSessionExpired }: FunnelBoardProps
 
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [pending, setPending] = useState(false)
+  const stageMover = useStageEmailMover()
   const [draggingId, setDraggingId] = useState<number | undefined>(undefined)
   const [draggingStageId, setDraggingStageId] = useState<number | undefined>(undefined)
   const [touchOverId, setTouchOverId] = useState<number | undefined>(undefined)
@@ -96,7 +97,10 @@ export function FunnelBoard({ canConfigure, onSessionExpired }: FunnelBoardProps
     // The card lands where it was dropped at once; the refetch after confirms
     // it, and a refused move refetches too, which puts it back.
     if (board.data !== undefined) board.set(withCardMoved(board.data, leadId, stageId))
-    void run(() => moveLeadStage(leadId, stageId)).then((moved) => {
+    const stageName = board.data?.find((column) => column.stage.id === stageId)?.stage.name ?? 'stage'
+    // A cancel at the stage email prompt moves nothing; the refetch after
+    // `run` puts the card back.
+    void run(() => stageMover.move(leadId, stageId, stageName)).then((moved) => {
       if (!moved) board.reload()
     })
   }
@@ -170,6 +174,7 @@ export function FunnelBoard({ canConfigure, onSessionExpired }: FunnelBoardProps
           {stageErrorMessage(error)}
         </p>
       )}
+      {stageMover.prompt}
 
       <div className="board">
         {columns.map((column, index) => (

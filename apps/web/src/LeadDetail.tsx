@@ -48,6 +48,7 @@ import {
   type NoteNextStepState,
 } from './LeadNextStep.tsx'
 import { Link, navigate } from './router.tsx'
+import { useStageEmailMover } from './StageEmailPrompt.tsx'
 import { useLiveChanges } from './live.ts'
 import { useResource, useSessionGuard } from './useResource.ts'
 
@@ -95,6 +96,7 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
   const [noteStep, setNoteStep] = useState<NoteNextStepState>(EMPTY_NOTE_NEXT_STEP)
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [busy, setBusy] = useState(false)
+  const stageMover = useStageEmailMover()
 
   const loadLead = useCallback((signal: AbortSignal) => fetchLead(leadId, signal), [leadId])
   const lead = useResource(loadLead)
@@ -259,7 +261,10 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
                 const stageId = Number(event.target.value)
                 // An option that is not a stage yet, picked before the funnel loaded.
                 if (!Number.isSafeInteger(stageId) || stageId <= 0) return
-                void run(() => moveLeadStage(leadId, stageId))
+                const stageName = stages.data?.find((stage) => stage.id === stageId)?.name ?? 'stage'
+                // Cancelled at the email prompt: nothing moved, and the select
+                // snaps back to the stage the record still names.
+                void run(async () => (await stageMover.move(leadId, stageId, stageName)) ?? record)
               }}
             >
               {/* Until the funnel loads, the only option is where the lead already is. */}
@@ -291,6 +296,7 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
           {apiErrorMessage(error)}
         </p>
       )}
+      {stageMover.prompt}
 
       <div className="panels">
         <div className="panel">

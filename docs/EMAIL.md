@@ -1,6 +1,7 @@
 # Email setup
 
-Philo sends two emails, both on a lead arriving:
+Philo sends two emails on a lead arriving, and optional per-stage emails a
+person chooses to send (see [Stage emails](#stage-emails)):
 
 - **`new_lead_notify`** — to the business, saying a lead came in.
 - **`new_lead_ack`** — to the person who submitted, acknowledging it.
@@ -114,6 +115,24 @@ that left only a phone number gets none.
 
 Every send is recorded as an `email_sent` event on the lead's timeline, so the
 lead detail screen is where you check whether something actually went out.
+
+### Stage emails
+
+A funnel can also keep **an email per stage** — a templated "thanks, but no"
+for a Not a fit stage, say. Add one under **Funnel settings → Email
+templates → Add an email for a stage**; none exist until you do, and deleting
+a stage deletes its email.
+
+A stage email never goes out by itself. When someone moves a lead into that
+stage, Philo shows them the email as it would be sent and asks: **Move without
+sending** (the default), **Move and send**, or Cancel. An agent sends it only
+by asking for it on the move (`send_email` on `move_lead_stage`). A stage rule
+moving a lead never sends it, and nor does a lead with no email address.
+
+A sent stage email carries the funnel's Reply-to, is recorded on the lead's
+timeline under the name of the person who sent it, and counts as contact: it
+moves the lead's last-contact time. It retries like the arrival emails, but
+its retries are not caught up after a restart.
 
 ### When the mail server is down
 

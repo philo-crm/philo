@@ -53,6 +53,9 @@ import type {
   WebhookDelivery,
   WebhookPatch,
   WebhookRecord,
+  StageEmailPreview,
+  StageEmailSkip,
+  StageMove,
 } from './types.ts'
 
 export type PhiloClientOptions = TransportOptions
@@ -176,6 +179,21 @@ export class PhiloClient {
 
     moveStage: (id: number, stageId: number): Promise<LeadDetail> =>
       this.#lead('POST', `/${id}/stage`, { stageId }),
+
+    /**
+     * A move that may send the stage's email — ADR-0019. Nothing is sent
+     * unless `sendEmail` is true; the answer says whether it is going out.
+     */
+    move: (id: number, stageId: number, options: { sendEmail?: boolean } = {}): Promise<StageMove> =>
+      this.#http.request('POST', `${API}/leads/${id}/stage`, { stageId, ...options }),
+
+    /** What moving into `stageId` would offer to send this lead, or null and why not. */
+    stageEmail: (
+      id: number,
+      stageId: number,
+      signal?: AbortSignal,
+    ): Promise<{ email: StageEmailPreview; reason: null } | { email: null; reason: StageEmailSkip }> =>
+      this.#http.request('GET', `${API}/leads/${id}/stage-email/${stageId}`, undefined, signal),
 
     /** The timeline alone, newest first and paged — for a lead whose whole record is long. */
     events: (id: number, query: LeadEventQuery = {}, signal?: AbortSignal): Promise<LeadEventPage> =>
@@ -575,6 +593,14 @@ export class PhiloClient {
         patch,
       )
       return body.template
+    },
+
+    /** A stage's email only — ADR-0019. Saving one with `update` creates it. */
+    delete: async (trigger: string, funnelId?: number): Promise<void> => {
+      await this.#http.request(
+        'DELETE',
+        `${API}/settings/email/templates/${encodeURIComponent(trigger)}${funnelParam(funnelId)}`,
+      )
     },
 
     /** Renders and saves nothing. */

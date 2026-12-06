@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { EmailTemplates } from '../src/EmailTemplates.tsx'
-import { installFakeApi, makeLead, TEST_USER, type FakeApi } from './support/fake-api.ts'
+import { installFakeApi, makeLead, TEST_EMAIL_TEMPLATES, TEST_USER, type FakeApi } from './support/fake-api.ts'
 
 function renderTemplates(onSessionExpired = vi.fn()) {
   return render(<EmailTemplates onSessionExpired={onSessionExpired} />)
@@ -36,6 +36,30 @@ describe('EmailTemplates', () => {
     expect((within(notify).getByLabelText('Body (HTML)') as HTMLTextAreaElement).value).toContain(
       '{{lead_url}}',
     )
+  })
+
+  it('adds, saves and deletes a stage email (ADR-0019)', async () => {
+    const api = installFakeApi({ emailTemplates: structuredClone(TEST_EMAIL_TEMPLATES) })
+    renderTemplates()
+    await ackEditor()
+
+    fireEvent.change(await screen.findByLabelText('Add an email for a stage'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add stage email' }))
+    const editor = await screen.findByRole('form', { name: 'Contacted stage email' })
+    type(editor, 'Subject', 'Next steps, {{lead.name}}')
+    type(editor, 'Body (HTML)', '<p>Hello</p>')
+    click(editor, 'Save template')
+
+    expect(await within(editor).findByText('Template saved.')).toBeDefined()
+    expect(api.emailTemplates.find((template) => template.trigger === 'stage_changed:2')?.subject).toBe(
+      'Next steps, {{lead.name}}',
+    )
+
+    click(editor, 'Delete')
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Contacted stage email' })).toBeNull())
+    expect(api.emailTemplates.some((template) => template.trigger === 'stage_changed:2')).toBe(false)
+    // The arrival pair has no delete.
+    expect(within(await ackEditor()).queryByRole('button', { name: 'Delete' })).toBeNull()
   })
 
   it('saves an edited subject and body', async () => {

@@ -66,6 +66,7 @@ const TOOL_NAMES = [
   'create_webhook',
   'delete_checklist_item',
   'delete_conversion_connection',
+  'delete_email_template',
   'delete_field',
   'delete_funnel',
   'delete_lead',
@@ -89,6 +90,7 @@ const TOOL_NAMES = [
   'list_webhooks',
   'move_lead_stage',
   'preview_email_template',
+  'preview_stage_email',
   'preview_stage_rule',
   'remove_lead_attachment',
   'reorder_checklist_items',
@@ -354,6 +356,8 @@ describe('mcp lead tools', () => {
       const moved = await call('move_lead_stage', { leadId: lead?.id, stageId: target?.id })
       expect(moved.isError).toBe(false)
       expect((moved.data['lead'] as { stageName: string }).stageName).toBe(target?.name)
+      // Nothing is sent unless the call asks — ADR-0019.
+      expect(moved.data['stageEmail']).toEqual({ status: 'not_sent', reason: 'not_requested' })
 
       const noted = await call('add_lead_note', { leadId: lead?.id, note: 'Phone screen booked.' })
       const events = (noted.data['lead'] as { events: { type: string; actor: string }[] }).events
@@ -1055,6 +1059,7 @@ describe('roles — ADR-0012', () => {
     create_lead: { name: 'Pat', email: 'pat@example.com' },
     update_lead: { leadId: 1, name: 'Pat' },
     move_lead_stage: { leadId: 1, stageId: 1 },
+    preview_stage_email: { leadId: 1, stageId: 1 },
     add_lead_note: { leadId: 1, note: 'hi' },
     add_lead_attachment: { leadId: 1, filename: 'a.txt', data: 'aGk=' },
     get_lead_attachment: { leadId: 1, attachmentId: 1 },
@@ -1069,6 +1074,7 @@ describe('roles — ADR-0012', () => {
     get_email_template: { trigger: 'new_lead_ack' },
     update_email_template: { trigger: 'new_lead_ack', subject: 'Hi' },
     preview_email_template: { trigger: 'new_lead_ack' },
+    delete_email_template: { trigger: 'stage_changed:2' },
     list_funnels: {},
     create_funnel: { name: 'Sales' },
     update_funnel: { funnelId: 1, name: 'Renamed' },

@@ -464,8 +464,32 @@ export type EmailSettingsPatch = Partial<
   Omit<EmailSettings, 'smtpPasswordSet'> & { smtpPassword: string }
 >
 
+/**
+ * Why a requested stage email is not going out — ADR-0019. Mirrors
+ * packages/server/src/email/stage.ts.
+ */
+export type StageEmailSkip = 'not_requested' | 'unchanged' | 'no_template' | 'no_email' | 'not_configured'
+
+/** What a move says about its stage email. */
+export type StageEmailOutcome = { status: 'sending'; to: string } | { status: 'not_sent'; reason: StageEmailSkip }
+
+/** A stage's email rendered for one lead, for the mover to read before sending. */
+export interface StageEmailPreview {
+  to: string
+  subject: string
+  /** HTML, as the template renders it. Frame it like a template preview. */
+  body: string
+}
+
+/** A move, and what became of the stage email it asked for. */
+export interface StageMove {
+  lead: LeadDetail
+  stageEmail: StageEmailOutcome
+}
+
 /** Mirrors the row shape in packages/server/src/email/templates.ts. */
 export interface EmailTemplate {
+  /** `new_lead_notify`, `new_lead_ack`, or `stage_changed:<stage id>`. */
   trigger: string
   subject: string
   body: string

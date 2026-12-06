@@ -327,8 +327,12 @@ export const emailTemplates = sqliteTable(
     pipelineId: integer('pipeline_id')
       .notNull()
       .references(() => pipelines.id, { onDelete: 'cascade' }),
-    /** Enum grows to `stage_changed:<stage>` post-MVP — see DESIGN.md (Email). */
-    trigger: text('trigger', { enum: ['new_lead_notify', 'new_lead_ack'] }).notNull(),
+    /**
+     * `new_lead_notify`, `new_lead_ack`, or `stage_changed:<stage id>` for an
+     * email a person may send on moving a lead into that stage — ADR-0019.
+     * Checked by `isEmailTrigger` in email/templates.ts; SQLite holds text.
+     */
+    trigger: text('trigger').$type<'new_lead_notify' | 'new_lead_ack' | `stage_changed:${number}`>().notNull(),
     subject: text('subject').notNull(),
     body: text('body').notNull(),
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),

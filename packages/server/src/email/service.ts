@@ -24,8 +24,11 @@ import {
 } from './settings.ts'
 import { smtpSender, type EmailSenderFactory, type SendEmail } from './transport.ts'
 
-/** The two the MVP sends. The column's enum is the contract — DESIGN.md (Email). */
-export type EmailTrigger = 'new_lead_notify' | 'new_lead_ack'
+/** A stage's email, sent only when the person moving a lead confirms it — ADR-0019. */
+export type StageEmailTrigger = `stage_changed:${number}`
+
+/** The two sent on arrival, and the stage emails. DESIGN.md (Email) is the contract. */
+export type EmailTrigger = 'new_lead_notify' | 'new_lead_ack' | StageEmailTrigger
 
 /** Enough of an SMTP failure to act on, without pasting a stack into a screen. */
 const MAX_FAILURE_DETAIL = 400

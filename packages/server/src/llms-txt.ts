@@ -42,7 +42,9 @@ personal data when the business needs it; the timeline records which keys
 changed, never their values.
 
 Email templates are live. Editing one changes what the business sends out under
-its own name from the next lead onwards.
+its own name from the next lead onwards. A funnel may also keep an email per
+stage (\`stage_changed:<stage id>\`). It goes to the lead only when whoever
+moves the lead into that stage asks for it; a stage rule's move never sends it.
 
 A business may run several funnels. Each has its own stages, intake forms,
 email templates, sender name, reply-to and notification recipients; the mail
@@ -119,8 +121,9 @@ email and webhook tools are for admins):
   filters and a full-text \`search\`), \`get_lead\` (record, attachments and
   whole timeline), \`create_lead\`, \`update_lead\` (contact, \`details\`,
   \`fieldValues\` and \`checklist\`),
-  \`move_lead_stage\`, \`add_lead_note\`, \`delete_lead\` (permanent, no
-  undo)
+  \`move_lead_stage\` (\`send_email\` sends the stage's email; never by
+  default), \`preview_stage_email\`, \`add_lead_note\`, \`delete_lead\`
+  (permanent, no undo)
 - Attachments: \`add_lead_attachment\`, \`get_lead_attachment\`,
   \`remove_lead_attachment\`
 - Fields: \`list_fields\`, \`create_field\`, \`update_field\`,
@@ -132,7 +135,9 @@ email and webhook tools are for admins):
 - Funnel: \`list_stages\`, \`create_stage\`, \`update_stage\`,
   \`reorder_stages\`, \`delete_stage\`
 - Email: \`list_email_templates\`, \`get_email_template\`,
-  \`update_email_template\`, \`preview_email_template\`
+  \`update_email_template\` (saving a new \`stage_changed:<stage id>\`
+  creates it), \`delete_email_template\` (stage emails only),
+  \`preview_email_template\`
 - Webhooks: \`list_webhooks\`, \`create_webhook\`, \`update_webhook\`,
   \`test_webhook\`, \`delete_webhook\`
 - Ad-platform conversion tracking: \`list_conversion_connections\`,
@@ -233,7 +238,13 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   its Content-Type; up to 10 MB.
 - GET /leads/{id}/attachments/{attachmentId} — the file, always as a download.
 - DELETE /leads/{id}/attachments/{attachmentId} — removes it for good.
-- POST /leads/{id}/stage — \`{"stageId": n}\`. Any stage to any stage.
+- POST /leads/{id}/stage — \`{"stageId": n}\`. Any stage to any stage. Add
+  \`"sendEmail": true\` to send the stage's email to the lead; nothing is sent
+  otherwise. The answer's \`stageEmail\` is \`{"status": "sending", "to"}\` or
+  \`{"status": "not_sent", "reason"}\` (\`not_requested\`, \`unchanged\`,
+  \`no_template\`, \`no_email\`, \`not_configured\`).
+- GET /leads/{id}/stage-email/{stageId} — what that move would offer to send:
+  \`{"email": {"to", "subject", "body"}, "reason": null}\` or \`{"email": null, "reason"}\`.
 - POST /leads/{id}/notes — \`{"note": "..."}\`. Append-only. Add
   \`"contact": "call" | "email" | "text" | "meeting"\` when the note records
   reaching the lead; that moves \`lastContactAt\`. A contact note may take
@@ -248,8 +259,10 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   otherwise. A stage holding leads will not delete, and neither will the last one left;
   one a rule names is a 409 \`stage_in_use\` with the rule ids in \`rules\`.
 - GET /settings/email/templates, GET and PATCH /settings/email/templates/{trigger},
-  POST /settings/email/templates/{trigger}/preview — a funnel's two templates,
-  \`?funnel=\` as above.
+  DELETE /settings/email/templates/{trigger},
+  POST /settings/email/templates/{trigger}/preview — a funnel's templates:
+  the two arrival emails and any \`stage_changed:<stage id>\` emails, which a PATCH
+  creates (subject and body both) and a DELETE removes. \`?funnel=\` as above.
 - GET /events — every change as Server-Sent Events while you hold it open,
   \`?funnel=\` to narrow it. Each event is named by its type and its data is the
   JSON a webhook would receive. The server ends the stream after 15 minutes;

@@ -1,9 +1,9 @@
 import { and, asc, eq } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
-import { emailTemplates } from '../db/schema.ts'
+import { emailTemplates, stages } from '../db/schema.ts'
 import { getLead, type LeadRecord } from '../leads/service.ts'
 import { buildContext, renderBodyResult, renderSubjectResult, type TemplateContext } from './render.ts'
-import type { EmailTrigger } from './service.ts'
+import type { EmailTrigger, StageEmailTrigger } from './service.ts'
 import { readFunnelEmailSettings } from '../funnels/service.ts'
 import { readEmailSettings, withFunnelOverrides } from './settings.ts'
 
@@ -47,6 +47,7 @@ export type EmailTemplateError =
   | 'invalid_subject_template'
   | 'invalid_body_template'
   | 'invalid_lead'
+  | 'not_deletable'
 
 /**
  * Like `Result`, plus the sentence Handlebars gave. The two template codes are
@@ -83,8 +84,33 @@ export const SAMPLE_LEAD = {
   } as Record<string, unknown>,
 } satisfies Pick<LeadRecord, 'id' | 'name' | 'email' | 'phone' | 'source' | 'fields'>
 
+const STAGE_TRIGGER = /^stage_changed:([1-9][0-9]{0,15})$/
+
+/** The trigger of a stage's email — ADR-0019. By id, so a rename keeps it. */
+export function stageTrigger(stageId: number): StageEmailTrigger {
+  return `stage_changed:${stageId}`
+}
+
+/** The stage a trigger names, or undefined for the two arrival emails. */
+export function stageIdOf(trigger: string): number | undefined {
+  const match = STAGE_TRIGGER.exec(trigger)
+  if (match === null) return undefined
+  const id = Number(match[1])
+  return Number.isSafeInteger(id) ? id : undefined
+}
+
 export function isEmailTrigger(value: string): value is EmailTrigger {
-  return (TEMPLATE_TRIGGERS as readonly string[]).includes(value)
+  return (TEMPLATE_TRIGGERS as readonly string[]).includes(value) || stageIdOf(value) !== undefined
+}
+
+function stageInFunnel(db: Db, funnelId: number, stageId: number): boolean {
+  const [row] = db
+    .select({ id: stages.id })
+    .from(stages)
+    .where(and(eq(stages.id, stageId), eq(stages.pipelineId, funnelId)))
+    .limit(1)
+    .all()
+  return row !== undefined
 }
 
 function toRecord(row: {
@@ -142,6 +168,23 @@ interface TemplateFields {
   subject: string
   body: string
   enabled: boolean
+}
+
+/**
+ * What an edit starts from: the stored template, or, for a stage of this
+ * funnel that has no email yet, an empty one the edit must fill — ADR-0019.
+ * Stage emails are made by saving one; none are seeded.
+ */
+function editBase(
+  db: Db,
+  funnelId: number,
+  trigger: EmailTrigger,
+): { fields: TemplateFields; stored: boolean } | undefined {
+  const stored = getEmailTemplate(db, funnelId, trigger)
+  if (stored !== undefined) return { fields: fieldsOf(stored), stored: true }
+  const stageId = stageIdOf(trigger)
+  if (stageId === undefined || !stageInFunnel(db, funnelId, stageId)) return undefined
+  return { fields: { subject: '', body: '', enabled: true }, stored: false }
 }
 
 /**
@@ -245,11 +288,14 @@ export function previewEmailTemplate(
   trigger: EmailTrigger,
   input: Record<string, unknown>,
 ): TemplateResult<TemplatePreview> {
-  const stored = getEmailTemplate(db, funnelId, trigger)
-  if (stored === undefined) return fail('not_found')
+  const base = editBase(db, funnelId, trigger)
+  if (base === undefined) return fail('not_found')
 
-  const draft = applyPatch(fieldsOf(stored), input)
+  const draft = applyPatch(base.fields, input)
   if (!draft.ok) return draft
+  // A stage email not saved yet has nothing stored to fall back on.
+  if (draft.value.subject === '') return fail('invalid_subject')
+  if (draft.value.body === '') return fail('invalid_body')
 
   const resolved = previewContext(db, appUrl, funnelId, input['leadId'])
   if (!resolved.ok) return resolved
@@ -279,11 +325,14 @@ export function updateEmailTemplate(
   trigger: EmailTrigger,
   patch: Record<string, unknown>,
 ): TemplateResult<EmailTemplateRecord> {
-  const stored = getEmailTemplate(db, funnelId, trigger)
-  if (stored === undefined) return fail('not_found')
+  const base = editBase(db, funnelId, trigger)
+  if (base === undefined) return fail('not_found')
 
-  const next = applyPatch(fieldsOf(stored), patch)
+  const next = applyPatch(base.fields, patch)
   if (!next.ok) return next
+  // Creating a stage email takes both halves; there is nothing to keep.
+  if (next.value.subject === '') return fail('invalid_subject')
+  if (next.value.body === '') return fail('invalid_body')
 
   // Only when there is new source to check, so a patch that touches nothing but
   // `enabled` cannot be refused by source it did not write.
@@ -299,12 +348,24 @@ export function updateEmailTemplate(
     if (!rendered.ok) return rendered
   }
 
-  const [row] = db
-    .update(emailTemplates)
-    .set(next.value)
-    .where(scoped(funnelId, trigger))
-    .returning(TEMPLATE_COLUMNS)
-    .all()
+  const [row] = base.stored
+    ? db.update(emailTemplates).set(next.value).where(scoped(funnelId, trigger)).returning(TEMPLATE_COLUMNS).all()
+    : db
+        .insert(emailTemplates)
+        .values({ pipelineId: funnelId, trigger, ...next.value })
+        .returning(TEMPLATE_COLUMNS)
+        .all()
   if (row === undefined) return fail('not_found')
   return { ok: true, value: toRecord(row) }
+}
+
+/**
+ * Removes a stage's email — ADR-0019. The two arrival emails are part of every
+ * funnel and are switched off rather than deleted.
+ */
+export function deleteEmailTemplate(db: Db, funnelId: number, trigger: EmailTrigger): TemplateResult<null> {
+  if (stageIdOf(trigger) === undefined) return fail('not_deletable')
+  const removed = db.delete(emailTemplates).where(scoped(funnelId, trigger)).returning({ id: emailTemplates.id }).all()
+  if (removed.length === 0) return fail('not_found')
+  return { ok: true, value: null }
 }

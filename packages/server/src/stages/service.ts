@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
-import { leads, stages } from '../db/schema.ts'
+import { emailTemplates, leads, stages } from '../db/schema.ts'
 import { resolveFunnelId } from '../funnels/service.ts'
 import { err, ok, type Result } from '../result.ts'
 import { rulesNamingStage } from '../rules/service.ts'
@@ -238,6 +238,11 @@ export function deleteStage(db: Db, id: number): Result<StageRecord[], StageErro
     if (rulesNamingStage(tx, id).length > 0) return 'stage_in_use' as const
 
     tx.delete(stages).where(eq(stages.id, id)).run()
+    // Its stage email goes with it — ADR-0019: the trigger names the stage by
+    // id, so a template left behind would wait for a stage that cannot return.
+    tx.delete(emailTemplates)
+      .where(and(eq(emailTemplates.pipelineId, pipelineId), eq(emailTemplates.trigger, `stage_changed:${id}`)))
+      .run()
     return 'deleted' as const
   })
 

@@ -190,8 +190,10 @@ Full rationale for the generality decision:
   `allowed_origins`, `pipeline_id` (the funnel a submission is filed into;
   null means the default), `created_at`.
 - **`email_templates`** — `id`, `pipeline_id`, `trigger` (`new_lead_notify` |
-  `new_lead_ack`; enum grows to `stage_changed:<stage>` post-MVP),
-  `subject`, `body`, `enabled`, `updated_at`. One per trigger per funnel.
+  `new_lead_ack` | `stage_changed:<stage id>`), `subject`, `body`, `enabled`,
+  `updated_at`. One per trigger per funnel. The pair is seeded with every
+  funnel; a stage email is created by saving one, and goes with its stage
+  ([ADR-0019](adr/0019-two-way-email.md)).
 - **`webhooks`** — `id`, `url`, `pipeline_id` (null: every funnel), `events`
   (JSON list of change types; empty: all), `secret`, `auth_header_name` and
   `auth_header_value` (both null: none —
@@ -463,9 +465,16 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   the instance's. A funnel may override the From display name, the reply-to,
   and who receives the new-lead notification (default: every active admin,
   ADR-0012).
-- **Triggers: lead creation only** (notify owner + acknowledge submitter).
-  The `trigger` enum on `email_templates` is the designed-in door for
-  stage-transition emails (e.g. a templated rejection) as a fast-follow.
+- **Triggers: lead creation** (notify owner + acknowledge submitter), and
+  **stage emails a person sends** ([ADR-0019](adr/0019-two-way-email.md)).
+  A funnel may keep one template per stage (`stage_changed:<stage id>`, none
+  seeded). Moving a lead into such a stage sends nothing unless the mover
+  asks: `POST /leads/{id}/stage` takes `sendEmail: true`, and
+  `GET /leads/{id}/stage-email/{stageId}` renders what would go so the PWA
+  can ask first, defaulting to "Move without sending". A rule's move never
+  sends. The send carries the funnel's reply-to, retries like the arrival
+  emails (in memory only, so a restart mid-retry drops it), is recorded as
+  `email_sent` by the person who asked, and moves `last_contact_at`.
 - **A submission, not every new row.** A lead *entered* through MCP or REST
   — an agent writing up a phone screen — sends neither email. Both
   templates are written for something that just arrived: the
@@ -615,7 +624,8 @@ MVP tool set:
   per-item checklist results; FTS5 `search`;
   sort by created, stage entered, last contact or a field), `get_lead` (record + timeline), `get_lead_timeline` (the timeline
   alone, newest first, paged, by type), `create_lead`, `update_lead`,
-  `move_lead_stage`, `add_lead_note` (optionally a contact, optionally
+  `move_lead_stage` (`send_email` sends the stage's email, never by
+  default), `preview_stage_email`, `add_lead_note` (optionally a contact, optionally
   backdated), `delete_lead` (`destructiveHint`,
   permanent — see Erasure); `update_lead` edits `details`, `fieldValues` and
   `checklist`, and
@@ -641,7 +651,8 @@ MVP tool set:
   terminal flag), `reorder_stages` (whole funnel), `delete_stage` (empty,
   non-last stages only) — scoped by an optional `funnelId`
 - **Email templates:** `list_email_templates`, `get_email_template`,
-  `update_email_template`, `preview_email_template` (renders against a
+  `update_email_template` (creates a stage email), `delete_email_template`
+  (stage emails only), `preview_email_template` (renders against a
   sample or real lead) — so an agent can design the emails
 - Read-write from day one; a recruiting agent that can pre-screen and
   advance a lead is the point of the requirement.
@@ -653,7 +664,7 @@ an agent-oriented tour of every surface (a convention carried from Ollie).
 
 | Deferred | Why / trigger to revisit |
 |---|---|
-| Stage-transition emails/push | `trigger` enum is the door; fast-follow after MVP. |
+| Stage-transition push, and automatic stage emails | Stage emails a person confirms shipped with ADR-0019; nothing sends on a move by itself. |
 | Vector/semantic search | FTS5 suffices at MVP corpus size; sqlite-vec in the same file when a corpus worth embedding exists. |
 | ntfy third notification channel | Email is the guaranteed channel; add if push+email proves insufficient. Webhooks exist as an integration surface (ADR-0010), not as this. |
 | Repeat-applicant hint (email match on old lead) | Nice-to-have UI affordance, post-MVP. |

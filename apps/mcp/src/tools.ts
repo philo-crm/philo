@@ -143,8 +143,11 @@ function parseDate(raw: string | undefined): Date | undefined | typeof INVALID_D
 }
 
 const TRIGGER = z
-  .enum(TEMPLATE_TRIGGERS)
-  .describe('Which email: new_lead_notify goes to the business, new_lead_ack to the lead.')
+  .union([z.enum(TEMPLATE_TRIGGERS), z.string().regex(/^stage_changed:[1-9][0-9]{0,15}$/)])
+  .describe(
+    'Which email: new_lead_notify goes to the business, new_lead_ack to the lead, and ' +
+      'stage_changed:<stage id> is the email a person may send when moving a lead into that stage.',
+  )
 
 const UTM_FILTER = z.string().trim().min(1).max(MAX_UTM_LENGTH).optional()
 
@@ -515,11 +518,31 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Moves a lead to any stage — transitions are unrestricted. Recorded on the timeline. ' +
         'Moving a lead to the stage it is already in changes nothing and records nothing. ' +
-        'Call list_stages for the ids.',
-      inputSchema: { leadId: LEAD_ID, stageId: z.number().int().positive().describe('Stage to move to.') },
+        'Call list_stages for the ids. If the stage has an email, set send_email to send it to the ' +
+        'lead; it is never sent otherwise, and an email cannot be taken back, so only send one your ' +
+        'user asked for. Call preview_stage_email first to read it. The answer says whether it is going out.',
+      inputSchema: {
+        leadId: LEAD_ID,
+        stageId: z.number().int().positive().describe('Stage to move to.'),
+        send_email: z.boolean().optional().describe("Send the stage's email to the lead. Default false."),
+      },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
-    (args) => call('lead', () => philo.leads.moveStage(args.leadId, args.stageId)),
+    (args) =>
+      call(null, () => philo.leads.move(args.leadId, args.stageId, args.send_email === true ? { sendEmail: true } : {})),
+  )
+
+  server.registerTool(
+    'preview_stage_email',
+    {
+      title: "Preview a stage's email for a lead",
+      description:
+        'What moving this lead into the stage would offer to send it: recipient, subject and HTML ' +
+        'body, or null with the reason (no_template, no_email, not_configured). Sends nothing.',
+      inputSchema: { leadId: LEAD_ID, stageId: z.number().int().positive().describe('The stage.') },
+      annotations: { readOnlyHint: true },
+    },
+    (args) => call(null, () => philo.leads.stageEmail(args.leadId, args.stageId)),
   )
 
   server.registerTool(
@@ -1049,8 +1072,9 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'List email templates',
       description:
-        'Both templates with their Handlebars source. Philo sends on lead creation only: ' +
-        'new_lead_notify to the business, new_lead_ack to the lead who submitted.',
+        'The funnel\'s templates with their Handlebars source: new_lead_notify to the business and ' +
+        'new_lead_ack to the lead, both on arrival, then any stage_changed:<stage id> emails, which ' +
+        'go only when a person moving a lead into that stage chooses to send them.',
       inputSchema: { funnelId: SCOPE },
       annotations: { readOnlyHint: true },
     },
@@ -1077,7 +1101,9 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'by default; available variables are {{lead.name}}, {{lead.email}}, {{lead.phone}}, ' +
         '{{lead.source}}, {{lead.fields.*}}, {{business.name}}, {{funnel.name}} and {{lead_url}}. Source that ' +
         'does not compile is refused with the message Handlebars gave, and nothing is saved. ' +
-        'This changes what real leads are sent from the next one onwards — preview first.',
+        'This changes what real leads are sent from the next one onwards — preview first. ' +
+        'Saving a stage_changed:<stage id> template that does not exist yet creates it, and needs ' +
+        'both subject and body.',
       inputSchema: {
         funnelId: SCOPE,
         trigger: TRIGGER,
@@ -1092,6 +1118,22 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     },
     ({ trigger, funnelId, ...patch }) =>
       call('template', () => philo.emailTemplates.update(trigger, patch, funnelId)),
+  )
+
+  server.registerTool(
+    'delete_email_template',
+    {
+      title: "Delete a stage's email",
+      description:
+        'Removes a stage_changed:<stage id> template, so moving a lead into that stage offers no email. ' +
+        'The two arrival emails cannot be deleted; switch one off with update_email_template instead.',
+      inputSchema: { funnelId: SCOPE, trigger: TRIGGER },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    ({ trigger, funnelId }) => call(null, async () => {
+      await philo.emailTemplates.delete(trigger, funnelId)
+      return { deleted: trigger }
+    }),
   )
 
   server.registerTool(
@@ -1155,6 +1197,7 @@ export const ADMIN_TOOLS: ReadonlySet<string> = new Set([
   'list_email_templates',
   'get_email_template',
   'update_email_template',
+  'delete_email_template',
   'preview_email_template',
   'list_webhooks',
   'create_webhook',

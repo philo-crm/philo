@@ -1,3 +1,10 @@
+import {
+  planStageEmail,
+  previewStageEmail,
+  sendStageEmail,
+  type StageEmailDeps,
+  type StageEmailOutcome,
+} from '../email/stage.ts'
 import { Hono, type Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { actorOf, type AuthEnv } from '../auth/middleware.ts'
@@ -61,6 +68,8 @@ export interface LeadRoutesDeps {
   attachmentQuota: AttachmentQuota
   /** One slot per upload body being buffered. app.ts refuses early when it is full. */
   attachmentUploads: ConcurrencyGate
+  /** How a stage email a person confirmed goes out — ADR-0019. */
+  stageEmail: StageEmailDeps
 }
 
 /**
@@ -464,17 +473,40 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     if (id === undefined) return c.json({ error: 'invalid_request' }, 400)
     const body = await readJsonBody(c)
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
+    // ADR-0019: a stage email goes only when the mover asks, in this call.
+    const sendEmail = body['sendEmail']
+    if (sendEmail !== undefined && typeof sendEmail !== 'boolean') return c.json({ error: 'invalid_request' }, 400)
     const before = findLead(deps.db, id)
     const result = moveLeadStage(deps.db, id, body['stageId'], actorOf(c))
     if (!result.ok) return fail(c, result.error)
-    if (before !== undefined && before.stageId !== result.value.stageId) {
+    const moved = before !== undefined && before.stageId !== result.value.stageId
+    if (moved) {
       deps.changes.publishLead(deps.db, 'lead.stage_changed', id, actorOf(c), {
         id: before.stageId,
         name: before.stageName,
         funnelId: before.funnelId,
       })
     }
-    return c.json({ lead: result.value })
+    let stageEmail: StageEmailOutcome
+    if (sendEmail !== true) stageEmail = { status: 'not_sent', reason: 'not_requested' }
+    else if (!moved) stageEmail = { status: 'not_sent', reason: 'unchanged' }
+    else {
+      const planned = planStageEmail(deps.db, deps.stageEmail.appUrl, id, result.value.stageId)
+      if (planned.ok) {
+        stageEmail = { status: 'sending', to: planned.plan.to }
+        void sendStageEmail(deps.stageEmail, id, result.value.stageId, actorOf(c))
+      } else stageEmail = { status: 'not_sent', reason: planned.reason }
+    }
+    return c.json({ lead: result.value, stageEmail })
+  })
+
+  /** What moving into a stage would offer to send this lead, for the mover to read first. */
+  routes.get('/:id/stage-email/:stageId', (c) => {
+    const id = parseId(c.req.param('id'))
+    const stageId = parseId(c.req.param('stageId'))
+    if (id === undefined || stageId === undefined) return c.json({ error: 'invalid_request' }, 400)
+    if (findLead(deps.db, id) === undefined) return fail(c, 'not_found')
+    return c.json(previewStageEmail(deps.db, deps.stageEmail.appUrl, id, stageId))
   })
 
   routes.post('/:id/notes', async (c) => {
