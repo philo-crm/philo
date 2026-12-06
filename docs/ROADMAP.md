@@ -182,7 +182,7 @@ step.
 Slices are ordered so that each one is useful alone. D1 and D2 were decided on
 2026-12-06; SMS is still not scheduled.
 
-- [x] 5.0 New ADR for #82 ([ADR-0019](adr/0019-two-way-email.md)). It decides:
+- [x] 5.0 New ADR for #82 ([ADR-0019](adr/0019-two-way-email.md), #131). It decides:
   - message storage: bodies in their own table, pointed to by timeline
     events, as ADR-0014 suggests, with erasure cascading to that table and to
     the review queue
