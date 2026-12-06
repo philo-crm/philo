@@ -290,6 +290,33 @@ describe('sending to Meta', () => {
     })
   })
 
+  it('builds fbc from a captured fbclid when the site sent none (ADR-0018)', async () => {
+    const h = await harness()
+    await enabled(h)
+    const leadId = await submit(h, { email: 'clicked@example.com', fbclid: 'IwAR0abc-_x', utm_source: 'facebook' })
+    await settle(() => h.calls.length > 0)
+    const { lead } = (await (await h.api(`/leads/${leadId}`)).json()) as { lead: { createdAt: string; attribution: unknown } }
+    expect(lead.attribution).toEqual({ utmSource: 'facebook', fbclid: 'IwAR0abc-_x' })
+    const [event] = h.calls[0]!.body!['data'] as Array<{ user_data: Record<string, unknown> }>
+    expect(event!.user_data['fbc']).toBe(`fb.1.${new Date(lead.createdAt).getTime()}.IwAR0abc-_x`)
+    // Nothing else from attribution goes to the platform.
+    expect(h.calls[0]!.raw).not.toContain('facebook')
+  })
+
+  it('prefers the fbc the site sent, and builds none from a click id Meta would refuse', async () => {
+    const h = await harness()
+    await enabled(h)
+    await submit(h, { email: 'pixel@example.com', fbc: FBC, fbclid: 'other' })
+    await settle(() => h.calls.length > 0)
+    const [event] = h.calls[0]!.body!['data'] as Array<{ user_data: Record<string, unknown> }>
+    expect(event!.user_data['fbc']).toBe(FBC)
+
+    // `.` and `~` are kept in attribution but are not in Meta's fbc shape.
+    await submit(h, { email: 'dotted@example.com', fbclid: 'a.b~c' })
+    await pause()
+    expect(h.calls).toHaveLength(1)
+  })
+
   it('writes a 17-digit lead id as the exact integer', async () => {
     const h = await harness()
     await enabled(h)

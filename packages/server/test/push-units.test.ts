@@ -168,6 +168,7 @@ describe('buildLeadNotification', () => {
     details: {},
     fieldValues: {},
     fieldIssues: [],
+    attribution: {},
   checklist: {},
   checklistStatus: 'none',
     stageEnteredAt: '2026-08-05T00:00:00.000Z',

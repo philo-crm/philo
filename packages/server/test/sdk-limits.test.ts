@@ -16,6 +16,7 @@ import * as webhooks from '../src/webhooks/service.ts'
 import * as conversions from '../src/conversions/service.ts'
 import * as meta from '../src/conversions/meta.ts'
 import * as intake from '../src/intake/payload.ts'
+import * as attribution from '../src/intake/attribution.ts'
 import * as people from '../src/users/routes.ts'
 import * as sdk from '../../sdk/src/limits.ts'
 
@@ -38,6 +39,7 @@ describe('limits mirror the server', () => {
       LEAD_EVENT_TYPES: sdk.LEAD_EVENT_TYPES,
       LEAD_SORTS: sdk.LEAD_SORTS,
       MAX_FIELD_VALUES_BYTES: sdk.MAX_FIELD_VALUES_BYTES,
+      MAX_UTM_LENGTH: sdk.MAX_UTM_LENGTH,
       FIELD_TYPES: sdk.FIELD_TYPES,
       MAX_FIELDS: sdk.MAX_FIELDS,
       MAX_SELECT_OPTIONS: sdk.MAX_SELECT_OPTIONS,
@@ -94,6 +96,7 @@ describe('limits mirror the server', () => {
       LEAD_EVENT_TYPES: leads.LEAD_EVENT_TYPES,
       LEAD_SORTS: leads.LEAD_SORTS,
       MAX_FIELD_VALUES_BYTES: leads.MAX_FIELD_VALUES_BYTES,
+      MAX_UTM_LENGTH: attribution.MAX_UTM_LENGTH,
       FIELD_TYPES: fields.FIELD_TYPES,
       MAX_FIELDS: fields.MAX_FIELDS,
       MAX_SELECT_OPTIONS: fields.MAX_SELECT_OPTIONS,

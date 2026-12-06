@@ -89,6 +89,10 @@ function leadQueryString(query: LeadQuery): string {
   }
   if (query.fieldIssues !== undefined) params.set('fieldIssues', String(query.fieldIssues))
   if (query.checklist !== undefined) params.set('checklist', query.checklist)
+  for (const key of ['utmSource', 'utmMedium', 'utmCampaign'] as const) {
+    const value = query[key]?.trim() ?? ''
+    if (value !== '') params.set(key, value)
+  }
   for (const check of query.checks ?? []) params.set(`check.${check.key}`, check.result)
   if (query.sortField !== undefined) params.set('sort', `field:${query.sortField}`)
   else if (query.sort !== undefined) params.set('sort', query.sort)

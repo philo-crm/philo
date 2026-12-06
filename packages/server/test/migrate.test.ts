@@ -401,3 +401,47 @@ describe('screening checklists (ADR-0014)', () => {
     expect(() => db.$client.prepare("UPDATE leads SET checklist = 'nope'").run()).toThrow(/CHECK/)
   })
 })
+
+describe('lead attribution (ADR-0018)', () => {
+  const migration = journal.entries.find((entry) => entry.tag.endsWith('_lead_attribution'))!
+
+  it('adds the lead column in place, never rebuilding leads or touching search', () => {
+    const sql = readFileSync(join(MIGRATIONS_DIR, `${migration.tag}.sql`), 'utf8')
+    expect(sql).not.toMatch(/DROP TABLE `leads`|CREATE TABLE `leads`|RENAME|leads_fts/i)
+  })
+
+  it('backfills UTM tags and click ids from fields, under the intake caps', () => {
+    const dataDir = tempDir('philo-attribution-')
+    const sqlite = new Database(join(dataDir, DB_FILENAME))
+    sqlite.pragma('foreign_keys = ON')
+    migrate(drizzle(sqlite), { migrationsFolder: partialMigrationsDir(migration.idx) })
+    const pipelineId = sqlite.prepare("INSERT INTO pipelines (name, created_at) VALUES ('Default', 0)").run().lastInsertRowid
+    const stage = sqlite.prepare("INSERT INTO stages (pipeline_id, name, position) VALUES (?, 'New', 0)").run(pipelineId).lastInsertRowid
+    const insert = sqlite.prepare(
+      "INSERT INTO leads (email, current_stage_id, fields, details, is_spam, created_at, updated_at) VALUES (?, ?, ?, '{}', 0, 0, 0)",
+    )
+    insert.run('tagged@example.com', stage, JSON.stringify({
+      utm_source: '  Facebook ',
+      utm_campaign: 'x'.repeat(201),
+      utm_medium: ['cpc', 'email'],
+      utm_term: 'bad\u0007value',
+      utm_content: '',
+      fbclid: 'IwAR-abc_123',
+      gclid: 'not a click id',
+      li_fat_id: 'li.1~2',
+      answer: 'zebra',
+    }))
+    insert.run('plain@example.com', stage, JSON.stringify({ answer: 'zebra' }))
+    sqlite.close()
+
+    const db = openTracked(dataDir)
+    const rows = db.select({ email: leads.email, attribution: leads.attribution }).from(leads).all()
+    expect(rows.map((row) => ({ email: row.email, attribution: JSON.parse(row.attribution) as unknown }))).toEqual([
+      { email: 'tagged@example.com', attribution: { utmSource: 'Facebook', fbclid: 'IwAR-abc_123', liFatId: 'li.1~2' } },
+      { email: 'plain@example.com', attribution: {} },
+    ])
+    // Still searchable, and a malformed write is refused by the column's own CHECK.
+    expect(db.$client.prepare("SELECT rowid FROM leads_fts WHERE leads_fts MATCH 'zebra'").all()).toHaveLength(2)
+    expect(() => db.$client.prepare("UPDATE leads SET attribution = 'nope'").run()).toThrow(/CHECK/)
+  })
+})

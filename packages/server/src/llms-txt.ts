@@ -35,7 +35,9 @@ typed fields; their values are in \`fieldValues\`, filled from the intake
 answers a definition names, and \`fieldIssues\` lists the keys whose answer
 did not fit (the answer stays in \`fields\`). A funnel may define a screening
 checklist; each lead's results are in \`checklist\` by item key, and
-\`checklistStatus\` rolls them up. All of these may hold sensitive
+\`checklistStatus\` rolls them up. Where the lead came from (UTM tags, the
+referring site's host, the landing path, ad click ids) is in
+\`attribution\`, captured once at intake and never changed. All of these may hold sensitive
 personal data when the business needs it; the timeline records which keys
 changed, never their values.
 
@@ -187,7 +189,8 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   \`rule:<id>\`. A field, or a select option, that a rule names will not
   delete: a 409 \`field_in_use\` naming \`rules\`; nor will a checklist item
   one names (409 \`checklist_item_in_use\`).
-- GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&sort=&order=&limit=&offset=\`.
+- GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&utmSource=&utmMedium=&utmCampaign=&sort=&order=&limit=&offset=\`.
+  \`utmSource\`, \`utmMedium\` and \`utmCampaign\` match \`attribution\` exactly, ignoring case.
   Newest first, with a total. \`limit\` defaults to 50, maximum 200. \`spam\`
   defaults to false, so the quarantine is opt-in. \`inStageOver\` and
   \`noContactOver\` are whole hours (1 to 8760); a lead never contacted counts
