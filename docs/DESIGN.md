@@ -399,6 +399,11 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   "crm", lead_event_source: "Philo" }`, up to 1,000 per batch, at most 7 days
   old. Test sends a `PhiloTest` event when a test code is set, and otherwise
   checks the token can read the dataset.
+- **The PWA** puts it under Funnel settings, Ad tracking: connect with a
+  dataset ID and token, tick the stages to report and name their events, set
+  the intake keys for Meta's ids, and turn it on through a confirm that says
+  what will be shared. It shows the last outcome and the counts, and a Test
+  button. The token field never shows the saved value.
 - **Erasure** drops what is waiting for a deleted lead. What a platform already
   received stays there; none of these APIs can take an event back.
 

@@ -17,6 +17,9 @@ import {
   type ChangeEvent,
   type ChecklistItem,
   type ChecklistPatchEntry,
+  type ConversionConnection,
+  type ConversionConnectionInput,
+  type ConversionOutcome,
   type EmailSettings,
   type EmailSettingsPatch,
   type EmailTemplate,
@@ -70,6 +73,8 @@ export type {
   ChecklistPatchEntry,
   ChecklistResult,
   ChecklistStatus,
+  ConversionConnection,
+  ConversionOutcome,
   NewLead,
   NewWebhookResult,
   WebhookDelivery,
@@ -128,6 +133,8 @@ export const BOARD_COLUMN_SIZE = 25
 
 export {
   CHANGE_TYPES,
+  MAX_CONVERSION_INTAKE_KEY_LENGTH,
+  MAX_META_EVENT_NAME_LENGTH,
   MAX_RULE_HOURS,
   RULE_PREVIEW_LIMIT,
   CHECKLIST_RESULTS,
@@ -748,4 +755,48 @@ export function updateRule(funnelId: number, ruleId: number, patch: StageRulePat
 
 export function deleteRule(funnelId: number, ruleId: number): Promise<StageRule[]> {
   return philo.funnels.rules.delete(funnelId, ruleId)
+}
+
+const CONVERSION_MESSAGES: Record<string, string> = {
+  invalid_config: 'Check the dataset ID: digits only. A test event code is letters and digits.',
+  invalid_secret: 'Paste the access token exactly as Events Manager shows it.',
+  invalid_stage_events: 'Each stage needs an event name of up to 100 characters.',
+  invalid_click_id_keys: 'Form field names can be up to 100 characters.',
+  invalid_consent_key: 'The consent field name can be up to 100 characters.',
+  invalid_phone_country_code: 'The country code is digits only, such as 1 or 44.',
+  provider_exists: 'This funnel is already connected to Meta. Reload to see it.',
+  connection_not_found: 'That connection no longer exists. Reload and try again.',
+  incomplete: 'It needs an access token and at least one stage before it can be on.',
+}
+
+export function conversionErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const message = CONVERSION_MESSAGES[error.code]
+    if (message !== undefined) return message
+  }
+  return apiErrorMessage(error)
+}
+
+export function fetchConversionConnections(funnelId: number, signal?: AbortSignal): Promise<ConversionConnection[]> {
+  return philo.funnels.conversions.list(funnelId, signal)
+}
+
+export function createMetaConnection(funnelId: number, input: ConversionConnectionInput): Promise<ConversionConnection> {
+  return philo.funnels.conversions.create(funnelId, { ...input, provider: 'meta' })
+}
+
+export function updateConversionConnection(
+  funnelId: number,
+  connectionId: number,
+  patch: ConversionConnectionInput,
+): Promise<ConversionConnection> {
+  return philo.funnels.conversions.update(funnelId, connectionId, patch)
+}
+
+export function testConversionConnection(funnelId: number, connectionId: number): Promise<ConversionOutcome> {
+  return philo.funnels.conversions.test(funnelId, connectionId)
+}
+
+export function deleteConversionConnection(funnelId: number, connectionId: number): Promise<ConversionConnection[]> {
+  return philo.funnels.conversions.delete(funnelId, connectionId)
 }

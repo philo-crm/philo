@@ -10,6 +10,7 @@ import {
 } from './api.ts'
 import { EmailTemplates } from './EmailTemplates.tsx'
 import { FunnelChecklist } from './FunnelChecklist.tsx'
+import { FunnelConversions } from './FunnelConversions.tsx'
 import { FunnelFields } from './FunnelFields.tsx'
 import { FunnelRules } from './FunnelRules.tsx'
 import { funnelsChanged, selectFunnel, useFunnels, useSelectedFunnel } from './FunnelPicker.tsx'
@@ -29,6 +30,7 @@ export const FUNNEL_SECTIONS = {
   fields: 'Fields',
   checklist: 'Checklist',
   rules: 'Rules',
+  tracking: 'Ad tracking',
   emails: 'Email templates',
 } as const
 
@@ -106,6 +108,9 @@ export function FunnelSettings({ section = 'general', onSessionExpired }: Funnel
             <FunnelChecklist key={funnel.id} funnelId={funnel.id} onSessionExpired={onSessionExpired} />
           )}
           {section === 'rules' && <FunnelRules key={funnel.id} funnelId={funnel.id} onSessionExpired={onSessionExpired} />}
+          {section === 'tracking' && (
+            <FunnelConversions key={funnel.id} funnelId={funnel.id} onSessionExpired={onSessionExpired} />
+          )}
           {section === 'emails' && (
             <EmailTemplates key={funnel.id} funnelId={funnel.id} onSessionExpired={onSessionExpired} />
           )}
