@@ -17,6 +17,7 @@ import { createLeadPushHook, resetSubscriptionsForNewKeys } from './push/service
 import { startWebhookDelivery } from './webhooks/deliver.ts'
 import { startConversionDelivery } from './conversions/dispatch.ts'
 import { startRuleRunner } from './rules/service.ts'
+import { startDigestRunner } from './digest/service.ts'
 
 export { loadConfig, type Config } from './config.ts'
 export { VERSION } from './version.ts'
@@ -61,6 +62,8 @@ export function bootServer(config: Config): BootedServer {
   resetSubscriptionsForNewKeys(db, vapid)
 
   const pushDeps = { db, appUrl: config.appUrl, vapidKeys: vapid.keys, access }
+  // The daily follow-up digest, by email and push, best-effort — ADR-0017.
+  startDigestRunner({ db, appUrl: config.appUrl, createSender, access, push: pushDeps })
   const liveFeed = new LiveFeed()
   const changeFeed = new ChangeFeed()
   startWebhookDelivery(db, changeFeed)

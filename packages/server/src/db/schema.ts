@@ -359,6 +359,11 @@ export const users = sqliteTable('users', {
   roleConfirmedAt: timestamp('role_confirmed_at'),
   /** Set when an admin deactivates the account. Every credential it holds is refused. */
   disabledAt: timestamp('disabled_at'),
+  /**
+   * Whether the daily follow-up digest reaches this person — ADR-0017. On by
+   * default; each person turns it off for themselves, both channels at once.
+   */
+  followUpDigest: integer('follow_up_digest', { mode: 'boolean' }).notNull().default(true),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 })

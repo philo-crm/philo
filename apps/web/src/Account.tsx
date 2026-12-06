@@ -51,10 +51,57 @@ export function Account({ onAccountChanged, onSessionExpired }: AccountProps) {
         <>
           <p className="muted">{ROLE_TEXT[account.data.role]}</p>
           <ProfileForm initial={account.data} onSaved={saved} onSessionExpired={onSessionExpired} />
+          <DigestSwitch initial={account.data} onSaved={saved} onSessionExpired={onSessionExpired} />
           {!account.data.managedByIdp && <PasswordForm onSessionExpired={onSessionExpired} />}
         </>
       )}
     </section>
+  )
+}
+
+/**
+ * Your own switch for the daily follow-up digest — ADR-0017. Saved as soon as
+ * it is flipped; it turns off both the email and the push.
+ */
+function DigestSwitch({ initial, onSaved, onSessionExpired }: ProfileFormProps) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(undefined)
+  useSessionGuard(error, onSessionExpired)
+
+  async function handleChange(followUpDigest: boolean) {
+    setBusy(true)
+    setError(undefined)
+    try {
+      onSaved(await updateAccount({ followUpDigest }))
+    } catch (caught) {
+      setError(caught)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="panel settings-cards">
+      <SettingsCard
+        title="Daily follow-ups"
+        description="Once a day, when any lead's next step is due, Philo emails you the list and notifies your devices."
+      >
+        {error !== undefined && (
+          <p className="notice notice-error" role="alert">
+            {peopleErrorMessage(error)}
+          </p>
+        )}
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={initial.followUpDigest}
+            disabled={busy}
+            onChange={(event) => void handleChange(event.target.checked)}
+          />
+          <span>Send me the daily follow-up digest</span>
+        </label>
+      </SettingsCard>
+    </div>
   )
 }
 

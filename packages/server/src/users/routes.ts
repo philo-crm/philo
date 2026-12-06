@@ -174,7 +174,11 @@ export function createAccountRoutes(deps: UserRoutesDeps): Hono<AuthEnv> {
 
   const account = (c: Context<AuthEnv>) => {
     const user = currentUser(c)
-    const [row] = db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, user.id)).all()
+    const [row] = db
+      .select({ name: users.name, email: users.email, followUpDigest: users.followUpDigest })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .all()
     return {
       account: {
         id: user.id,
@@ -182,6 +186,8 @@ export function createAccountRoutes(deps: UserRoutesDeps): Hono<AuthEnv> {
         email: row?.email ?? user.email,
         role: principalRole(c),
         managedByIdp: guards === undefined,
+        // ADR-0017: the daily follow-up digest, each person's own choice.
+        followUpDigest: row?.followUpDigest ?? true,
       },
     }
   }
@@ -194,6 +200,10 @@ export function createAccountRoutes(deps: UserRoutesDeps): Hono<AuthEnv> {
     const userId = currentUser(c).id
     const name = parseName(body['name'])
     if (name === false) return c.json({ error: 'invalid_name' }, 400)
+    const followUpDigest = body['followUpDigest']
+    if (followUpDigest !== undefined && typeof followUpDigest !== 'boolean') {
+      return c.json({ error: 'invalid_follow_up_digest' }, 400)
+    }
     let email: string | undefined
     if (body['email'] !== undefined) {
       if (guards === undefined) return c.json({ error: 'managed_by_idp' }, 409)
@@ -208,7 +218,11 @@ export function createAccountRoutes(deps: UserRoutesDeps): Hono<AuthEnv> {
         const holder = tx.select({ id: users.id }).from(users).where(eq(users.email, email)).all()[0]
         if (holder !== undefined && holder.id !== userId) return false
       }
-      const set = { ...(name === undefined ? {} : { name }), ...(email === undefined ? {} : { email }) }
+      const set = {
+        ...(name === undefined ? {} : { name }),
+        ...(email === undefined ? {} : { email }),
+        ...(followUpDigest === undefined ? {} : { followUpDigest }),
+      }
       if (Object.keys(set).length > 0) tx.update(users).set(set).where(eq(users.id, userId)).run()
       return true
     })

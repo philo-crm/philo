@@ -22,7 +22,7 @@ import {
 } from '../email/templates.ts'
 import type { EmailSenderFactory } from '../email/transport.ts'
 import { readJsonBody } from '../json-body.ts'
-import { isTimezone, readTimezone, writeTimezone } from './zone.ts'
+import { isDigestHour, isTimezone, readSchedule, writeDigestHour, writeTimezone } from './zone.ts'
 
 export interface SettingsRoutesDeps {
   db: Db
@@ -134,19 +134,22 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps): Hono<AuthEnv> {
 
   /**
    * The business's clock — ADR-0017: the time zone that decides which next
-   * steps are due. Admin-only, like the rest of `/settings`.
+   * steps are due, and the local hour the daily digest goes out. Admin-only,
+   * like the rest of `/settings`.
    */
-  routes.get('/schedule', (c) => c.json({ settings: { timezone: readTimezone(deps.db) } }))
+  routes.get('/schedule', (c) => c.json({ settings: readSchedule(deps.db) }))
 
   routes.patch('/schedule', async (c) => {
     const body = await readJsonBody(c)
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
     const timezone = body['timezone']
-    if (timezone !== undefined) {
-      if (!isTimezone(timezone)) return c.json({ error: 'invalid_timezone' }, 400)
-      writeTimezone(deps.db, timezone)
-    }
-    return c.json({ settings: { timezone: readTimezone(deps.db) } })
+    const digestHour = body['digestHour']
+    // Both checked before either is written.
+    if (timezone !== undefined && !isTimezone(timezone)) return c.json({ error: 'invalid_timezone' }, 400)
+    if (digestHour !== undefined && !isDigestHour(digestHour)) return c.json({ error: 'invalid_digest_hour' }, 400)
+    if (timezone !== undefined) writeTimezone(deps.db, timezone)
+    if (digestHour !== undefined) writeDigestHour(deps.db, digestHour)
+    return c.json({ settings: readSchedule(deps.db) })
   })
 
   routes.get('/email/templates', (c) => {

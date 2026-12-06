@@ -241,13 +241,54 @@ export async function sendNewLeadPush(
           try {
             await send(subscription, payload)
           } catch (error: unknown) {
-            handleSendFailure(deps.db, leadId, subscription, error)
+            handleSendFailure(deps.db, `lead ${leadId}`, subscription, error)
           }
         }),
       ),
     )
   } catch (error: unknown) {
     console.error(`lead ${leadId}: new-lead push failed`, error)
+  }
+}
+
+/**
+ * A notification that is not about one lead — the daily follow-up digest,
+ * ADR-0017 — to the devices of the given accounts only, among those with
+ * access. Best-effort like every push: never throws, logs and skips a failing
+ * device, prunes a dead one.
+ */
+export async function sendPushToUsers(
+  deps: PushDeps,
+  userIds: ReadonlySet<number>,
+  notification: DeclarativeNotification['notification'],
+  label: string,
+): Promise<void> {
+  try {
+    if (userIds.size === 0) return
+    const policy = deps.access ?? ROLES_ON_ACCOUNTS
+    sweepLapsedSubscriptions(deps.db, policy)
+    const subscriptions = deliverableSubscriptions(deps.db, policy, new Date(), userIds)
+    if (subscriptions.length === 0) return
+    const send = deps.send ?? buildSender(deps)
+    if (send === undefined) return
+    const payload = JSON.stringify({
+      web_push: DECLARATIVE_WEB_PUSH_VERSION,
+      notification: { ...notification, title: clamp(notification.title), body: clamp(notification.body) },
+    } satisfies DeclarativeNotification)
+    const slots = sendSlots(MAX_CONCURRENT_PUSH_SENDS)
+    await Promise.all(
+      subscriptions.map((subscription) =>
+        slots(async () => {
+          try {
+            await send(subscription, payload)
+          } catch (error: unknown) {
+            handleSendFailure(deps.db, label, subscription, error)
+          }
+        }),
+      ),
+    )
+  } catch (error: unknown) {
+    console.error(`${label}: push failed`, error)
   }
 }
 
@@ -264,7 +305,7 @@ function buildSender(deps: PushDeps): SendPush | undefined {
   return realSend(deps.vapidKeys, subject)
 }
 
-function handleSendFailure(db: Db, leadId: number, subscription: StoredSubscription, error: unknown): void {
+function handleSendFailure(db: Db, label: string, subscription: StoredSubscription, error: unknown): void {
   if (isDead(error)) {
     // Pruned rather than retried: the browser threw the subscription away, and
     // the row would otherwise be attempted on every lead forever.
@@ -279,12 +320,12 @@ function handleSendFailure(db: Db, leadId: number, subscription: StoredSubscript
     // Worth naming: this is what a stored subscription answers after the VAPID
     // pair it was made with was replaced. Re-subscribing in Settings fixes it.
     console.error(
-      `lead ${leadId}: push refused the VAPID key for ${subscription.endpoint}. ` +
+      `${label}: push refused the VAPID key for ${subscription.endpoint}. ` +
         'Turn notifications off and on again in Settings to re-subscribe.',
     )
     return
   }
-  console.error(`lead ${leadId}: push failed for ${subscription.endpoint}`, error)
+  console.error(`${label}: push failed for ${subscription.endpoint}`, error)
 }
 
 /**

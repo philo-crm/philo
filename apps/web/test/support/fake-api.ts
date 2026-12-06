@@ -129,6 +129,10 @@ export interface FakeApi {
   links: string[]
   /** The instance's time zone — ADR-0017. */
   timezone: string
+  /** The local hour the daily digest goes out. */
+  digestHour: number
+  /** The signed-in user's own digest switch. */
+  followUpDigest: boolean
   /** Every request the app made, in order. */
   calls: {
     method: string
@@ -828,13 +832,20 @@ function handleEmailSettings(api: FakeApi, method: string, path: string, body: u
   const payload = (body ?? {}) as Record<string, unknown>
 
   if (path === '/api/v1/settings/schedule' && method === 'GET') {
-    return jsonResponse(200, { settings: { timezone: api.timezone } })
+    return jsonResponse(200, { settings: { timezone: api.timezone, digestHour: api.digestHour } })
   }
   if (path === '/api/v1/settings/schedule' && method === 'PATCH') {
     const timezone = payload['timezone']
-    if (typeof timezone !== 'string' || timezone === '') return jsonResponse(400, { error: 'invalid_timezone' })
-    api.timezone = timezone
-    return jsonResponse(200, { settings: { timezone } })
+    const digestHour = payload['digestHour']
+    if (timezone !== undefined && (typeof timezone !== 'string' || timezone === '')) {
+      return jsonResponse(400, { error: 'invalid_timezone' })
+    }
+    if (digestHour !== undefined && (!Number.isInteger(digestHour) || (digestHour as number) < 0 || (digestHour as number) > 23)) {
+      return jsonResponse(400, { error: 'invalid_digest_hour' })
+    }
+    if (typeof timezone === 'string') api.timezone = timezone
+    if (typeof digestHour === 'number') api.digestHour = digestHour
+    return jsonResponse(200, { settings: { timezone: api.timezone, digestHour: api.digestHour } })
   }
 
   if (path === '/api/v1/settings/email' && method === 'GET') {
@@ -1412,7 +1423,16 @@ function handlePeople(api: FakeApi, method: string, path: string, body: unknown)
 
   const account = (): { account: Account } => {
     const user = api.user!
-    return { account: { id: user.id, name: user.name, email: user.email, role: user.role, managedByIdp: !api.builtInIdp } }
+    return {
+      account: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        managedByIdp: !api.builtInIdp,
+        followUpDigest: api.followUpDigest,
+      },
+    }
   }
   if (path === '/api/v1/account' && method === 'GET') return jsonResponse(200, account())
   if (path === '/api/v1/account' && method === 'PATCH') {
@@ -1430,6 +1450,9 @@ function handlePeople(api: FakeApi, method: string, path: string, body: unknown)
         return jsonResponse(409, { error: 'email_taken' })
       }
     }
+    const digest = payload['followUpDigest']
+    if (digest !== undefined && typeof digest !== 'boolean') return jsonResponse(400, { error: 'invalid_follow_up_digest' })
+    if (typeof digest === 'boolean') api.followUpDigest = digest
     const name = rawName === undefined ? me.name : typeof rawName === 'string' && rawName.trim() !== '' ? rawName.trim() : null
     api.user = { ...me, name, email: email ?? me.email }
     const row = api.people.find((person) => person.id === me.id)
@@ -1737,6 +1760,8 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     password: TEST_PASSWORD,
     links: [],
     timezone: 'UTC',
+    digestHour: 8,
+    followUpDigest: true,
     calls: [],
     ...rest,
   }

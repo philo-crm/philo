@@ -27,7 +27,7 @@ import { Webhooks } from './Webhooks.tsx'
 /** The server's own settings, as opposed to a funnel's — each one a page of the area. */
 export const SETTINGS_SECTIONS = {
   email: 'Email & business',
-  schedule: 'Time zone',
+  schedule: 'Time zone & digest',
   funnels: 'Funnels',
   people: 'People',
   notifications: 'Notifications',

@@ -311,7 +311,7 @@ describe('the time zone setting', () => {
     const testApp = createTestApp()
     const admin = await setupAdmin(testApp)
     let res = await testApp.app.request('/api/v1/settings/schedule', { headers: { authorization: admin } })
-    expect(await res.json()).toEqual({ settings: { timezone: 'UTC' } })
+    expect(await res.json()).toEqual({ settings: { timezone: 'UTC', digestHour: 8 } })
 
     res = await testApp.app.request('/api/v1/settings/schedule', {
       method: 'PATCH',

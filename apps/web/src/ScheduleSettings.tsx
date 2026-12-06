@@ -48,6 +48,7 @@ function ScheduleForm({ initial, onSaved }: { initial: Schedule; onSaved: (setti
   const [timezone, setTimezone] = useState(
     initial.timezone === 'UTC' && suggested !== undefined ? suggested : initial.timezone,
   )
+  const [digestHour, setDigestHour] = useState(initial.digestHour)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(undefined)
   const [saved, setSaved] = useState(false)
@@ -58,7 +59,7 @@ function ScheduleForm({ initial, onSaved }: { initial: Schedule; onSaved: (setti
     setError(undefined)
     setSaved(false)
     try {
-      onSaved(await updateScheduleSettings({ timezone }))
+      onSaved(await updateScheduleSettings({ timezone, digestHour }))
       setSaved(true)
     } catch (caught) {
       setError(caught)
@@ -67,9 +68,12 @@ function ScheduleForm({ initial, onSaved }: { initial: Schedule; onSaved: (setti
     }
   }
 
-  const unsaved = timezone !== initial.timezone
+  const unsaved = timezone !== initial.timezone || digestHour !== initial.digestHour
   return (
-    <SettingsSection title="Time zone" description="The business's clock: it decides which follow-ups are due today.">
+    <SettingsSection
+      title="Time zone"
+      description="The business's clock: it decides which follow-ups are due today, and when the daily digest goes out."
+    >
       {error !== undefined && (
         <p className="notice notice-error" role="alert">
           {settingsErrorMessage(error)}
@@ -95,6 +99,21 @@ function ScheduleForm({ initial, onSaved }: { initial: Schedule; onSaved: (setti
               {zoneOptions(timezone).map((zone) => (
                 <option key={zone} value={zone}>
                   {zone.replaceAll('_', ' ')}
+                </option>
+              ))}
+            </select>
+          </label>
+        </SettingsCard>
+        <SettingsCard
+          title="Daily digest"
+          description="When the day's due follow-ups are emailed and pushed to everyone who has not turned the digest off. Nothing is sent on a day with nothing due."
+        >
+          <label className="field">
+            <span className="field-label">Send at</span>
+            <select value={String(digestHour)} onChange={(event) => setDigestHour(Number(event.target.value))}>
+              {Array.from({ length: 24 }, (_, hour) => (
+                <option key={hour} value={String(hour)}>
+                  {new Date(2000, 0, 1, hour).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                 </option>
               ))}
             </select>

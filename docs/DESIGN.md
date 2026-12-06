@@ -196,7 +196,9 @@ Full rationale for the generality decision:
   ([ADR-0010](adr/0010-change-feed-and-webhooks.md)).
 - **`users`** — `id`, `email`, `password_hash`, `name`, `external_subject`,
   `role` (`user` | `admin`; null is no access), `role_confirmed_at`,
-  `disabled_at` ([ADR-0012](adr/0012-several-users-with-roles.md)).
+  `disabled_at` ([ADR-0012](adr/0012-several-users-with-roles.md)),
+  `follow_up_digest` (default on: whether the daily follow-up digest reaches
+  them, [ADR-0017](adr/0017-next-step-date.md)).
 - **`account_links`** — one-time invite and password-reset links into the
   built-in IdP: `id`, `user_id`, `purpose` (`invite` | `reset`), `token_hash`,
   `expires_at`, `created_by`, `used_at`. Hashed, single-use; an invite lasts 7
@@ -339,6 +341,17 @@ Full rationale: [ADR-0004](adr/0004-push-best-effort-email-guaranteed.md).
   subscription never opens it.
 - **Trigger: new lead only.** No stage-transition push in MVP — the person
   moving the card is the person who'd be notified.
+- **The daily follow-up digest** ([ADR-0017](adr/0017-next-step-date.md)) is
+  the one other trigger. Once a day at `schedule.digest_hour` (default 8) in
+  the `schedule.timezone` zone, every user with access who has not turned it
+  off on their account gets the non-spam leads whose next step is due,
+  overdue first: one email each (up to 50 listed, fixed text, not a
+  template) and one push that opens `/follow-ups`. Nothing goes out on a day
+  with nothing due. An in-process minute sweep sends it; the local date it
+  last went out is stored in `settings` before sending, so a restart never
+  sends twice and a missed hour is made up the same day. Best-effort on both
+  channels: a failed digest is not resent, because the Follow-ups tab and its
+  overdue badge show the same list.
 
 ## Changes and webhooks
 

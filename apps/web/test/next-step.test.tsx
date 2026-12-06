@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { formatNextStep } from '../src/format.ts'
+import { Account } from '../src/Account.tsx'
 import { LeadDetail } from '../src/LeadDetail.tsx'
 import { LeadList } from '../src/LeadList.tsx'
 import { noteNextStep, EMPTY_NOTE_NEXT_STEP } from '../src/LeadNextStep.tsx'
@@ -164,5 +165,31 @@ describe('the time zone setting', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Saved.')).toBeDefined()
     expect(api.timezone).toBe('America/Chicago')
+  })
+})
+
+describe('the daily digest', () => {
+  it('an admin sets the hour it goes out', async () => {
+    const api = installFakeApi({ timezone: 'America/Chicago' })
+    render(<ScheduleSettings onSessionExpired={vi.fn()} />)
+    const hour = (await screen.findByLabelText('Send at')) as HTMLSelectElement
+    expect(hour.value).toBe('8')
+
+    fireEvent.change(hour, { target: { value: '7' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeDefined()
+    expect(api.digestHour).toBe(7)
+    expect(api.timezone).toBe('America/Chicago')
+  })
+
+  it('each person turns it off for themselves on their account', async () => {
+    const api = installFakeApi()
+    render(<Account onAccountChanged={vi.fn()} onSessionExpired={vi.fn()} />)
+    const toggle = (await screen.findByLabelText('Send me the daily follow-up digest')) as HTMLInputElement
+    expect(toggle.checked).toBe(true)
+
+    fireEvent.click(toggle)
+    await waitFor(() => expect(api.followUpDigest).toBe(false))
+    await waitFor(() => expect((screen.getByLabelText('Send me the daily follow-up digest') as HTMLInputElement).checked).toBe(false))
   })
 })

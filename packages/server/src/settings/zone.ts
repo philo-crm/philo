@@ -11,6 +11,12 @@ import { settings } from '../db/schema.ts'
 export const DEFAULT_TIMEZONE = 'UTC'
 
 const TIMEZONE_KEY = 'schedule.timezone'
+const DIGEST_HOUR_KEY = 'schedule.digest_hour'
+/** The local date the digest last went out — so a restart does not send it twice. */
+const DIGEST_SENT_KEY = 'schedule.digest_last_sent'
+
+/** When the daily follow-up digest goes out, as a local hour — ADR-0017. */
+export const DEFAULT_DIGEST_HOUR = 8
 
 /** True for a zone name this runtime's Intl knows (IANA names, plus `UTC`). */
 export function isTimezone(value: unknown): value is string {
@@ -28,15 +34,54 @@ export function isTimezone(value: unknown): value is string {
  * lead read.
  */
 export function readTimezone(db: Db): string {
-  const [row] = db.select({ value: settings.value }).from(settings).where(eq(settings.key, TIMEZONE_KEY)).limit(1).all()
-  return row !== undefined && isTimezone(row.value) ? row.value : DEFAULT_TIMEZONE
+  const value = readSetting(db, TIMEZONE_KEY)
+  return value !== undefined && isTimezone(value) ? value : DEFAULT_TIMEZONE
+}
+
+function readSetting(db: Db, key: string): string | undefined {
+  return db.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).limit(1).all()[0]?.value
+}
+
+function writeSetting(db: Db, key: string, value: string): void {
+  db.insert(settings)
+    .values({ key, value })
+    .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } })
+    .run()
 }
 
 export function writeTimezone(db: Db, timezone: string): void {
-  db.insert(settings)
-    .values({ key: TIMEZONE_KEY, value: timezone })
-    .onConflictDoUpdate({ target: settings.key, set: { value: timezone, updatedAt: new Date() } })
-    .run()
+  writeSetting(db, TIMEZONE_KEY, timezone)
+}
+
+export function isDigestHour(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 23
+}
+
+export function readDigestHour(db: Db): number {
+  const stored = Number(readSetting(db, DIGEST_HOUR_KEY))
+  return isDigestHour(stored) && readSetting(db, DIGEST_HOUR_KEY) !== undefined ? stored : DEFAULT_DIGEST_HOUR
+}
+
+export function writeDigestHour(db: Db, hour: number): void {
+  writeSetting(db, DIGEST_HOUR_KEY, String(hour))
+}
+
+export function readDigestLastSent(db: Db): string | undefined {
+  return readSetting(db, DIGEST_SENT_KEY)
+}
+
+export function writeDigestLastSent(db: Db, today: string): void {
+  writeSetting(db, DIGEST_SENT_KEY, today)
+}
+
+/** What `/settings/schedule` reads and writes. */
+export interface Schedule {
+  timezone: string
+  digestHour: number
+}
+
+export function readSchedule(db: Db): Schedule {
+  return { timezone: readTimezone(db), digestHour: readDigestHour(db) }
 }
 
 /** "Now" as the business's wall clock reads it. */

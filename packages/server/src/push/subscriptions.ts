@@ -183,8 +183,15 @@ export function deleteAllSubscriptions(db: Db): number {
  * access — ADR-0012. Single-tenant: everyone who works leads and turned push
  * on wants the lead.
  */
-export function deliverableSubscriptions(db: Db, policy: AccessPolicy, now = new Date()): StoredSubscription[] {
+export function deliverableSubscriptions(
+  db: Db,
+  policy: AccessPolicy,
+  now = new Date(),
+  /** Only these accounts' devices, still among those with access. */
+  only?: ReadonlySet<number>,
+): StoredSubscription[] {
   const allowed = accountIdsWithAccess(db, policy, now)
+  if (only !== undefined) for (const id of allowed) if (!only.has(id)) allowed.delete(id)
   return db
     .select({
       id: pushSubscriptions.id,

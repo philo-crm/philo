@@ -476,7 +476,7 @@ describe('your own account — /api/v1/account', () => {
     const { auth, userId } = await signedInPerson(testApp)
     const res = await testApp.app.request('/api/v1/account', as(auth))
     expect(await res.json()).toEqual({
-      account: { id: userId, name: 'Sam', email: 'sam@example.com', role: 'user', managedByIdp: false },
+      account: { id: userId, name: 'Sam', email: 'sam@example.com', role: 'user', managedByIdp: false, followUpDigest: true },
     })
     const renamed = await testApp.app.request('/api/v1/account', json('PATCH', { name: '  Samantha ' }, auth))
     expect(renamed.status).toBe(200)

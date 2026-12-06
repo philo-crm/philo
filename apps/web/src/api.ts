@@ -358,6 +358,7 @@ export function deleteLead(id: number): Promise<void> {
 
 const SETTINGS_MESSAGES: Record<string, string> = {
   invalid_timezone: 'Pick a time zone from the list.',
+  invalid_digest_hour: 'Pick an hour from the list.',
   invalid_smtp_host: 'Enter the SMTP host your provider gave you.',
   invalid_smtp_port: 'A port is a whole number between 1 and 65535.',
   invalid_smtp_secure: 'The server could not read that request.',

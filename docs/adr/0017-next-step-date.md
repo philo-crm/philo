@@ -166,7 +166,9 @@ with a count in the navigation.
   that was down at the hour sends it at the next sweep the same local day,
   and skips a day that has passed.
 - **Best-effort on both channels.** Email goes through the configured SMTP
-  with the existing retry; a failure is logged and the day is not resent.
+  in one attempt per recipient (the new-lead retry schedule is not reused:
+  a digest is replaced by tomorrow's); a failure is logged and the day is
+  not resent.
   Unlike the new-lead email, nothing is lost if a digest fails: the overdue
   badge and the filter show the same list whenever someone opens Philo.
 - The email is fixed text, not an editable template: it is a list for the
