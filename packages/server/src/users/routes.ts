@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono'
 import { normalizeEmail, validatePassword } from '../auth/credentials.ts'
 import { bearerToken, currentUser, principalRole, type AuthEnv } from '../auth/middleware.ts'
 import { hashPassword, verifyPassword } from '../auth/password.ts'
-import { delay } from '../auth/rate-limit.ts'
+import { waitOut } from '../auth/rate-limit.ts'
 import type { AuthGuards } from '../auth/routes.ts'
 import type { Role } from '../auth/session.ts'
 import type { Db } from '../db/index.ts'
@@ -154,7 +154,7 @@ async function currentPasswordMatches(
 ): Promise<boolean | 'busy'> {
   if (typeof given !== 'string' || given === '') return false
   const key = `account:${userId}`
-  await delay(guards.throttle.recordAttempt(key), c.req.raw.signal)
+  if (!(await waitOut(guards.throttle.recordAttempt(key), c.req.raw.signal))) return false
   const [row] = deps.db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).all()
   if (row === undefined) return false
   if (!guards.hashGate.tryAcquire()) return 'busy'

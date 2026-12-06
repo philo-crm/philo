@@ -152,12 +152,19 @@ export class ConcurrencyGate {
  * Without the signal an attacker could fire and forget: they release everything
  * while the server keeps a request context and a timer alive for the full delay,
  * once per guess.
+ *
+ * Resolves `false` when the caller hung up, and the caller must then stop before
+ * any work the delay was guarding. Hanging up ends the wait early, so carrying on
+ * would turn the delay into a free pass: guess, disconnect at once, and read the
+ * outcome from a later request.
  */
-export async function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return
-  try {
-    await sleep(ms, undefined, signal ? { signal } : undefined)
-  } catch {
-    // Aborted. The caller checks the signal; nothing here needs to distinguish.
+export async function waitOut(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (ms > 0) {
+    try {
+      await sleep(ms, undefined, { signal })
+    } catch {
+      return false
+    }
   }
+  return !signal.aborted
 }

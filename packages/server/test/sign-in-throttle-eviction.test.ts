@@ -46,16 +46,22 @@ vi.mock('../src/auth/rate-limit.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/auth/rate-limit.ts')>()
   return {
     ...actual,
-    delay: (ms: number) => {
+    waitOut: (ms: number, signal: AbortSignal) => {
       const capture = observed.capture
-      if (capture === null) return Promise.resolve()
+      if (capture === null) return Promise.resolve(!signal.aborted)
       capture.ms = ms
-      if (ms <= 0) return Promise.resolve()
+      if (ms <= 0) return Promise.resolve(!signal.aborted)
       capture.held = true
-      return new Promise<void>((resolve) => {
-        capture.release = () => {
+      return new Promise<boolean>((resolve) => {
+        const onAbort = () => {
           capture.held = false
-          resolve()
+          resolve(false)
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        capture.release = () => {
+          signal.removeEventListener('abort', onAbort)
+          capture.held = false
+          resolve(!signal.aborted)
         }
       })
     },

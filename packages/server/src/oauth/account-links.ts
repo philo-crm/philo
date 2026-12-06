@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { csrf } from 'hono/csrf'
 import { validatePassword } from '../auth/credentials.ts'
 import { hashPassword } from '../auth/password.ts'
-import { delay } from '../auth/rate-limit.ts'
+import { waitOut } from '../auth/rate-limit.ts'
 import type { AuthGuards } from '../auth/routes.ts'
 import { clientKey } from '../client-key.ts'
 import type { Db } from '../db/index.ts'
@@ -62,7 +62,7 @@ export function createAccountLinkRoutes(deps: AccountLinkDeps): Hono {
     // Tokens cannot be guessed; the throttle bounds what a stranger can make
     // this server hash.
     const key = `link:${clientKey(c, deps.trustProxy)}`
-    await delay(deps.guards.throttle.recordAttempt(key), c.req.raw.signal)
+    if (!(await waitOut(deps.guards.throttle.recordAttempt(key), c.req.raw.signal))) return c.html(renderLinkGone(), 400)
 
     const link = usable(token)
     if (link === undefined) return c.html(renderLinkGone(), 410)
