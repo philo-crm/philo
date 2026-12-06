@@ -78,6 +78,9 @@ const MESSAGE_STATUS: Record<MessageError, ContentfulStatusCode> = {
   spam: 422,
   // The request was fine; the instance is not set up to send.
   not_configured: 409,
+  message_not_found: 404,
+  not_a_draft: 409,
+  approval_needs_person: 403,
 }
 
 /**
@@ -514,9 +517,12 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     else {
       const planned = planStageEmail(deps.db, deps.appUrl, id, result.value.stageId)
       if (planned.ok) {
-        stageEmail = { status: 'sending', to: planned.plan.to }
         const queued = queueStageEmail(deps.db, id, planned.plan, actorOf(c))
-        void sendMessage(deps.messages, queued.id)
+        if (queued.status === 'draft') stageEmail = { status: 'draft', to: planned.plan.to }
+        else {
+          stageEmail = { status: 'sending', to: planned.plan.to }
+          void sendMessage(deps.messages, queued.id)
+        }
       } else stageEmail = { status: 'not_sent', reason: planned.reason }
     }
     return c.json({ lead: result.value, stageEmail })
@@ -537,9 +543,14 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
     if (id === undefined) return c.json({ error: 'invalid_request' }, 400)
     const body = await readJsonBody(c)
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
-    const result = composeMessage(deps.db, id, { subject: body['subject'], body: body['body'] }, actorOf(c))
+    const result = composeMessage(
+      deps.db,
+      id,
+      { subject: body['subject'], body: body['body'], draft: body['draft'] },
+      actorOf(c),
+    )
     if (!result.ok) return c.json({ error: result.error }, MESSAGE_STATUS[result.error])
-    void sendMessage(deps.messages, result.value.id)
+    if (result.value.status === 'queued') void sendMessage(deps.messages, result.value.id)
     return c.json({ message: result.value }, 201)
   })
 

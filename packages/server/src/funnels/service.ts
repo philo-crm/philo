@@ -17,6 +17,7 @@ export type FunnelError =
   | 'invalid_from_name'
   | 'invalid_reply_to'
   | 'invalid_notify_recipients'
+  | 'invalid_approval'
   | 'too_many_funnels'
   | 'funnel_not_empty'
   | 'last_funnel'
@@ -39,11 +40,16 @@ export interface FunnelRecord {
   fromName: string
   replyTo: string
   notifyRecipients: string[]
+  /** Approve before send — ADR-0019. */
+  approval: FunnelApproval
   /** Every lead in the funnel, spam included — so 0 means the same as deletable. */
   leadCount: number
   forms: FunnelFormRecord[]
   createdAt: string
 }
+
+export const FUNNEL_APPROVALS = ['off', 'agents', 'everyone'] as const
+export type FunnelApproval = (typeof FUNNEL_APPROVALS)[number]
 
 /** What the send path needs from a lead's funnel. */
 export interface FunnelEmailSettings {
@@ -52,6 +58,7 @@ export interface FunnelEmailSettings {
   fromName: string
   replyTo: string
   notifyRecipients: string[]
+  approval: FunnelApproval
 }
 
 export function defaultFunnelId(db: Db): number | undefined {
@@ -96,6 +103,7 @@ const FUNNEL_COLUMNS = {
   fromName: pipelines.fromName,
   replyTo: pipelines.replyTo,
   notifyRecipients: pipelines.notifyRecipients,
+  approval: pipelines.approval,
   createdAt: pipelines.createdAt,
 } as const
 
@@ -108,6 +116,7 @@ export function readFunnelEmailSettings(db: Db, id: number): FunnelEmailSettings
     fromName: row.fromName,
     replyTo: row.replyTo,
     notifyRecipients: parseRecipients(row.notifyRecipients),
+    approval: row.approval,
   }
 }
 
@@ -153,6 +162,7 @@ export function listFunnels(db: Db): FunnelRecord[] {
     fromName: row.fromName,
     replyTo: row.replyTo,
     notifyRecipients: parseRecipients(row.notifyRecipients),
+    approval: row.approval,
     leadCount: counts.get(row.id) ?? 0,
     forms: forms
       .filter((form) => (form.pipelineId ?? defaultId) === row.id)
@@ -249,6 +259,13 @@ export function updateFunnel(
     const addresses = recipients(patch['notifyRecipients'])
     if (addresses === undefined) return err('invalid_notify_recipients')
     set.notifyRecipients = JSON.stringify(addresses)
+  }
+  if ('approval' in patch) {
+    const approval = patch['approval']
+    if (typeof approval !== 'string' || !(FUNNEL_APPROVALS as readonly string[]).includes(approval)) {
+      return err('invalid_approval')
+    }
+    set.approval = approval as FunnelApproval
   }
 
   if (resolveFunnelId(db, id) === undefined) return err('not_found')

@@ -236,6 +236,7 @@ function FunnelEditor({ funnel, deletable, lastFunnel, onChanged }: FunnelEditor
   const [fromName, setFromName] = useState(funnel.fromName)
   const [replyTo, setReplyTo] = useState(funnel.replyTo)
   const [recipients, setRecipients] = useState(funnel.notifyRecipients.join('\n'))
+  const [approval, setApproval] = useState(funnel.approval)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(undefined)
   const [status, setStatus] = useState<string | undefined>(undefined)
@@ -259,7 +260,14 @@ function FunnelEditor({ funnel, deletable, lastFunnel, onChanged }: FunnelEditor
   function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void run(
-      () => updateFunnel(funnel.id, { name, fromName, replyTo, notifyRecipients: parseRecipients(recipients) }),
+      () =>
+        updateFunnel(funnel.id, {
+          name,
+          fromName,
+          replyTo,
+          notifyRecipients: parseRecipients(recipients),
+          ...(approval === funnel.approval ? {} : { approval }),
+        }),
       'Funnel saved.',
     )
   }
@@ -320,6 +328,19 @@ function FunnelEditor({ funnel, deletable, lastFunnel, onChanged }: FunnelEditor
               placeholder="Same as the server"
               onChange={(event) => setReplyTo(event.target.value)}
             />
+          </label>
+        </SettingsCard>
+        <SettingsCard
+          title="Approve before sending"
+          description="Hold email to this funnel's leads until a person approves it. Drafts wait on the lead and under Email in the top bar; approving sends it. Agents can draft but never approve."
+        >
+          <label className="field">
+            <span className="field-label">Hold email for approval</span>
+            <select value={approval} onChange={(event) => setApproval(event.target.value as typeof approval)}>
+              <option value="off">Never: send right away</option>
+              <option value="agents">From agents (API keys and connectors)</option>
+              <option value="everyone">From everyone</option>
+            </select>
           </label>
         </SettingsCard>
         <SettingsCard title="Who is notified" description="One address per line. Leave empty to notify every admin.">

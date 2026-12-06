@@ -42,6 +42,11 @@ export const pipelines = sqliteTable('pipelines', {
   replyTo: text('reply_to').notNull().default(''),
   /** JSON array of addresses for the new-lead notification. Empty: everyone who can sign in. */
   notifyRecipients: text('notify_recipients').notNull().default('[]'),
+  /**
+   * Approve before send — ADR-0019: `off`, `agents` (mail an API key or
+   * connector writes waits for a person) or `everyone` (all mail waits).
+   */
+  approval: text('approval', { enum: ['off', 'agents', 'everyone'] }).notNull().default('off'),
   createdAt: createdAt(),
 })
 
@@ -291,6 +296,7 @@ export const leadEvents = sqliteTable(
         'message_sent',
         'message_failed',
         'message_received',
+        'message_drafted',
       ],
     }).notNull(),
     payload: text('payload').notNull().default('{}'),
@@ -320,7 +326,7 @@ export const leadMessages = sqliteTable(
     leadId: integer('lead_id').references(() => leads.id, { onDelete: 'cascade' }),
     direction: text('direction', { enum: ['out', 'in'] }).notNull(),
     /** `received` is inbound filed on a lead; `unmatched` waits in the review queue with no lead. */
-    status: text('status', { enum: ['queued', 'sent', 'failed', 'received', 'unmatched'] }).notNull(),
+    status: text('status', { enum: ['draft', 'queued', 'sent', 'failed', 'received', 'unmatched'] }).notNull(),
     kind: text('kind', { enum: ['composed', 'stage_email', 'reply'] }).notNull(),
     fromAddr: text('from_addr').notNull(),
     toAddr: text('to_addr').notNull(),
@@ -344,6 +350,9 @@ export const leadMessages = sqliteTable(
     nextAttemptAt: timestamp('next_attempt_at'),
     lastError: text('last_error'),
     actor: text('actor').notNull(),
+    /** Approve before send — ADR-0019: the person whose approval sent a draft, and when. */
+    approvedBy: text('approved_by'),
+    approvedAt: timestamp('approved_at'),
     createdAt: createdAt(),
     sentAt: timestamp('sent_at'),
   },

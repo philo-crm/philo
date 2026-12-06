@@ -282,7 +282,7 @@ export function AppShell({
             Spam
           </Link>
           <Link to={UNFILED_PATH} aria-current={tab === UNFILED_PATH ? 'page' : undefined}>
-            Unfiled
+            Email
           </Link>
         </nav>
         <div className="topbar-actions">

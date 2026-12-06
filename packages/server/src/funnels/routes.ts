@@ -36,6 +36,7 @@ const FUNNEL_STATUS: Record<FunnelError, ContentfulStatusCode> = {
   invalid_name: 400,
   invalid_from_name: 400,
   invalid_reply_to: 400,
+  invalid_approval: 400,
   invalid_notify_recipients: 400,
   // The request was well-formed and the instance's state is what refused it.
   too_many_funnels: 409,
@@ -94,6 +95,11 @@ export function createFunnelRoutes(deps: FunnelRoutesDeps): Hono<AuthEnv> {
     if (id === null || id === undefined) return c.json({ error: 'invalid_request' }, 400)
     const body = await readJsonBody(c)
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
+    // Approval narrows what agents may send — ADR-0019 — so only a person, on
+    // the PWA's own credential, changes it; an agent could otherwise lift it.
+    if ('approval' in body && !actorOf(c).startsWith('user:')) {
+      return c.json({ error: 'approval_needs_person' }, 403)
+    }
     const result = updateFunnel(deps.db, id, body)
     if (result.ok) deps.changes.publish('funnel.changed', id, actorOf(c))
     return one(c, result)

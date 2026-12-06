@@ -359,6 +359,20 @@ export function discardMessage(id: number): Promise<void> {
   return philo.messages.discard(id)
 }
 
+/** Drafts waiting for a person's approval, across funnels — ADR-0019. */
+export function fetchDrafts(signal?: AbortSignal): Promise<LeadMessagePage> {
+  return philo.messages.drafts(signal)
+}
+
+export function updateDraft(id: number, patch: { subject: string; body?: string }): Promise<LeadMessage> {
+  return philo.messages.updateDraft(id, patch)
+}
+
+/** Approving sends it. */
+export function approveDraft(id: number): Promise<LeadMessage> {
+  return philo.messages.approve(id)
+}
+
 /** A move that sends the stage's email too — ADR-0019. Only after the mover said yes. */
 export function moveLeadAndEmail(id: number, stageId: number, emailHash: string): Promise<StageMove> {
   return philo.leads.move(id, stageId, { sendEmail: true, emailHash })

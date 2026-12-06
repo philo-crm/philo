@@ -595,8 +595,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Sends the lead a plain-text email from the business, with the funnel\'s sender name and reply-to, ' +
         'and records it on the lead\'s thread and timeline. It counts as contact. An email cannot be taken ' +
-        'back: send only what your user asked you to send. The answer is the message as queued; ' +
-        'get_lead_thread shows whether it went.',
+        'back: send only what your user asked you to send. Where the funnel holds agents\' email for ' +
+        'approval, it is saved as a draft instead (status "draft") and goes only when a person approves it ' +
+        'in Philo; say so to your user. Otherwise the answer is the message as queued; get_lead_thread ' +
+        'shows whether it went.',
       inputSchema: {
         leadId: LEAD_ID,
         subject: z.string().min(1).max(MAX_MESSAGE_SUBJECT_LENGTH),
@@ -605,6 +607,54 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     ({ leadId, ...message }) => call('message', () => philo.leads.sendMessage(leadId, message)),
+  )
+
+  server.registerTool(
+    'draft_message',
+    {
+      title: 'Draft an email to a lead',
+      description:
+        'Saves a plain-text email to the lead as a draft, never sent by this tool. A person reads it in ' +
+        'Philo and approves it, which sends it; there is no tool to approve. Use it when your user wants to ' +
+        'check the wording first.',
+      inputSchema: {
+        leadId: LEAD_ID,
+        subject: z.string().min(1).max(MAX_MESSAGE_SUBJECT_LENGTH),
+        body: z.string().min(1).max(MAX_MESSAGE_BODY_LENGTH).describe('Plain text; line breaks are kept.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    ({ leadId, ...message }) => call('message', () => philo.leads.sendMessage(leadId, { ...message, draft: true })),
+  )
+
+  server.registerTool(
+    'update_draft',
+    {
+      title: 'Edit a draft email',
+      description: 'Changes the subject or body of a draft waiting for approval. A sent email cannot be edited.',
+      inputSchema: {
+        messageId: z.number().int().positive(),
+        subject: z.string().min(1).max(MAX_MESSAGE_SUBJECT_LENGTH).optional(),
+        body: z.string().min(1).max(MAX_MESSAGE_BODY_LENGTH).optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    ({ messageId, ...patch }) => call('message', () => philo.messages.updateDraft(messageId, patch)),
+  )
+
+  server.registerTool(
+    'discard_draft',
+    {
+      title: 'Discard a draft email',
+      description: 'Deletes a draft waiting for approval, for good. Nothing is sent.',
+      inputSchema: { messageId: z.number().int().positive() },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    ({ messageId }) =>
+      call(null, async () => {
+        await philo.messages.discard(messageId)
+        return { discarded: messageId }
+      }),
   )
 
   server.registerTool(

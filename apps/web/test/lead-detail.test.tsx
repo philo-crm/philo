@@ -241,6 +241,8 @@ describe('LeadDetail', () => {
           auto: false,
           flags: ['unverified'],
           actor: 'system',
+          approvedBy: null,
+          approvedAt: null,
           createdAt: '2026-12-06T10:00:00.000Z',
           sentAt: '2026-12-06T10:00:00.000Z',
         },
@@ -251,6 +253,23 @@ describe('LeadDetail', () => {
     expect(screen.getByText(/Reply from lead5@example\.com/)).toBeDefined()
     expect(screen.getByText('Tuesday works.')).toBeDefined()
     expect(screen.getByText(/failed DMARC/)).toBeDefined()
+  })
+
+  it('holds an email for approval where the funnel asks, and approving sends it (ADR-0019)', async () => {
+    const api = installFakeApi({ leads: [applicant()] })
+    api.funnels[0]!.approval = 'everyone'
+    renderDetail()
+    const form = await screen.findByRole('form', { name: 'Write an email' })
+    fireEvent.change(within(form).getByLabelText('Subject'), { target: { value: 'Your interview' } })
+    fireEvent.change(within(form).getByLabelText('Message'), { target: { value: 'Tuesday at 10?' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Send email' }))
+
+    expect(await screen.findByText(/Saved as a draft/)).toBeDefined()
+    const draft = await screen.findByRole('form', { name: 'Draft “Your interview”' })
+    fireEvent.change(within(draft).getByLabelText('Message'), { target: { value: 'Tuesday at 11?' } })
+    fireEvent.click(within(draft).getByRole('button', { name: 'Approve and send' }))
+
+    await waitFor(() => expect(api.messages[0]).toMatchObject({ status: 'sent', bodyText: 'Tuesday at 11?' }))
   })
 
   it('promotes a quarantined lead and drops the spam banner', async () => {

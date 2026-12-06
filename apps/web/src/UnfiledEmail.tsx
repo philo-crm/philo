@@ -3,10 +3,12 @@ import {
   apiErrorMessage,
   assignMessage,
   discardMessage,
+  fetchDrafts,
   fetchUnmatchedMessages,
   type UnmatchedMessage,
 } from './api.ts'
 import { formatDateTime } from './format.ts'
+import { DraftControls } from './LeadMessages.tsx'
 import { Link } from './router.tsx'
 import { useResource, useSessionGuard } from './useResource.ts'
 
@@ -17,20 +19,40 @@ interface UnfiledEmailProps {
 }
 
 /**
- * The review queue — ADR-0019: email that reached the reply domain's inbox@
- * address without naming a lead. Anyone files it on a lead or discards it.
+ * Email waiting on a person — ADR-0019: drafts held for approval, and the
+ * review queue of email that reached the reply domain's inbox@ address
+ * without naming a lead. Anyone files queued email on a lead or discards it;
  * Philo suggests leads with the sender's address but never files on a guess.
  */
 export function UnfiledEmail({ onSessionExpired }: UnfiledEmailProps) {
   const queue = useResource(fetchUnmatchedMessages)
+  const drafts = useResource(fetchDrafts)
   const [error, setError] = useState<unknown>(undefined)
-  useSessionGuard(queue.error ?? error, onSessionExpired)
+  useSessionGuard(queue.error ?? drafts.error ?? error, onSessionExpired)
 
   const messages = queue.data?.messages ?? []
+  const waiting = drafts.data?.messages ?? []
 
   return (
     <section className="screen">
-      <h1>Unfiled email</h1>
+      <h1>Email</h1>
+      {waiting.length > 0 && (
+        <>
+          <h2>Waiting for approval</h2>
+          <ol className="message-list">
+            {waiting.map((draft) => (
+              <li key={draft.id} className="message message-draft">
+                <p className="muted">
+                  For <Link to={`/leads/${draft.leadId}`}>lead #{draft.leadId}</Link> ·{' '}
+                  {formatDateTime(draft.createdAt)}
+                </p>
+                <DraftControls message={draft} onChanged={drafts.refresh} />
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+      <h2>Unfiled</h2>
       <p className="muted">
         Email sent to the inbox address on your reply domain that is not a reply to anything Philo sent. File each one
         on its lead, or discard it. Anything left here is deleted after 30 days.

@@ -201,6 +201,9 @@ export function describeEvent(event: LeadEventRecord): EventSummary {
   if (event.type === 'message_sent') {
     return { label: payload['kind'] === 'stage_email' ? 'Stage email sent' : 'Email sent', detail: undefined, body: undefined }
   }
+  if (event.type === 'message_drafted') {
+    return { label: payload['kind'] === 'stage_email' ? 'Stage email drafted' : 'Email drafted', detail: 'Waiting for approval', body: undefined }
+  }
   if (event.type === 'message_received') {
     return { label: 'Reply received', detail: payload['assigned'] === true ? 'Filed from the review queue' : undefined, body: undefined }
   }

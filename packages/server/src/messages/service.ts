@@ -12,7 +12,7 @@ import {
   type EmailSettings,
 } from '../email/settings.ts'
 import { smtpSender, type EmailSenderFactory } from '../email/transport.ts'
-import { readFunnelEmailSettings } from '../funnels/service.ts'
+import { readFunnelEmailSettings, type FunnelApproval } from '../funnels/service.ts'
 import { findLead } from '../leads/service.ts'
 import { err, ok, type Result } from '../result.ts'
 
@@ -37,7 +37,7 @@ export const MAX_MESSAGE_PAGE = 100
 export const MESSAGE_SWEEP_MS = 60_000
 
 export type MessageKind = 'composed' | 'stage_email' | 'reply'
-export type MessageStatus = 'queued' | 'sent' | 'failed' | 'received' | 'unmatched'
+export type MessageStatus = 'draft' | 'queued' | 'sent' | 'failed' | 'received' | 'unmatched'
 
 export interface MessageRecord {
   id: number
@@ -60,6 +60,9 @@ export interface MessageRecord {
   /** Labels such as `unverified` (failed DMARC) — ADR-0020. */
   flags: string[]
   actor: string
+  /** The person whose approval sent a draft, and when — ADR-0019. */
+  approvedBy: string | null
+  approvedAt: string | null
   createdAt: string
   sentAt: string | null
 }
@@ -78,6 +81,9 @@ export type MessageError =
   | 'no_email'
   | 'not_configured'
   | 'spam'
+  | 'message_not_found'
+  | 'not_a_draft'
+  | 'approval_needs_person'
 
 export interface MessageDeps {
   db: Db
@@ -113,6 +119,8 @@ export function toRecord(row: Row): MessageRecord {
     auto: row.auto,
     flags: parseFlags(row.flags),
     actor: row.actor,
+    approvedBy: row.approvedBy,
+    approvedAt: row.approvedAt === null ? null : row.approvedAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     sentAt: row.sentAt === null ? null : row.sentAt.toISOString(),
   }
@@ -217,29 +225,66 @@ interface QueueInput {
   bodyText: string
   bodyHtml: string | null
   actor: string
+  /** Saved for a person to approve instead of queued — ADR-0019. */
+  draft?: boolean | undefined
 }
 
-/** Stores the message as queued, due now. The caller hands its id to `sendMessage`. */
+/**
+ * Whether mail this actor writes must wait for a person — ADR-0019. An agent
+ * is an API key or a connector (`api_key:`, `oauth:`); a person is the PWA's
+ * own credential (`user:`).
+ */
+export function needsApproval(approval: FunnelApproval, actor: string): boolean {
+  if (approval === 'everyone') return true
+  if (approval === 'agents') return !actor.startsWith('user:')
+  return false
+}
+
+/** The lead's funnel's approval setting; `off` when the lead or funnel is gone. */
+export function approvalForLead(db: Db, leadId: number): FunnelApproval {
+  const lead = findLead(db, leadId)
+  if (lead === undefined) return 'off'
+  return readFunnelEmailSettings(db, lead.funnelId)?.approval ?? 'off'
+}
+
+/**
+ * Stores the message as queued and due now — the caller hands its id to
+ * `sendMessage` — or, for a draft, saved with `message_drafted` on the
+ * timeline until a person approves it.
+ */
 export function queueMessage(db: Db, input: QueueInput): MessageRecord {
-  const [row] = db
-    .insert(leadMessages)
-    .values({
-      leadId: input.leadId,
-      direction: 'out',
-      status: 'queued',
-      kind: input.kind,
-      fromAddr: input.from,
-      toAddr: input.to,
-      subject: input.subject,
-      bodyText: input.bodyText,
-      bodyHtml: input.bodyHtml,
-      messageId: newMessageId(input.from),
-      nextAttemptAt: new Date(),
-      actor: input.actor,
-    })
-    .returning()
-    .all()
-  return toRecord(row!)
+  const draft = input.draft === true
+  return db.transaction((tx) => {
+    const [row] = tx
+      .insert(leadMessages)
+      .values({
+        leadId: input.leadId,
+        direction: 'out',
+        status: draft ? 'draft' : 'queued',
+        kind: input.kind,
+        fromAddr: input.from,
+        toAddr: input.to,
+        subject: input.subject,
+        bodyText: input.bodyText,
+        bodyHtml: input.bodyHtml,
+        messageId: newMessageId(input.from),
+        nextAttemptAt: draft ? null : new Date(),
+        actor: input.actor,
+      })
+      .returning()
+      .all()
+    if (draft) {
+      tx.insert(leadEvents)
+        .values({
+          leadId: input.leadId,
+          type: 'message_drafted',
+          payload: JSON.stringify({ messageId: row!.id, direction: 'out', kind: input.kind }),
+          actor: input.actor,
+        })
+        .run()
+    }
+    return toRecord(row!)
+  })
 }
 
 /**
@@ -247,14 +292,7 @@ export function queueMessage(db: Db, input: QueueInput): MessageRecord {
  * Refused before anything is stored when it could not go: no address, no
  * SMTP, or a lead quarantined as spam.
  */
-export function composeMessage(
-  db: Db,
-  leadId: number,
-  input: { subject?: unknown; body?: unknown },
-  actor: string,
-): Result<MessageRecord, MessageError> {
-  const lead = findLead(db, leadId)
-  if (lead === undefined) return err('not_found')
+function cleanContent(input: { subject?: unknown; body?: unknown }): Result<{ subject: string; body: string }, MessageError> {
   if (typeof input.subject !== 'string') return err('invalid_subject')
   // One header line: collapsed, as a rendered subject is, so nothing is smuggled in.
   const subject = input.subject.replace(/\s+/g, ' ').trim()
@@ -262,12 +300,31 @@ export function composeMessage(
   if (typeof input.body !== 'string') return err('invalid_body')
   const body = input.body.replace(/\r\n?/g, '\n').trimEnd()
   if (body.trim() === '' || body.length > MAX_MESSAGE_BODY_LENGTH) return err('invalid_body')
+  return ok({ subject, body })
+}
+
+/**
+ * A person or agent writing to a lead. Saved as a draft when asked (`draft`)
+ * or when the lead's funnel holds this actor's mail for approval.
+ */
+export function composeMessage(
+  db: Db,
+  leadId: number,
+  input: { subject?: unknown; body?: unknown; draft?: unknown },
+  actor: string,
+): Result<MessageRecord, MessageError> {
+  const lead = findLead(db, leadId)
+  if (lead === undefined) return err('not_found')
+  const content = cleanContent(input)
+  if (!content.ok) return content
+  const { subject, body } = content.value
   if (lead.isSpam) return err('spam')
   const to = lead.email === null ? undefined : normalizeEmailAddress(lead.email)
   if (to === undefined) return err('no_email')
   const config = funnelMailConfig(db, lead.funnelId)
   if (!isEmailConfigured(config)) return err('not_configured')
 
+  const approval = readFunnelEmailSettings(db, lead.funnelId)?.approval ?? 'off'
   return ok(
     queueMessage(db, {
       leadId,
@@ -278,8 +335,91 @@ export function composeMessage(
       bodyText: body,
       bodyHtml: null,
       actor,
+      draft: input.draft === true || needsApproval(approval, actor),
     }),
   )
+}
+
+function findDraft(db: Db, id: number): Row | undefined {
+  return db
+    .select()
+    .from(leadMessages)
+    .where(and(eq(leadMessages.id, id), eq(leadMessages.status, 'draft')))
+    .limit(1)
+    .all()[0]
+}
+
+/** Any user edits a draft — ADR-0019. A new body is plain text, a stage email's included. */
+export function updateDraft(
+  db: Db,
+  id: number,
+  input: { subject?: unknown; body?: unknown },
+): Result<MessageRecord, MessageError> {
+  const row = findDraft(db, id)
+  if (row === undefined) return err('message_not_found')
+  const content = cleanContent({ subject: input.subject ?? row.subject, body: input.body ?? row.bodyText })
+  if (!content.ok) return content
+  const [updated] = db
+    .update(leadMessages)
+    // A new body is plain text; a subject alone keeps a stage email's HTML.
+    .set({
+      subject: content.value.subject,
+      bodyText: content.value.body,
+      ...(input.body === undefined ? {} : { bodyHtml: null }),
+    })
+    .where(and(eq(leadMessages.id, id), eq(leadMessages.status, 'draft')))
+    .returning()
+    .all()
+  return updated === undefined ? err('message_not_found') : ok(toRecord(updated))
+}
+
+/** Gone for good, by any user. A draft that was never sent leaves no trace but its drafted event. */
+export function discardDraft(db: Db, id: number): boolean {
+  return (
+    db
+      .delete(leadMessages)
+      .where(and(eq(leadMessages.id, id), eq(leadMessages.status, 'draft')))
+      .run().changes > 0
+  )
+}
+
+/**
+ * A person approves a draft, which sends it — ADR-0019. Only the PWA's own
+ * credential (`user:`) approves; an API key or connector never does. The
+ * message keeps its author; the approver is recorded beside it. The caller
+ * hands the id to `sendMessage`.
+ */
+export function approveDraft(db: Db, id: number, actor: string): Result<MessageRecord, MessageError> {
+  if (!actor.startsWith('user:')) return err('approval_needs_person')
+  const row = findDraft(db, id)
+  if (row === undefined) return err('message_not_found')
+  if (row.leadId === null) return err('message_not_found')
+  const lead = findLead(db, row.leadId)
+  if (lead === undefined) return err('message_not_found')
+  if (lead.isSpam) return err('spam')
+  if (!isEmailConfigured(funnelMailConfig(db, lead.funnelId))) return err('not_configured')
+  const now = new Date()
+  const [updated] = db
+    .update(leadMessages)
+    .set({ status: 'queued', nextAttemptAt: now, approvedBy: actor, approvedAt: now })
+    .where(and(eq(leadMessages.id, id), eq(leadMessages.status, 'draft')))
+    .returning()
+    .all()
+  return updated === undefined ? err('message_not_found') : ok(toRecord(updated))
+}
+
+/** Every draft waiting for approval, across funnels, oldest first — ADR-0019. */
+export function listDrafts(db: Db, query: { limit?: unknown }): Result<MessagePage, MessageError> {
+  const limit = query.limit === undefined ? 50 : Number(query.limit)
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_MESSAGE_PAGE) return err('invalid_query')
+  const rows = db
+    .select()
+    .from(leadMessages)
+    .where(eq(leadMessages.status, 'draft'))
+    .orderBy(asc(leadMessages.id))
+    .limit(limit)
+    .all()
+  return ok({ messages: rows.map(toRecord), nextBefore: null })
 }
 
 /** Messages being sent now, so a sweep and a fresh send never both take one. */

@@ -127,6 +127,9 @@ email and webhook tools are for admins):
   (permanent, no undo)
 - Review queue (inbound email that named no lead): \`list_unmatched_messages\`,
   \`assign_message\`, \`discard_message\`
+- Drafts (approve before send): \`draft_message\` (always a draft),
+  \`update_draft\`, \`discard_draft\`. Where a funnel holds agents' email,
+  \`send_message\` answers with a draft too. Only a person approves, in Philo.
 - Attachments: \`add_lead_attachment\`, \`get_lead_attachment\`,
   \`remove_lead_attachment\`
 - Fields: \`list_fields\`, \`create_field\`, \`update_field\`,
@@ -154,7 +157,9 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 
 - GET /funnels, POST /funnels, GET /funnels/{id}, PATCH /funnels/{id},
   DELETE /funnels/{id} — intake flows, each with its forms' intake URLs and its
-  \`fromName\`, \`replyTo\` and \`notifyRecipients\` overrides (empty inherits).
+  \`fromName\`, \`replyTo\` and \`notifyRecipients\` overrides (empty inherits),
+  and \`approval\` (\`off\`, \`agents\` or \`everyone\`): email held for a
+  person to approve. Only a person signed in to Philo changes \`approval\`.
   A funnel holding leads will not delete, and neither will the last one left.
 - GET /funnels/{id}/fields, POST /funnels/{id}/fields, PATCH and DELETE
   /funnels/{id}/fields/{fieldId}, POST /funnels/{id}/fields/reorder — a funnel's
@@ -263,7 +268,13 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   sender's email). Paged like the thread.
 - POST /messages/{id}/assign — \`{"leadId": n}\`: files a queued message on
   the lead. 404 \`message_not_found\` or \`lead_not_found\`.
-- DELETE /messages/{id} — discards a queued message. 204.
+- DELETE /messages/{id} — discards a queued message or a draft. 204.
+- GET /messages/drafts — drafts waiting for approval, across funnels.
+- PATCH /messages/{id} — \`{"subject", "body"}\`: edits a draft.
+- POST /messages/{id}/approve — sends a draft. Only a person signed in to
+  Philo: an API key or connector gets 403 \`approval_needs_person\`.
+- POST /leads/{id}/messages takes \`"draft": true\` to save without sending;
+  where the funnel holds the caller's email the answer's status is \`draft\`.
 - POST /leads/{id}/notes — \`{"note": "..."}\`. Append-only. Add
   \`"contact": "call" | "email" | "text" | "meeting"\` when the note records
   reaching the lead; that moves \`lastContactAt\`. A contact note may take

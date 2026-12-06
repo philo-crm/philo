@@ -5,7 +5,7 @@ import { emailTemplates, stages } from '../db/schema.ts'
 import { readFunnelEmailSettings } from '../funnels/service.ts'
 import { findLead } from '../leads/service.ts'
 import { buildContext, renderBody, renderSubject } from './render.ts'
-import { queueMessage, textOfHtml, type MessageRecord } from '../messages/service.ts'
+import { approvalForLead, needsApproval, queueMessage, textOfHtml, type MessageRecord } from '../messages/service.ts'
 import {
   isEmailConfigured,
   normalizeEmailAddress,
@@ -38,7 +38,11 @@ export type StageEmailSkip =
   | 'spam'
 
 /** What a move says about its stage email. */
-export type StageEmailOutcome = { status: 'sending'; to: string } | { status: 'not_sent'; reason: StageEmailSkip }
+export type StageEmailOutcome =
+  | { status: 'sending'; to: string }
+  /** Saved for a person to approve — ADR-0019. */
+  | { status: 'draft'; to: string }
+  | { status: 'not_sent'; reason: StageEmailSkip }
 
 /** The email as it would go out now, for the person to read before they send it. */
 export interface StageEmailPreview {
@@ -131,6 +135,8 @@ export function previewStageEmail(
  */
 export function queueStageEmail(db: Db, leadId: number, plan: StageEmailPlan, actor: string): MessageRecord {
   return queueMessage(db, {
+    // Where the funnel holds this actor's mail, the confirmed email waits for a person — ADR-0019.
+    draft: needsApproval(approvalForLead(db, leadId), actor),
     leadId,
     kind: 'stage_email',
     from: plan.config.fromAddress,

@@ -151,20 +151,21 @@ Full rationale for the generality decision:
   (`created` | `stage_changed` | `note_added` | `email_sent` |
   `details_changed` | `fields_changed` | `checklist_updated` | `attachment_added` |
   `attachment_removed` | `next_step_changed` | `message_sent` |
-  `message_failed` | `message_received`), `payload`
+  `message_failed` | `message_received` | `message_drafted`), `payload`
   (JSON), `actor` (user/API key/OAuth client/form/rule), `created_at`. Written in the same
   transaction as the mutation it records. Events are a log, never the source
   of truth — nothing replays them; on disagreement the lead row wins.
 - **`lead_messages`** — the lead's email thread
   ([ADR-0019](adr/0019-two-way-email.md)): `id`, `lead_id` (cascades; null
   while an inbound message waits in the review queue), `direction` (`out` |
-  `in`), `status` (`queued` | `sent` | `failed` | `received` | `unmatched`),
+  `in`), `status` (`draft` | `queued` | `sent` | `failed` | `received` | `unmatched`),
   `kind` (`composed` | `stage_email` | `reply`), `from_addr`, `to_addr`,
   `subject`, `body_text`, `body_html` (outbound template HTML only; inbound
   HTML is never kept), `message_id` (unique: ours, or the sender's, so a
   redelivery is not filed twice), `in_reply_to`, `auto` (an auto-reply or
   bulk mail), `flags` (JSON list: `unverified`), `attempts`,
-  `next_attempt_at`, `last_error`, `actor`, `created_at`, `sent_at`. It is also the outbound queue: a send is a row
+  `next_attempt_at`, `last_error`, `actor`, `approved_by` and `approved_at`
+  (who approved a draft), `created_at`, `sent_at`. It is also the outbound queue: a send is a row
   first and an SMTP call second, so retries survive a restart. No funnel
   column, because a lead can change funnels; the sender comes from the
   lead's funnel at queue time.
@@ -173,7 +174,7 @@ Full rationale for the generality decision:
   more are created in settings, each born with the default stages, both
   templates and an intake form. Carries the funnel-scoped sender overrides
   `from_name`, `reply_to` and `notify_recipients` (empty inherits the
-  instance's). The lowest-numbered funnel is the default, which every call
+  instance's), and `approval` (`off` | `agents` | `everyone`, ADR-0019). The lowest-numbered funnel is the default, which every call
   that names no funnel acts on.
 - **`funnel_fields`** — a funnel's typed field definitions (ADR-0014): `id`,
   `pipeline_id`, `key` and `type` (`text` | `number` | `date` | `boolean` |
@@ -520,7 +521,20 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   restart loses nothing. A send writes `message_sent` under the person who
   asked and moves `last_contact_at` forward; giving up after the last
   attempt marks the row `failed` and writes `message_failed`. The
-  acknowledgment moves into this table with reply threading (5.3).
+  acknowledgment is not a message row: it carries the token Reply-To, so a
+  reply to it still threads.
+- **Approve before send** (ADR-0019, roadmap 5.4). A funnel's `approval`
+  holds email to its leads as a `draft` (with `message_drafted`) instead of
+  queueing it: `agents` holds what an API key or connector writes (actor
+  `api_key:`/`oauth:`), `everyone` holds all of it. A composed email with
+  `draft: true` is always a draft; an agent's confirmed stage email in a
+  held funnel becomes one too (`stageEmail: {status: 'draft'}`). Any user
+  edits (`PATCH /messages/{id}`, text becomes plain) or discards
+  (`DELETE /messages/{id}`) a draft; `GET /messages/drafts` lists them
+  across funnels. Only a person approves (`POST /messages/{id}/approve`,
+  the PWA's own credential; others get `403 approval_needs_person`), which
+  queues and sends it under its author with `approved_by`. Only a person
+  changes a funnel's `approval`, for the same reason. MCP has no approve.
 - **A submission, not every new row.** A lead *entered* through MCP or REST
   — an agent writing up a phone screen — sends neither email. Both
   templates are written for something that just arrived: the
@@ -673,7 +687,9 @@ MVP tool set:
   `move_lead_stage` (`send_email` sends the stage's email, never by
   default), `preview_stage_email`, `get_lead_thread` and `send_message`
   (the lead's emails both ways, ADR-0019), `list_unmatched_messages`,
-  `assign_message` and `discard_message` (the review queue), `add_lead_note` (optionally a contact, optionally
+  `assign_message` and `discard_message` (the review queue), `draft_message`,
+  `update_draft` and `discard_draft` (approve before send; no approve tool),
+  `add_lead_note` (optionally a contact, optionally
   backdated), `delete_lead` (`destructiveHint`,
   permanent — see Erasure); `update_lead` edits `details`, `fieldValues` and
   `checklist`, and

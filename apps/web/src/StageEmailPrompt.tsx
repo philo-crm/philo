@@ -51,10 +51,13 @@ export function useStageEmailMover(): StageEmailMover {
     // Refused with 409 stage_email_changed if the email is no longer the one
     // just read; the caller shows that, and nothing has moved.
     const moved = await moveLeadAndEmail(leadId, stageId, email.hash)
+    const outcome = moved.stageEmail
     setNotice(
-      moved.stageEmail.status === 'sending'
-        ? { text: `Sending the ${stageName} email to ${moved.stageEmail.to}.`, ok: true }
-        : { text: STAGE_EMAIL_SKIPPED[moved.stageEmail.reason], ok: false },
+      outcome.status === 'sending'
+        ? { text: `Sending the ${stageName} email to ${outcome.to}.`, ok: true }
+        : outcome.status === 'draft'
+          ? { text: `The ${stageName} email to ${outcome.to} is waiting for approval in the lead's emails.`, ok: true }
+          : { text: STAGE_EMAIL_SKIPPED[outcome.reason], ok: false },
     )
     return moved.lead
   }

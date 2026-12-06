@@ -149,6 +149,16 @@ thread and the timeline if the last attempt fails. A sent email counts as
 contact. Replies still go to your Reply-to inbox for now; threading them
 onto the lead comes next.
 
+### Approve before sending
+
+A funnel can hold email to its leads until a person approves it: **Funnel
+settings → General → Approve before sending**, either for email from agents
+(API keys and connectors) or from everyone. Held email is saved as a draft on
+the lead and listed under **Email** in the top bar. Anyone can edit or discard
+a draft; approving it sends it. Agents can draft (`draft_message`, or
+`send_message` in a held funnel) but never approve, and only a person can
+change the setting.
+
 ### Receiving replies
 
 Philo can receive the leads' replies itself, so they land on the lead's
@@ -163,7 +173,7 @@ email to a lead goes out with that lead's own reply address, and:
 - **Attachments** become the lead's attachments, within the usual size and
   storage limits; one that does not fit is named in the message instead.
 - **Mail to `inbox@<reply domain>`** that is not a reply to something Philo
-  sent waits under **Unfiled** in the top bar, where anyone can file it on a
+  sent waits under **Email** in the top bar, where anyone can file it on a
   lead or discard it (agents: `list_unmatched_messages`, `assign_message`,
   `discard_message`). Philo suggests leads with the sender's address but never files
   on a guess. Queued mail is deleted after 30 days. Its attachments are not

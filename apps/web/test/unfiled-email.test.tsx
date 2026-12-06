@@ -21,6 +21,8 @@ function queued(id: number, from: string, subject: string): LeadMessage {
     auto: false,
     flags: [],
     actor: 'system',
+    approvedBy: null,
+    approvedAt: null,
     createdAt: '2026-12-06T10:00:00.000Z',
     sentAt: '2026-12-06T10:00:00.000Z',
   }

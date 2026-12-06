@@ -434,6 +434,11 @@ export interface FunnelRecord {
   replyTo: string
   /** Empty: everyone who can sign in gets the new-lead notification. */
   notifyRecipients: string[]
+  /**
+   * Approve before send — ADR-0019: `off`; `agents`, where email an API key or
+   * connector writes waits for a person; or `everyone`.
+   */
+  approval: 'off' | 'agents' | 'everyone'
   leadCount: number
   forms: FunnelForm[]
   createdAt: string
@@ -445,6 +450,7 @@ export interface FunnelPatch {
   fromName?: string | undefined
   replyTo?: string | undefined
   notifyRecipients?: string[] | undefined
+  approval?: 'off' | 'agents' | 'everyone' | undefined
 }
 
 /**
@@ -479,7 +485,11 @@ export type EmailSettingsPatch = Partial<
 export type StageEmailSkip = 'not_requested' | 'unchanged' | 'no_template' | 'no_email' | 'not_configured' | 'spam'
 
 /** What a move says about its stage email. */
-export type StageEmailOutcome = { status: 'sending'; to: string } | { status: 'not_sent'; reason: StageEmailSkip }
+export type StageEmailOutcome =
+  | { status: 'sending'; to: string }
+  /** Saved for a person to approve, where the funnel holds this caller's email — ADR-0019. */
+  | { status: 'draft'; to: string }
+  | { status: 'not_sent'; reason: StageEmailSkip }
 
 /** A stage's email rendered for one lead, for the mover to read before sending. */
 export interface StageEmailPreview {
@@ -498,10 +508,11 @@ export interface LeadMessage {
   leadId: number | null
   direction: 'out' | 'in'
   /**
-   * Outbound: `queued` until it goes, `failed` after the last attempt.
-   * Inbound: `received` on a lead, `unmatched` in the review queue.
+   * Outbound: `draft` while it waits for a person's approval, `queued` until it
+   * goes, `failed` after the last attempt. Inbound: `received` on a lead,
+   * `unmatched` in the review queue.
    */
-  status: 'queued' | 'sent' | 'failed' | 'received' | 'unmatched'
+  status: 'draft' | 'queued' | 'sent' | 'failed' | 'received' | 'unmatched'
   kind: 'composed' | 'stage_email' | 'reply'
   from: string
   to: string
@@ -517,6 +528,9 @@ export interface LeadMessage {
   /** Labels: `unverified` when the mail failed DMARC (ADR-0020). */
   flags: string[]
   actor: string
+  /** The person whose approval sent a draft (`user:<id>`), and when. */
+  approvedBy: string | null
+  approvedAt: string | null
   createdAt: string
   sentAt: string | null
 }

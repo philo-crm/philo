@@ -33,6 +33,7 @@ export const LEAD_EVENT_TYPES = [
   'message_sent',
   'message_failed',
   'message_received',
+  'message_drafted',
 ] as const
 export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
 /** The orders the lead list offers. */

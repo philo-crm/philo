@@ -206,8 +206,15 @@ export class PhiloClient {
       return this.#http.request('GET', `${API}/leads/${id}/messages${qs}`, undefined, signal)
     },
 
-    /** Writes to the lead in plain text. Answers with the message, queued; it is sent right after. */
-    sendMessage: async (id: number, message: { subject: string; body: string }): Promise<LeadMessage> => {
+    /**
+     * Writes to the lead in plain text. Answers with the message: `queued` (sent
+     * right after) or, with `draft: true` or where the funnel holds this
+     * caller's email for approval, a `draft` a person approves — ADR-0019.
+     */
+    sendMessage: async (
+      id: number,
+      message: { subject: string; body: string; draft?: boolean | undefined },
+    ): Promise<LeadMessage> => {
       const answer = await this.#http.request<{ message: LeadMessage }>('POST', `${API}/leads/${id}/messages`, message)
       return answer.message
     },
@@ -682,9 +689,25 @@ export class PhiloClient {
       return answer.message
     },
 
-    /** Deletes a queued message for good. */
+    /** Deletes a message waiting in the review queue, or a draft, for good. */
     discard: async (id: number): Promise<void> => {
       await this.#http.request('DELETE', `${API}/messages/${id}`)
+    },
+
+    /** Drafts waiting for a person's approval, across funnels, oldest first — ADR-0019. */
+    drafts: (signal?: AbortSignal): Promise<LeadMessagePage> =>
+      this.#http.request('GET', `${API}/messages/drafts`, undefined, signal),
+
+    /** Edits a draft. */
+    updateDraft: async (id: number, patch: { subject?: string | undefined; body?: string | undefined }): Promise<LeadMessage> => {
+      const answer = await this.#http.request<{ message: LeadMessage }>('PATCH', `${API}/messages/${id}`, patch)
+      return answer.message
+    },
+
+    /** Approves and sends a draft. A person's own credential only: an API key or connector gets 403. */
+    approve: async (id: number): Promise<LeadMessage> => {
+      const answer = await this.#http.request<{ message: LeadMessage }>('POST', `${API}/messages/${id}/approve`, {})
+      return answer.message
     },
   }
 

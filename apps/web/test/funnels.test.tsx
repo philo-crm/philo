@@ -159,6 +159,7 @@ describe('funnel settings', () => {
     fireEvent.change(within(form).getByLabelText('Notify about new leads'), {
       target: { value: 'a@example.com\nb@example.com' },
     })
+    fireEvent.change(within(form).getByLabelText('Hold email for approval'), { target: { value: 'agents' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Save funnel' }))
 
     await screen.findByText('Funnel saved.')
@@ -166,6 +167,7 @@ describe('funnel settings', () => {
       fromName: 'Owner Team',
       replyTo: 'owners@example.com',
       notifyRecipients: ['a@example.com', 'b@example.com'],
+      approval: 'agents',
     })
   })
 

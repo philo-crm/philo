@@ -235,6 +235,7 @@ export const TEST_FUNNELS: FunnelRecord[] = [
     fromName: '',
     replyTo: '',
     notifyRecipients: [],
+    approval: 'off',
     leadCount: 0,
     forms: [{ id: 1, name: 'Default', formKey: 'form-one', intakeUrl: 'http://localhost:3000/api/intake/form-one' }],
     createdAt: '2026-07-01T12:00:00.000Z',
@@ -822,6 +823,12 @@ function handleFunnels(api: FakeApi, method: string, path: string, body: unknown
         return jsonResponse(400, { error: 'invalid_notify_recipients' })
       }
       funnel.notifyRecipients = recipients.map((r: string) => r.toLowerCase())
+    }
+    if (payload['approval'] !== undefined) {
+      if (!['off', 'agents', 'everyone'].includes(payload['approval'] as string)) {
+        return jsonResponse(400, { error: 'invalid_approval' })
+      }
+      funnel.approval = payload['approval'] as FunnelRecord['approval']
     }
     return jsonResponse(200, { funnel: funnelsWithCounts(api).find((row) => row.id === funnel.id) })
   }
@@ -1589,6 +1596,29 @@ function handle(
       }))
     return jsonResponse(200, { messages, nextBefore: null })
   }
+  if (path === '/api/v1/messages/drafts' && method === 'GET') {
+    return jsonResponse(200, { messages: api.messages.filter((message) => message.status === 'draft'), nextBefore: null })
+  }
+  const draftPath = /^\/api\/v1\/messages\/(\d+)(\/approve)?$/.exec(path)
+  const draft = draftPath === null ? undefined : api.messages.find((row) => row.id === Number(draftPath[1]) && row.status === 'draft')
+  if (draftPath !== null && draft !== undefined) {
+    if (draftPath[2] !== undefined && method === 'POST') {
+      draft.status = 'sent'
+      draft.approvedBy = `user:${TEST_USER.id}`
+      return jsonResponse(200, { message: draft })
+    }
+    if (draftPath[2] === undefined && method === 'PATCH') {
+      const patch = (body ?? {}) as { subject?: string; body?: string }
+      if (patch.subject !== undefined) draft.subject = patch.subject
+      if (patch.body !== undefined) draft.bodyText = patch.body
+      draft.bodyHtml = null
+      return jsonResponse(200, { message: draft })
+    }
+    if (draftPath[2] === undefined && method === 'DELETE') {
+      api.messages = api.messages.filter((row) => row !== draft)
+      return new Response(null, { status: 204 })
+    }
+  }
   const queued = /^\/api\/v1\/messages\/(\d+)(\/assign)?$/.exec(path)
   if (queued !== null) {
     const message = api.messages.find((row) => row.id === Number(queued[1]) && row.status === 'unmatched')
@@ -1638,8 +1668,18 @@ function handle(
         auto: false,
         flags: [],
         actor: `user:${TEST_USER.id}`,
+        approvedBy: null,
+        approvedAt: null,
         createdAt: now,
         sentAt: now,
+      }
+      // Approve before send — ADR-0019: the PWA is a person, so only `everyone` holds its mail.
+      const held = payload['draft'] === true || api.funnels.find((funnel) => funnel.id === owner.funnelId)?.approval === 'everyone'
+      if (held) {
+        const saved: LeadMessage = { ...message, status: 'draft', attempts: 0, sentAt: null }
+        api.messages.push(saved)
+        pushEvent(owner, { type: 'message_drafted', payload: { messageId: saved.id, direction: 'out', kind: 'composed' }, actor: saved.actor })
+        return jsonResponse(201, { message: saved })
       }
       api.messages.push(message)
       pushEvent(owner, { type: 'message_sent', payload: { messageId: message.id, direction: 'out', kind: 'composed' }, actor: message.actor })
