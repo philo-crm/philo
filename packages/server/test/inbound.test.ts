@@ -117,6 +117,27 @@ describe('the SMTP receiver (ADR-0020)', () => {
     expect(messages.map((message) => message.direction)).toEqual(['in', 'out'])
   })
 
+  it('lists, sorts and filters leads by their last reply (ADR-0019)', async () => {
+    const { testApp, sender, user, leadId, port } = await setup()
+    const other = await testApp.app.request('/api/v1/leads', request('POST', { name: 'Sam', email: 'sam@example.com' }, user))
+    const otherId = ((await other.json()) as { lead: { id: number } }).lead.id
+    const { replyTo } = await writeToLead(testApp, user, leadId, sender)
+    await mail(port, { to: replyTo })
+
+    const quiet = await testApp.app.request('/api/v1/leads?noReplyOver=1', request('GET', undefined, user))
+    const quietIds = ((await quiet.json()) as { leads: { id: number }[] }).leads.map((lead) => lead.id)
+    expect(quietIds).toEqual([otherId])
+
+    const sorted = await testApp.app.request('/api/v1/leads?sort=lastReply&order=desc', request('GET', undefined, user))
+    const page = (await sorted.json()) as { leads: { id: number; lastReplyAt: string | null }[] }
+    expect(page.leads.map((lead) => lead.id)).toEqual([leadId, otherId])
+    expect(page.leads[0]?.lastReplyAt).not.toBeNull()
+    expect(page.leads[1]?.lastReplyAt).toBeNull()
+
+    const bad = await testApp.app.request('/api/v1/leads?noReplyOver=0', request('GET', undefined, user))
+    expect(bad.status).toBe(400)
+  })
+
   it('refuses unknown recipients during the SMTP conversation, storing nothing', async () => {
     const { testApp, port } = await setup()
     await expect(mail(port, { to: `abcdefghij@${REPLY_DOMAIN}` })).rejects.toMatchObject({ responseCode: 550 })

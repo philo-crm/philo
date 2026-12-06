@@ -223,6 +223,7 @@ interface FormState {
   fromName: string
   fromAddress: string
   replyTo: string
+  replyDomain: string
   businessName: string
 }
 
@@ -235,6 +236,7 @@ function toFormState(settings: EmailSettings): FormState {
     fromName: settings.fromName,
     fromAddress: settings.fromAddress,
     replyTo: settings.replyTo,
+    replyDomain: settings.replyDomain,
     businessName: settings.businessName,
   }
 }
@@ -277,6 +279,7 @@ function EmailSettingsForm({ initial, onSaved }: EmailSettingsFormProps) {
       fromName: form.fromName,
       fromAddress: form.fromAddress,
       replyTo: form.replyTo,
+      replyDomain: form.replyDomain,
       businessName: form.businessName,
     }
   }
@@ -362,7 +365,7 @@ function EmailSettingsForm({ initial, onSaved }: EmailSettingsFormProps) {
 
         <SettingsCard
           title="Sender"
-          description="Who email from Philo appears to come from. Philo never receives email, so make the reply-to a real inbox. A funnel can override the name and reply-to."
+          description="Who email from Philo appears to come from. Unless Philo receives replies (below), they go to the reply-to, so make it a real inbox. A funnel can override the name and reply-to."
         >
           <label className="field">
             <span className="field-label">From name</span>
@@ -392,6 +395,28 @@ function EmailSettingsForm({ initial, onSaved }: EmailSettingsFormProps) {
               onChange={(event) => set('replyTo', event.target.value)}
             />
           </label>
+        </SettingsCard>
+
+        <SettingsCard
+          title="Replies"
+          description="Philo can receive the leads' replies itself and file them on the lead. Point an MX record for a subdomain at this server and run it with PHILO_SMTP_LISTEN; DEPLOYMENT.md has the steps."
+        >
+          <label className="field">
+            <span className="field-label">Reply domain</span>
+            <input
+              value={form.replyDomain}
+              autoComplete="off"
+              placeholder="reply.example.com"
+              onChange={(event) => set('replyDomain', event.target.value)}
+            />
+          </label>
+          <p className={initial.receiving ? 'muted' : 'notice notice-warn'}>
+            {initial.receiving
+              ? form.replyDomain.trim() === ''
+                ? 'The receiver is running. Set a reply domain to start receiving replies.'
+                : 'The receiver is running: replies to emails from Philo come back to the lead.'
+              : 'The receiver is not running on this server, so replies go to the reply-to.'}
+          </p>
         </SettingsCard>
 
         <SettingsCard title="Mail server" description="The SMTP server Philo sends through.">

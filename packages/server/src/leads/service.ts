@@ -87,7 +87,7 @@ export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
 export const MAX_FIELD_VALUES_BYTES = 256_000
 
 /** How the lead list may be ordered — ADR-0014, ADR-0017. `created` is the default. */
-export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact', 'nextStep'] as const
+export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact', 'lastReply', 'nextStep'] as const
 export type LeadSort = (typeof LEAD_SORTS)[number]
 
 /** The note the timeline records when a quarantined lead is promoted. */
@@ -157,6 +157,8 @@ export interface LeadRecord {
   stageEnteredAt: string
   /** The latest logged contact, or null if nobody has logged reaching the lead — ADR-0014. */
   lastContactAt: string | null
+  /** The lead's latest reply by email, or null — ADR-0019. */
+  lastReplyAt: string | null
   /**
    * What is promised to the lead next, or null — ADR-0017. `overdue` and `due`
    * are computed on read against the instance's time zone, so no client has to.
@@ -225,6 +227,8 @@ export interface ListLeadsFilters {
   inStageOver?: number | undefined
   /** No contact logged for at least this many hours; a lead never contacted counts as over. */
   noContactOver?: number | undefined
+  /** No reply from the lead for at least this many hours; a lead who never replied counts as over — ADR-0019. */
+  noReplyOver?: number | undefined
   /** Typed-field conditions, already checked against the funnel's definitions — ADR-0014. */
   fieldFilters?: readonly FieldFilter[] | undefined
   /** True: only leads with an intake answer that did not fit; false: only those without. */
@@ -359,6 +363,7 @@ const LEAD_COLUMNS = {
   checklistStatus: CHECKLIST_STATUS_SQL,
   stageEnteredAt: leads.stageEnteredAt,
   lastContactAt: leads.lastContactAt,
+  lastReplyAt: leads.lastReplyAt,
   nextStepAt: leads.nextStepAt,
   nextStepNote: leads.nextStepNote,
   createdAt: leads.createdAt,
@@ -386,6 +391,7 @@ function toRecord(
     checklistStatus: ChecklistStatus
     stageEnteredAt: Date
     lastContactAt: Date | null
+    lastReplyAt: Date | null
     nextStepAt: string | null
     nextStepNote: string | null
     createdAt: Date
@@ -413,6 +419,7 @@ function toRecord(
     checklistStatus: row.checklistStatus,
     stageEnteredAt: row.stageEnteredAt.toISOString(),
     lastContactAt: row.lastContactAt?.toISOString() ?? null,
+    lastReplyAt: row.lastReplyAt?.toISOString() ?? null,
     nextStep: toNextStep(row.nextStepAt, row.nextStepNote, clock, row.isSpam),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -436,6 +443,10 @@ function buildFilters(filters: ListLeadsFilters, match: string | undefined, cloc
     const cutoff = new Date(now - filters.noContactOver * HOUR_MS)
     // `or` is only undefined when handed nothing; it is handed two conditions.
     conditions.push(or(isNull(leads.lastContactAt), lte(leads.lastContactAt, cutoff))!)
+  }
+  if (filters.noReplyOver !== undefined) {
+    const cutoff = new Date(now - filters.noReplyOver * HOUR_MS)
+    conditions.push(or(isNull(leads.lastReplyAt), lte(leads.lastReplyAt, cutoff))!)
   }
   for (const filter of filters.fieldFilters ?? []) conditions.push(fieldCondition(filter))
   if (filters.fieldIssues !== undefined) {
@@ -520,6 +531,8 @@ function orderFor(sort: LeadSort, order: 'asc' | 'desc'): SQL[] {
       return [dir(leads.stageEnteredAt), dir(leads.id)]
     case 'lastContact':
       return [sql`${leads.lastContactAt} IS NULL`, dir(leads.lastContactAt), dir(leads.id)]
+    case 'lastReply':
+      return [sql`${leads.lastReplyAt} IS NULL`, dir(leads.lastReplyAt), dir(leads.id)]
     case 'nextStep':
       // As text: a day-only step sorts before the timed ones on its day.
       return [sql`${leads.nextStepAt} IS NULL`, dir(leads.nextStepAt), dir(leads.id)]

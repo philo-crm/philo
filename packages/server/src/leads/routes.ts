@@ -311,6 +311,8 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
   const inStageOver = query['inStageOver'] === undefined ? undefined : parseBoundedInt(query['inStageOver'], 0, 1, MAX_TIMER_HOURS)
   const noContactOver =
     query['noContactOver'] === undefined ? undefined : parseBoundedInt(query['noContactOver'], 0, 1, MAX_TIMER_HOURS)
+  const noReplyOver =
+    query['noReplyOver'] === undefined ? undefined : parseBoundedInt(query['noReplyOver'], 0, 1, MAX_TIMER_HOURS)
   const sort = query['sort']?.startsWith('field:') === true ? undefined : parseOneOf<LeadSort>(query['sort'], LEAD_SORTS)
   const fieldIssues = parseBoolean(query['fieldIssues'])
   const checklistStatus = parseOneOf<ChecklistStatus>(query['checklist'], CHECKLIST_STATUSES)
@@ -325,6 +327,7 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
   if (
     inStageOver === 'invalid' ||
     noContactOver === 'invalid' ||
+    noReplyOver === 'invalid' ||
     sort === 'invalid' ||
     order === 'invalid' ||
     fieldIssues === 'invalid' ||
@@ -360,6 +363,7 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
     createdBefore,
     inStageOver,
     noContactOver,
+    noReplyOver,
     sort,
     order,
     fieldIssues,

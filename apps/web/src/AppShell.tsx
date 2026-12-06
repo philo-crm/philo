@@ -1,3 +1,4 @@
+import { UNFILED_PATH, UnfiledEmail } from './UnfiledEmail.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { fetchLeads } from './api.ts'
 import { Account } from './Account.tsx'
@@ -93,7 +94,7 @@ function sectionOf<T extends string>(match: RegExpExecArray | null, sections: Re
  * settings areas belong to the menus, not to a tab, and light none.
  */
 function tabFor(path: string): string | undefined {
-  if (path === '/board' || path === '/spam' || path === FOLLOW_UPS_PATH) return path
+  if (path === '/board' || path === '/spam' || path === FOLLOW_UPS_PATH || path === UNFILED_PATH) return path
   if (path === '/' || path.startsWith('/leads')) return '/'
   return undefined
 }
@@ -132,6 +133,9 @@ function screenFor(path: string, props: ScreenProps) {
     // Keyed apart from the funnel list so switching views resets its filters
     // rather than carrying a stage filter into a screen that has no stages.
     return <LeadList key="spam" isSpam onSessionExpired={onSessionExpired} />
+  }
+  if (path === UNFILED_PATH) {
+    return <UnfiledEmail onSessionExpired={onSessionExpired} />
   }
   if (path === '/board') {
     return <FunnelBoard canConfigure={isAdmin} onSessionExpired={onSessionExpired} />
@@ -276,6 +280,9 @@ export function AppShell({
           </Link>
           <Link to="/spam" aria-current={tab === '/spam' ? 'page' : undefined}>
             Spam
+          </Link>
+          <Link to={UNFILED_PATH} aria-current={tab === UNFILED_PATH ? 'page' : undefined}>
+            Unfiled
           </Link>
         </nav>
         <div className="topbar-actions">

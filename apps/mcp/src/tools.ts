@@ -291,12 +291,19 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .max(MAX_TIMER_HOURS)
           .optional()
           .describe('Only leads with no contact logged in at least this many hours. A lead never contacted counts.'),
+        noReplyOver: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TIMER_HOURS)
+          .optional()
+          .describe('Only leads that have not replied by email in at least this many hours. A lead who never replied counts.'),
         sort: z
           .enum(LEAD_SORTS)
           .optional()
           .describe(
-            'created (default), stageEntered, lastContact or nextStep. Leads with no value for the sort ' +
-              '(never contacted, no next step) sort last either way.',
+            'created (default), stageEntered, lastContact, lastReply or nextStep. Leads with no value for the sort ' +
+              '(never contacted, never replied, no next step) sort last either way.',
           ),
         order: z.enum(['asc', 'desc']).optional().describe('desc (default; asc for sort=nextStep) or asc.'),
         nextStep: z
@@ -363,6 +370,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           createdBefore,
           inStageOver: args.inStageOver,
           noContactOver: args.noContactOver,
+          noReplyOver: args.noReplyOver,
           sort: args.sort,
           order: args.order,
           fields: args.fieldFilters?.map(toFieldFilter),
@@ -568,8 +576,8 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: "Read a lead's email thread",
       description:
-        'The emails Philo has sent this lead, newest first, with their status (queued, sent, failed), ' +
-        'subject and text. Page with `before` set to the answer\'s nextBefore.',
+        "The lead's emails both ways, newest first: what Philo sent (queued, sent, failed) and the lead's " +
+        'replies (received; auto marks an automatic reply, flags may hold unverified), with subject and text. Page with `before` set to the answer\'s nextBefore.',
       inputSchema: {
         leadId: LEAD_ID,
         limit: z.number().int().min(1).max(MAX_MESSAGE_PAGE).optional(),
@@ -597,6 +605,54 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     ({ leadId, ...message }) => call('message', () => philo.leads.sendMessage(leadId, message)),
+  )
+
+  server.registerTool(
+    'list_unmatched_messages',
+    {
+      title: 'List emails waiting to be filed',
+      description:
+        'The review queue: inbound emails that named no lead (mail to the inbox@ address that is not a reply ' +
+        'to something Philo sent), newest first. Each carries suggestedLeadIds, leads whose email is the ' +
+        "sender's; Philo never files on that guess. Kept 30 days. Page with `before` set to nextBefore.",
+      inputSchema: {
+        limit: z.number().int().min(1).max(MAX_MESSAGE_PAGE).optional(),
+        before: z.number().int().positive().optional().describe('Only messages older than this message id.'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (query) => call(null, () => philo.messages.unmatched(query)),
+  )
+
+  server.registerTool(
+    'assign_message',
+    {
+      title: 'File a queued email on a lead',
+      description:
+        "Files an email from the review queue on a lead: it joins the lead's thread and timeline and, unless it " +
+        "is an automatic reply, moves the lead's last-reply time. Only for a message list_unmatched_messages shows.",
+      inputSchema: {
+        messageId: z.number().int().positive(),
+        leadId: LEAD_ID,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    ({ messageId, leadId }) => call('message', () => philo.messages.assign(messageId, leadId)),
+  )
+
+  server.registerTool(
+    'discard_message',
+    {
+      title: 'Discard a queued email',
+      description: 'Deletes an email from the review queue for good. Mail already filed on a lead cannot be discarded.',
+      inputSchema: { messageId: z.number().int().positive() },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    ({ messageId }) =>
+      call(null, async () => {
+        await philo.messages.discard(messageId)
+        return { discarded: messageId }
+      }),
   )
 
   server.registerTool(

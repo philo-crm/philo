@@ -87,6 +87,7 @@ function leadQueryString(query: LeadQuery): string {
   if (query.createdBefore !== undefined) params.set('createdBefore', dateParam(query.createdBefore))
   if (query.inStageOver !== undefined) params.set('inStageOver', String(query.inStageOver))
   if (query.noContactOver !== undefined) params.set('noContactOver', String(query.noContactOver))
+  if (query.noReplyOver !== undefined) params.set('noReplyOver', String(query.noReplyOver))
   for (const filter of query.fields ?? []) {
     if ('equals' in filter) params.set(`f.${filter.key}`, String(filter.equals))
     else if ('gte' in filter) params.set(`f.${filter.key}.gte`, String(filter.gte))

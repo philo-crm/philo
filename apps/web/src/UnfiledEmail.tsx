@@ -1,0 +1,153 @@
+import { useState } from 'react'
+import {
+  apiErrorMessage,
+  assignMessage,
+  discardMessage,
+  fetchUnmatchedMessages,
+  type UnmatchedMessage,
+} from './api.ts'
+import { formatDateTime } from './format.ts'
+import { Link } from './router.tsx'
+import { useResource, useSessionGuard } from './useResource.ts'
+
+export const UNFILED_PATH = '/unfiled'
+
+interface UnfiledEmailProps {
+  onSessionExpired: () => void
+}
+
+/**
+ * The review queue — ADR-0019: email that reached the reply domain's inbox@
+ * address without naming a lead. Anyone files it on a lead or discards it.
+ * Philo suggests leads with the sender's address but never files on a guess.
+ */
+export function UnfiledEmail({ onSessionExpired }: UnfiledEmailProps) {
+  const queue = useResource(fetchUnmatchedMessages)
+  const [error, setError] = useState<unknown>(undefined)
+  useSessionGuard(queue.error ?? error, onSessionExpired)
+
+  const messages = queue.data?.messages ?? []
+
+  return (
+    <section className="screen">
+      <h1>Unfiled email</h1>
+      <p className="muted">
+        Email sent to the inbox address on your reply domain that is not a reply to anything Philo sent. File each one
+        on its lead, or discard it. Anything left here is deleted after 30 days.
+      </p>
+      {error !== undefined && (
+        <p className="notice notice-error" role="alert">
+          {apiErrorMessage(error)}
+        </p>
+      )}
+      {queue.error !== undefined && queue.data === undefined ? (
+        <p className="notice notice-error" role="alert">
+          {apiErrorMessage(queue.error)}
+        </p>
+      ) : queue.data === undefined ? null : messages.length === 0 ? (
+        <p className="empty">Nothing waiting to be filed.</p>
+      ) : (
+        <ol className="message-list">
+          {messages.map((message) => (
+            <UnfiledItem
+              key={message.id}
+              message={message}
+              onDone={() => {
+                setError(undefined)
+                queue.refresh()
+              }}
+              onError={setError}
+            />
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}
+
+interface UnfiledItemProps {
+  message: UnmatchedMessage
+  onDone: () => void
+  onError: (error: unknown) => void
+}
+
+function UnfiledItem({ message, onDone, onError }: UnfiledItemProps) {
+  const [leadId, setLeadId] = useState(message.suggestedLeadIds[0] === undefined ? '' : String(message.suggestedLeadIds[0]))
+  const [busy, setBusy] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const target = Number(leadId)
+  const validTarget = Number.isSafeInteger(target) && target > 0
+
+  async function act(work: () => Promise<unknown>) {
+    setBusy(true)
+    try {
+      await work()
+      onDone()
+    } catch (caught) {
+      onError(caught)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <li className="message message-unmatched">
+      <div className="message-head">
+        <span className="message-subject">{message.subject === '' ? '(no subject)' : message.subject}</span>
+        <span className="muted">
+          From {message.from} · {formatDateTime(message.sentAt ?? message.createdAt)}
+          {message.auto ? ' · automatic' : ''}
+        </span>
+      </div>
+      {message.flags.includes('unverified') && (
+        <p className="notice notice-warn">
+          The sender's domain did not vouch for this email (it failed DMARC), so it may not be from who it says.
+        </p>
+      )}
+      <p className="message-body">{message.bodyText}</p>
+      {message.suggestedLeadIds.length > 0 && (
+        <p className="muted">
+          Leads with this sender's address:{' '}
+          {message.suggestedLeadIds.map((id, index) => (
+            <span key={id}>
+              {index > 0 && ', '}
+              <Link to={`/leads/${id}`}>#{id}</Link>
+            </span>
+          ))}
+        </p>
+      )}
+      <form
+        className="field-row"
+        aria-label={`File “${message.subject}”`}
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (validTarget) void act(() => assignMessage(message.id, target))
+        }}
+      >
+        <label className="field">
+          <span className="field-label">Lead number</span>
+          <input inputMode="numeric" value={leadId} onChange={(event) => setLeadId(event.target.value.trim())} />
+        </label>
+        <div className="settings-actions">
+          <button type="submit" disabled={busy || !validTarget}>
+            File on lead
+          </button>
+          {confirmDiscard ? (
+            <>
+              <button type="button" className="danger" disabled={busy} onClick={() => void act(() => discardMessage(message.id))}>
+                Discard for good
+              </button>
+              <button type="button" disabled={busy} onClick={() => setConfirmDiscard(false)}>
+                Keep
+              </button>
+            </>
+          ) : (
+            <button type="button" disabled={busy} onClick={() => setConfirmDiscard(true)}>
+              Discard
+            </button>
+          )}
+        </div>
+      </form>
+    </li>
+  )
+}

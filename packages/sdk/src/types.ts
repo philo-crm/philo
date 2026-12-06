@@ -41,6 +41,8 @@ export interface LeadRecord {
   stageEnteredAt: string
   /** The latest logged contact, or null if nobody has logged reaching the lead — ADR-0014. */
   lastContactAt: string | null
+  /** The lead's latest email reply, or null — ADR-0019. Auto-replies do not count. */
+  lastReplyAt: string | null
   /** What is promised to the lead next, or null — ADR-0017. */
   nextStep: NextStep | null
   createdAt: string
@@ -163,6 +165,8 @@ export interface LeadQuery {
   inStageOver?: number | undefined
   /** No contact logged for at least this many whole hours; never contacted counts as over. */
   noContactOver?: number | undefined
+  /** No email reply for at least this many whole hours; never replied counts as over — ADR-0019. */
+  noReplyOver?: number | undefined
   /** Typed-field conditions — ADR-0014. A key the funnel does not define is a 400. */
   fields?: readonly FieldFilter[] | undefined
   /** True: only leads with an intake answer that did not fit a field. */

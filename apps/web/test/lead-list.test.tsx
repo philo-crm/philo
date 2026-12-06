@@ -56,7 +56,7 @@ describe('LeadList', () => {
   it('shows time in stage and last contact, and filters by time without contact — ADR-0014', async () => {
     const api = installFakeApi({
       leads: [
-        makeLead({ id: 1, name: 'Dana Okafor', stageEnteredAt: hoursAgo(30), lastContactAt: hoursAgo(2) }),
+        makeLead({ id: 1, name: 'Dana Okafor', stageEnteredAt: hoursAgo(30), lastContactAt: hoursAgo(2), lastReplyAt: hoursAgo(5) }),
         makeLead({ id: 2, name: 'Sam Reyes', stageEnteredAt: hoursAgo(24 * 9), lastContactAt: null }),
       ],
     })
@@ -66,12 +66,17 @@ describe('LeadList', () => {
     expect(table.getByText('30h')).toBeDefined()
     expect(table.getByText('2h ago')).toBeDefined()
     expect(table.getByText('9d')).toBeDefined()
-    expect(table.getByText('None')).toBeDefined()
+    // Sam has neither a contact nor a reply; Dana replied five hours ago (ADR-0019).
+    expect(table.getAllByText('None')).toHaveLength(2)
+    expect(table.getByText('5h ago')).toBeDefined()
 
     fireEvent.change(screen.getByLabelText('Waiting'), { target: { value: 'noContact24' } })
     await waitForElementToBeRemoved(() => screen.queryByText('Dana Okafor'))
     expect(screen.getByText('Sam Reyes')).toBeDefined()
     expect(api.calls.some((call) => call.query.get('noContactOver') === '24')).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('Waiting'), { target: { value: 'noReply48' } })
+    await waitFor(() => expect(api.calls.some((call) => call.query.get('noReplyOver') === '48')).toBe(true))
 
     fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'longestInStage' } })
     await waitFor(() =>

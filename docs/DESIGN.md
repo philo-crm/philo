@@ -666,13 +666,14 @@ gets no funnel or stage changes, email-template or webhook tools
 MVP tool set:
 
 - **Leads:** `list_leads` (filters: stage, form, spam, date, hours in stage,
-  hours without contact, typed field conditions, field issues, overall and
+  hours without contact, hours without a reply, typed field conditions, field issues, overall and
   per-item checklist results; FTS5 `search`;
-  sort by created, stage entered, last contact or a field), `get_lead` (record + timeline), `get_lead_timeline` (the timeline
+  sort by created, stage entered, last contact, last reply, next step or a field), `get_lead` (record + timeline), `get_lead_timeline` (the timeline
   alone, newest first, paged, by type), `create_lead`, `update_lead`,
   `move_lead_stage` (`send_email` sends the stage's email, never by
   default), `preview_stage_email`, `get_lead_thread` and `send_message`
-  (the lead's emails, ADR-0019), `add_lead_note` (optionally a contact, optionally
+  (the lead's emails both ways, ADR-0019), `list_unmatched_messages`,
+  `assign_message` and `discard_message` (the review queue), `add_lead_note` (optionally a contact, optionally
   backdated), `delete_lead` (`destructiveHint`,
   permanent — see Erasure); `update_lead` edits `details`, `fieldValues` and
   `checklist`, and

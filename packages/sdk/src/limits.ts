@@ -36,7 +36,7 @@ export const LEAD_EVENT_TYPES = [
 ] as const
 export type LeadEventType = (typeof LEAD_EVENT_TYPES)[number]
 /** The orders the lead list offers. */
-export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact', 'nextStep'] as const
+export const LEAD_SORTS = ['created', 'stageEntered', 'lastContact', 'lastReply', 'nextStep'] as const
 export type LeadSort = (typeof LEAD_SORTS)[number]
 
 /** packages/server/src/leads/next-step.ts — a lead's next step, ADR-0017. */

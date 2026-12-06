@@ -55,6 +55,7 @@ import {
   type Role,
   type LeadMessage,
   type LeadMessagePage,
+  type UnmatchedMessagePage,
   type StageEmailPreview,
   type StageEmailSkip,
   type StageMove,
@@ -119,6 +120,8 @@ export type {
   NewStageRule,
   LeadMessage,
   LeadMessagePage,
+  UnmatchedMessage,
+  UnmatchedMessagePage,
   StageEmailPreview,
   StageEmailSkip,
   StageMove,
@@ -136,6 +139,7 @@ export interface LeadQuery {
   isSpam: boolean
   inStageOver?: number | undefined
   noContactOver?: number | undefined
+  noReplyOver?: number | undefined
   nextStep?: NextStepFilter | undefined
   sort?: LeadSort | undefined
   order?: 'asc' | 'desc' | undefined
@@ -190,6 +194,8 @@ export {
 
 
 const MESSAGES: Record<string, string> = {
+  message_not_found: 'That email is no longer in the queue. Reload to see what is left.',
+  lead_not_found: 'There is no lead with that number.',
   not_found: 'That lead no longer exists.',
   invalid_stage: 'That stage no longer exists. Reload and try again.',
   no_email: 'This lead has no email address to write to.',
@@ -340,6 +346,19 @@ export function sendLeadMessage(id: number, message: { subject: string; body: st
   return philo.leads.sendMessage(id, message)
 }
 
+/** The review queue: inbound mail that named no lead — ADR-0019. */
+export function fetchUnmatchedMessages(signal?: AbortSignal): Promise<UnmatchedMessagePage> {
+  return philo.messages.unmatched({}, signal)
+}
+
+export function assignMessage(id: number, leadId: number): Promise<LeadMessage> {
+  return philo.messages.assign(id, leadId)
+}
+
+export function discardMessage(id: number): Promise<void> {
+  return philo.messages.discard(id)
+}
+
 /** A move that sends the stage's email too — ADR-0019. Only after the mover said yes. */
 export function moveLeadAndEmail(id: number, stageId: number, emailHash: string): Promise<StageMove> {
   return philo.leads.move(id, stageId, { sendEmail: true, emailHash })
@@ -420,6 +439,7 @@ const SETTINGS_MESSAGES: Record<string, string> = {
   invalid_from_name: `A sender name has to fit within ${MAX_SETTINGS_NAME_LENGTH} characters.`,
   invalid_from_address: 'The sender address has to be a valid email address.',
   invalid_reply_to: 'The reply-to address has to be a valid email address.',
+  invalid_reply_domain: 'Enter a domain name such as reply.example.com, without an @.',
   invalid_business_name: `A business name has to fit within ${MAX_SETTINGS_NAME_LENGTH} characters.`,
   invalid_email: 'Enter the address the test should be sent to.',
   not_configured: 'Fill in an SMTP host and a sender address first, then save.',

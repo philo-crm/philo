@@ -270,6 +270,7 @@ export function makeLead(overrides: Partial<LeadDetail> & { id: number }): LeadD
     attachments: [],
     stageEnteredAt: '2026-07-01T12:00:00.000Z',
     lastContactAt: null,
+    lastReplyAt: null,
     nextStep: null,
     createdAt: '2026-07-01T12:00:00.000Z',
     updatedAt: '2026-07-01T12:00:00.000Z',
@@ -324,6 +325,8 @@ function listLeads(api: FakeApi, query: URLSearchParams) {
   const nextStep = query.get('nextStep')
   const noContactOver = query.get('noContactOver')
   const cutoff = noContactOver === null ? undefined : Date.now() - Number(noContactOver) * 3_600_000
+  const noReplyOver = query.get('noReplyOver')
+  const replyCutoff = noReplyOver === null ? undefined : Date.now() - Number(noReplyOver) * 3_600_000
 
   const matched = api.leads.filter(
     (lead) =>
@@ -332,6 +335,7 @@ function listLeads(api: FakeApi, query: URLSearchParams) {
       (funnel === null || lead.funnelId === Number(funnel)) &&
       (search === '' || searchable(lead).includes(search)) &&
       (cutoff === undefined || lead.lastContactAt === null || Date.parse(lead.lastContactAt) <= cutoff) &&
+      (replyCutoff === undefined || lead.lastReplyAt === null || Date.parse(lead.lastReplyAt) <= replyCutoff) &&
       (nextStep === null ||
         (nextStep === 'none' && lead.nextStep === null) ||
         (nextStep === 'set' && lead.nextStep !== null) ||
@@ -1574,6 +1578,33 @@ function handle(
 
   const attachmentAnswer = handleAttachments(api, method, path, query, body)
   if (attachmentAnswer !== undefined) return attachmentAnswer
+
+  if (path === '/api/v1/messages/unmatched' && method === 'GET') {
+    const messages = api.messages
+      .filter((message) => message.status === 'unmatched')
+      .toReversed()
+      .map((message) => ({
+        ...message,
+        suggestedLeadIds: api.leads.filter((lead) => lead.email === message.from).map((lead) => lead.id),
+      }))
+    return jsonResponse(200, { messages, nextBefore: null })
+  }
+  const queued = /^\/api\/v1\/messages\/(\d+)(\/assign)?$/.exec(path)
+  if (queued !== null) {
+    const message = api.messages.find((row) => row.id === Number(queued[1]) && row.status === 'unmatched')
+    if (message === undefined) return jsonResponse(404, { error: 'message_not_found' })
+    if (queued[2] !== undefined && method === 'POST') {
+      const leadId = (body as { leadId?: unknown } | undefined)?.leadId
+      if (!api.leads.some((lead) => lead.id === leadId)) return jsonResponse(404, { error: 'lead_not_found' })
+      message.leadId = leadId as number
+      message.status = 'received'
+      return jsonResponse(200, { message })
+    }
+    if (queued[2] === undefined && method === 'DELETE') {
+      api.messages = api.messages.filter((row) => row !== message)
+      return new Response(null, { status: 204 })
+    }
+  }
 
   const thread = /^\/api\/v1\/leads\/(\d+)\/messages$/.exec(path)
   if (thread !== null) {

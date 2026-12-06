@@ -125,6 +125,8 @@ email and webhook tools are for admins):
   default), \`preview_stage_email\`, \`get_lead_thread\`, \`send_message\`
   (plain-text email to the lead), \`add_lead_note\`, \`delete_lead\`
   (permanent, no undo)
+- Review queue (inbound email that named no lead): \`list_unmatched_messages\`,
+  \`assign_message\`, \`discard_message\`
 - Attachments: \`add_lead_attachment\`, \`get_lead_attachment\`,
   \`remove_lead_attachment\`
 - Fields: \`list_fields\`, \`create_field\`, \`update_field\`,
@@ -195,15 +197,17 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   \`rule:<id>\`. A field, or a select option, that a rule names will not
   delete: a 409 \`field_in_use\` naming \`rules\`; nor will a checklist item
   one names (409 \`checklist_item_in_use\`).
-- GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&utmSource=&utmMedium=&utmCampaign=&sort=&order=&limit=&offset=\`.
+- GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&noReplyOver=&utmSource=&utmMedium=&utmCampaign=&sort=&order=&limit=&offset=\`.
   \`utmSource\`, \`utmMedium\` and \`utmCampaign\` match \`attribution\` exactly, ignoring case.
   Newest first, with a total. \`limit\` defaults to 50, maximum 200. \`spam\`
-  defaults to false, so the quarantine is opt-in. \`inStageOver\` and
-  \`noContactOver\` are whole hours (1 to 8760); a lead never contacted counts
-  as over. \`sort\` is \`created\` (default), \`stageEntered\` or
-  \`lastContact\`, \`order\` is \`desc\` (default) or \`asc\`; leads never
-  contacted sort last either way. Each lead carries \`stageEnteredAt\` and
-  \`lastContactAt\` (null until a contact note is logged). Typed fields filter
+  defaults to false, so the quarantine is opt-in. \`inStageOver\`,
+  \`noContactOver\` and \`noReplyOver\` are whole hours (1 to 8760); a lead
+  never contacted (or never replied) counts as over. \`sort\` is \`created\`
+  (default), \`stageEntered\`, \`lastContact\`, \`lastReply\` or \`nextStep\`,
+  \`order\` is \`desc\` (default) or \`asc\`; leads with no value sort last
+  either way. Each lead carries \`stageEnteredAt\`, \`lastContactAt\` (null
+  until a contact is logged or an email sent) and \`lastReplyAt\` (null until
+  the lead replies by email; auto-replies do not count). Typed fields filter
   as \`f.<key>=value\` (a multi-select: holds that choice), \`f.<key>.gte=\` and
   \`f.<key>.lte=\` (numbers and dates), \`f.<key>.in=a,b\` (choices) and
   \`f.<key>.empty=true|false\`; \`fieldIssues=true\` keeps leads with an answer

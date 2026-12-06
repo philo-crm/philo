@@ -163,12 +163,18 @@ email to a lead goes out with that lead's own reply address, and:
 - **Attachments** become the lead's attachments, within the usual size and
   storage limits; one that does not fit is named in the message instead.
 - **Mail to `inbox@<reply domain>`** that is not a reply to something Philo
-  sent waits in the review queue, where anyone can file it on a lead or
-  discard it. Philo suggests leads with the sender's address but never files
+  sent waits under **Unfiled** in the top bar, where anyone can file it on a
+  lead or discard it (agents: `list_unmatched_messages`, `assign_message`,
+  `discard_message`). Philo suggests leads with the sender's address but never files
   on a guess. Queued mail is deleted after 30 days. Its attachments are not
   kept yet.
 - **Mail that fails DMARC** (the sender's domain does not vouch for it) is
   still filed, with a warning on the message.
+
+The lead list shows each lead's **Last reply**, can sort by it, and can filter
+to leads with no reply in 48 hours or 7 days. Set the reply domain under
+Server settings → Email → Replies; the card says whether the receiver is
+running.
 
 Without a reply domain, or with the receiver off, replies go to the Reply-to
 address as before.

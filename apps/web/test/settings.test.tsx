@@ -70,6 +70,19 @@ describe('Settings', () => {
     expect(api.emailSettings.smtpSecure).toBe(true)
   })
 
+  it('saves the reply domain, and says when the receiver is not running (ADR-0020)', async () => {
+    const api = installFakeApi()
+    renderSettings()
+    await loaded()
+
+    expect(screen.getByText(/receiver is not running/)).toBeDefined()
+    fireEvent.change(screen.getByLabelText('Reply domain'), { target: { value: 'Reply.Example.com' } })
+    save()
+
+    expect(await screen.findByText('Settings saved.')).toBeDefined()
+    expect(api.emailSettings.replyDomain).toBe('reply.example.com')
+  })
+
   it('leaves the stored password alone when the box is not touched', async () => {
     const api = installFakeApi()
     renderSettings()

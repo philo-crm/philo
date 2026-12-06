@@ -39,14 +39,17 @@ const SORTS: Record<string, { label: string; query: Pick<LeadQuery, 'sort' | 'or
   nextStep: { label: 'Next step, soonest', query: { sort: 'nextStep', order: 'asc' } },
   longestInStage: { label: 'Longest in stage', query: { sort: 'stageEntered', order: 'asc' } },
   recentContact: { label: 'Recently contacted', query: { sort: 'lastContact', order: 'desc' } },
+  recentReply: { label: 'Recently replied', query: { sort: 'lastReply', order: 'desc' } },
 }
 
 /** Timer filters a follow-up promise is usually made in. */
-const WAITING: Record<string, { label: string; query: Pick<LeadQuery, 'inStageOver' | 'noContactOver'> }> = {
+const WAITING: Record<string, { label: string; query: Pick<LeadQuery, 'inStageOver' | 'noContactOver' | 'noReplyOver'> }> = {
   any: { label: 'Any', query: {} },
   noContact24: { label: 'No contact in 24 h', query: { noContactOver: 24 } },
   noContact48: { label: 'No contact in 48 h', query: { noContactOver: 48 } },
   noContact168: { label: 'No contact in 7 days', query: { noContactOver: 168 } },
+  noReply48: { label: 'No reply in 48 h', query: { noReplyOver: 48 } },
+  noReply168: { label: 'No reply in 7 days', query: { noReplyOver: 168 } },
   inStage48: { label: 'In stage over 48 h', query: { inStageOver: 48 } },
   inStage168: { label: 'In stage over 7 days', query: { inStageOver: 168 } },
 }
@@ -408,6 +411,7 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
                 {!isSpam && <th scope="col">Stage</th>}
                 {!isSpam && <th scope="col">In stage</th>}
                 {!isSpam && <th scope="col">Last contact</th>}
+                {!isSpam && <th scope="col">Last reply</th>}
                 {!isSpam && <th scope="col">Next step</th>}
                 <th scope="col">Source</th>
                 <th scope="col">Received</th>
@@ -441,6 +445,14 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
                       title={lead.lastContactAt === null ? undefined : formatDateTime(lead.lastContactAt)}
                     >
                       {lead.lastContactAt === null ? 'None' : `${formatElapsed(lead.lastContactAt)} ago`}
+                    </td>
+                  )}
+                  {!isSpam && (
+                    <td
+                      className="muted numeric"
+                      title={lead.lastReplyAt === null ? undefined : formatDateTime(lead.lastReplyAt)}
+                    >
+                      {lead.lastReplyAt === null ? 'None' : `${formatElapsed(lead.lastReplyAt)} ago`}
                     </td>
                   )}
                   {!isSpam && (
