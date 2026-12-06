@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { StageRule } from '../src/api.ts'
+import type { ChecklistItem, FieldDefinition, StageRule } from '../src/api.ts'
 import { actorLabel } from '../src/format.ts'
 import { FunnelSettings } from '../src/FunnelSettings.tsx'
 import { ruleSentence } from '../src/FunnelRules.tsx'
@@ -98,13 +98,100 @@ describe('rule sentences', () => {
     { id: 1, name: 'New' },
     { id: 2, name: 'Declined' },
   ] as unknown as Parameters<typeof ruleSentence>[1]
+  const fields = [
+    field({ key: 'years', label: 'Years of experience', type: 'number' }),
+    field({ key: 'licence', label: 'Licence', type: 'select', options: [{ value: 'a', label: 'Class A' }, { value: 'b', label: 'Class B' }] }),
+    field({ key: 'truck', label: 'Owns a truck', type: 'boolean' }),
+  ]
+  const items = [item({ key: 'refs', question: 'References checked?' })]
 
-  it('says how many answer conditions a rule tests, with or without a wait — ADR-0016', () => {
-    const answers = [{ field: 'years', op: 'lt' as const, value: 2 }]
-    expect(ruleSentence(stageRule({ condition: null, hours: null, answers }), stages)).toBe('When 1 answer condition holds in New, move to Declined.')
-    expect(ruleSentence(stageRule({ condition: 'time_in_stage', hours: 24, answers: [...answers, ...answers] }), stages)).toBe(
-      'After 24 hours in the stage in New, if 2 answer conditions hold, move to Declined.',
+  it('spells out answer conditions, with or without a wait — ADR-0016', () => {
+    const years = { field: 'years', op: 'lt' as const, value: 2 }
+    expect(ruleSentence(stageRule({ condition: null, hours: null, answers: [years] }), stages, fields, items)).toBe(
+      'In New, when Years of experience is under 2, move to Declined.',
     )
+    expect(
+      ruleSentence(
+        stageRule({ condition: 'time_in_stage', hours: 24, answers: [{ checklist: 'flag' }, { check: 'refs', result: 'unknown' }] }),
+        stages,
+        fields,
+        items,
+      ),
+    ).toBe('After 24 hours in the stage in New, if the checklist is flagged and “References checked?” is not answered, move to Declined.')
+    expect(
+      ruleSentence(
+        stageRule({
+          condition: null,
+          hours: null,
+          answers: [
+            { field: 'licence', op: 'in', value: ['a', 'b'] },
+            { field: 'truck', op: 'eq', value: false },
+            { field: 'years', op: 'empty' },
+          ],
+        }),
+        stages,
+        fields,
+        items,
+      ),
+    ).toBe('In New, when Licence is any of Class A or Class B, Owns a truck is no and Years of experience has no answer, move to Declined.')
     expect(ruleSentence(stageRule(), stages)).toBe('After 48 hours with no contact in New, move to Declined.')
   })
 })
+
+describe('the answer condition editor', () => {
+  it('adds a no-wait rule on a field and the checklist — ADR-0016', async () => {
+    const api = installFakeApi({
+      fields: [field({ key: 'years', label: 'Years of experience', type: 'number' })],
+      checklistItems: [item({ key: 'refs', question: 'References checked?' })],
+    })
+    render(<FunnelSettings section="rules" onSessionExpired={vi.fn()} />)
+    const form = await screen.findByRole('form', { name: 'Add a rule' })
+    await within(form).findByRole('option', { name: 'No wait: act on answers alone' })
+    fireEvent.change(within(form).getByLabelText('Wait'), { target: { value: 'none' } })
+    expect(within(form).queryByLabelText('Hours')).toBeNull()
+    expect(within(form).getByText('With no wait, add at least one condition.')).toBeDefined()
+    expect((within(form).getByRole('button', { name: 'Add rule' }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(within(form).getByRole('button', { name: 'Add a condition' }))
+    const first = within(form).getByRole('group', { name: 'Condition 1' })
+    fireEvent.change(within(first).getByLabelText('Test'), { target: { value: 'lt' } })
+    expect(within(form).getByText('Finish each condition, or remove it.')).toBeDefined()
+    fireEvent.change(within(first).getByLabelText('Value'), { target: { value: '2' } })
+
+    fireEvent.click(within(form).getByRole('button', { name: 'Add a condition' }))
+    const second = within(form).getByRole('group', { name: 'Condition 2' })
+    fireEvent.change(within(second).getByLabelText('Condition 2'), { target: { value: 'check:refs' } })
+    fireEvent.change(within(second).getByLabelText('Is'), { target: { value: 'flag' } })
+
+    fireEvent.click(within(form).getByRole('button', { name: 'Add rule' }))
+    expect(await screen.findByText('Rule added. It is off until you turn it on.')).toBeDefined()
+    expect(api.rules).toMatchObject([
+      {
+        condition: null,
+        hours: null,
+        answers: [
+          { field: 'years', op: 'lt', value: 2 },
+          { check: 'refs', result: 'flag' },
+        ],
+        enabled: false,
+      },
+    ])
+    expect(await screen.findByText('In New, when Years of experience is under 2 and “References checked?” is flagged, move to Contacted.')).toBeDefined()
+  })
+
+  it('offers no answer conditions in a funnel with no fields or checklist', async () => {
+    installFakeApi()
+    render(<FunnelSettings section="rules" onSessionExpired={vi.fn()} />)
+    const form = await screen.findByRole('form', { name: 'Add a rule' })
+    expect(within(form).queryByRole('button', { name: 'Add a condition' })).toBeNull()
+    expect(within(form).queryByRole('option', { name: 'No wait: act on answers alone' })).toBeNull()
+  })
+})
+
+function field(overrides: Partial<FieldDefinition> & Pick<FieldDefinition, 'key' | 'label' | 'type'>): FieldDefinition {
+  return { id: 1, funnelId: 1, options: [], intakeKeys: [], position: 0, createdAt: '2026-07-01T12:00:00.000Z', ...overrides }
+}
+
+function item(overrides: Partial<ChecklistItem> & Pick<ChecklistItem, 'key' | 'question'>): ChecklistItem {
+  return { id: 1, funnelId: 1, position: 0, createdAt: '2026-07-01T12:00:00.000Z', ...overrides }
+}

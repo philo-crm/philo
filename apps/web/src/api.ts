@@ -96,6 +96,9 @@ export type {
   NewNote,
   ContactKind,
   RuleCondition,
+  AnswerCondition,
+  FieldAnswerOp,
+  NewStageRule,
   StageRecord,
   StageRule,
   StageRulePreview,
@@ -129,6 +132,7 @@ export const BOARD_COLUMN_SIZE = 25
 export {
   CHANGE_TYPES,
   MAX_RULE_HOURS,
+  MAX_RULE_ANSWERS,
   RULE_PREVIEW_LIMIT,
   CHECKLIST_RESULTS,
   CONTACT_KINDS,
