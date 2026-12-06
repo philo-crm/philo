@@ -1,6 +1,6 @@
 # 0021 — Google Ads conversions: the Data Manager API, and how Philo gets Google credentials
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Amends:** [ADR-0015](0015-conversion-tracking-integrations.md), the
   adapter interface (a platform's phone normalization) and the "OAuth consent
