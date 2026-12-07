@@ -39,9 +39,8 @@ import {
   type StageRulePreview,
   type LeadDetail,
   type LeadPage,
-  type LeadSort,
+  type LeadQuery as SdkLeadQuery,
   type NewNote,
-  type NextStepFilter,
   type NextStepPatch,
   type ScheduleSettings,
   type LeadRecord,
@@ -136,18 +135,8 @@ export type {
 } from '@philo/sdk'
 
 /** The screens always say which view they want and page explicitly. */
-export interface LeadQuery {
-  /** Left out lists every funnel's leads. */
-  funnelId?: number | undefined
-  stageId?: number | undefined
-  search?: string | undefined
+export interface LeadQuery extends SdkLeadQuery {
   isSpam: boolean
-  inStageOver?: number | undefined
-  noContactOver?: number | undefined
-  noReplyOver?: number | undefined
-  nextStep?: NextStepFilter | undefined
-  sort?: LeadSort | undefined
-  order?: 'asc' | 'desc' | undefined
   limit: number
   offset: number
 }

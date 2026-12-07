@@ -81,12 +81,12 @@ describe('the lead list', () => {
     expect(await screen.findByText(/Nothing is due/)).toBeDefined()
   })
 
-  it('filters by next step from the toolbar', async () => {
+  it('filters by next step from the search box', async () => {
     const api = installFakeApi({ leads: [makeLead({ id: 1, name: 'Free' })] })
     render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
     await screen.findByText('Free')
 
-    fireEvent.change(screen.getByLabelText('Next step'), { target: { value: 'overdue' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search' }), { target: { value: 'next:overdue' } })
     await waitFor(() => expect(api.calls.findLast((entry) => entry.path === '/api/v1/leads')?.query.get('nextStep')).toBe('overdue'))
   })
 })

@@ -224,23 +224,27 @@ describe('funnel-scoped leads', () => {
     expect(screen.queryByText('Sam Reyes')).toBeNull()
     // The list never asked for every funnel before it knew which was selected.
     expect(api.calls.filter((call) => call.path === '/api/v1/leads').every((call) => call.query.get('funnel') === '1')).toBe(true)
+    const search = screen.getByRole('combobox', { name: 'Search' })
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Funnel' }), { target: { value: 'all' } })
+    fireEvent.change(search, { target: { value: 'funnel:all' } })
     await screen.findByText('Sam Reyes')
     expect(screen.getByText('Owner-operators · Lease review')).toBeDefined()
-    // Stage names repeat across funnels, so there is no stage filter across them.
-    expect(screen.queryByRole('combobox', { name: 'Stage' })).toBeNull()
+    // Stage names repeat across funnels, so a stage needs one funnel.
+    fireEvent.change(search, { target: { value: 'funnel:all stage:"Lease review"' } })
+    expect(await screen.findByText(/needs one funnel/)).toBeDefined()
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Funnel' }), { target: { value: '2' } })
+    fireEvent.change(search, { target: { value: 'funnel:owner-operators stage:"lease review"' } })
     await waitFor(() => expect(screen.queryByText('Dana Okafor')).toBeNull())
-    expect(api.calls.some((call) => call.path === '/api/v1/leads' && call.query.get('funnel') === '2')).toBe(true)
-    const stage = await screen.findByRole('combobox', { name: 'Stage' })
-    expect(within(stage).getByRole('option', { name: 'Lease review' })).toBeDefined()
-    // Choosing a funnel here is choosing it everywhere.
-    expect(window.localStorage.getItem('philo.funnel')).toBe('2')
+    await waitFor(() =>
+      expect(
+        api.calls.some((call) => call.path === '/api/v1/leads' && call.query.get('funnel') === '2' && call.query.get('stage') === '10'),
+      ).toBe(true),
+    )
+    // Naming a funnel in the search reads it here only; the top bar keeps its own.
+    expect(window.localStorage.getItem('philo.funnel')).not.toBe('2')
   })
 
-  it('leaves "All funnels" when the top bar switches funnel', async () => {
+  it('follows the top bar when the search names no funnel', async () => {
     twoFunnels({
       leads: [
         makeLead({ id: 1, name: 'Dana Okafor' }),
@@ -254,14 +258,11 @@ describe('funnel-scoped leads', () => {
       </>,
     )
     await screen.findByText('Dana Okafor')
-    fireEvent.change(screen.getByRole('combobox', { name: 'Funnel' }), { target: { value: 'all' } })
-    await screen.findByText('Sam Reyes')
 
     switchTo('Owner-operators', 'Default')
 
     await waitFor(() => expect(screen.queryByText('Dana Okafor')).toBeNull())
-    expect(screen.getByText('Sam Reyes')).toBeDefined()
-    expect((screen.getByRole('combobox', { name: 'Funnel' }) as HTMLSelectElement).value).toBe('2')
+    expect(await screen.findByText('Sam Reyes')).toBeDefined()
   })
 
   it('moves a lead into another funnel at its first stage', async () => {

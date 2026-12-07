@@ -8,6 +8,9 @@ const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toI
 /** Comfortably past the list's 250ms search debounce. */
 const SETTLE_MS = 400
 
+const searchBox = () => screen.getByRole('combobox', { name: 'Search' })
+const typeSearch = (value: string) => fireEvent.change(searchBox(), { target: { value } })
+
 function leads() {
   return [
     makeLead({ id: 1, name: 'Dana Okafor', phone: '555-0100', fields: { endorsements: 'hazmat' } }),
@@ -22,7 +25,6 @@ describe('LeadList', () => {
 
     expect(await screen.findByText('Dana Okafor')).toBeDefined()
     expect(screen.getByText('lead1@example.com · 555-0100')).toBeDefined()
-    // Scoped to the table: the stage filter lists every stage name too.
     expect(within(screen.getByRole('table')).getByText('Contacted')).toBeDefined()
     expect(screen.getByText('2 leads')).toBeDefined()
   })
@@ -32,7 +34,7 @@ describe('LeadList', () => {
     render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
     await screen.findByText('Sam Reyes')
 
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'hazmat' } })
+    typeSearch('hazmat')
 
     await waitForElementToBeRemoved(() => screen.queryByText('Sam Reyes'))
     expect(screen.getByText('Dana Okafor')).toBeDefined()
@@ -46,7 +48,7 @@ describe('LeadList', () => {
     render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
     await screen.findByText('Dana Okafor')
 
-    fireEvent.change(await screen.findByLabelText('Stage'), { target: { value: '2' } })
+    typeSearch('stage:contacted')
 
     await waitForElementToBeRemoved(() => screen.queryByText('Dana Okafor'))
     expect(screen.getByText('Sam Reyes')).toBeDefined()
@@ -70,12 +72,12 @@ describe('LeadList', () => {
     expect(table.getAllByText('None')).toHaveLength(2)
     expect(table.getByText('5h ago')).toBeDefined()
 
-    fireEvent.change(screen.getByLabelText('Waiting'), { target: { value: 'noContact24' } })
+    typeSearch('no-contact:24h')
     await waitForElementToBeRemoved(() => screen.queryByText('Dana Okafor'))
     expect(screen.getByText('Sam Reyes')).toBeDefined()
     expect(api.calls.some((call) => call.query.get('noContactOver') === '24')).toBe(true)
 
-    fireEvent.change(screen.getByLabelText('Waiting'), { target: { value: 'noReply48' } })
+    typeSearch('no-reply:2d')
     await waitFor(() => expect(api.calls.some((call) => call.query.get('noReplyOver') === '48')).toBe(true))
 
     fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'longestInStage' } })
@@ -200,16 +202,136 @@ describe('LeadList', () => {
     render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
     await screen.findByText('Kim Lee')
 
-    fireEvent.change(screen.getByLabelText('Ad source'), { target: { value: ' facebook ' } })
+    typeSearch(' source:facebook ')
     await waitForElementToBeRemoved(() => screen.queryByText('Sam Reyes'), { timeout: SETTLE_MS * 3 })
     expect(screen.getByText('Dana Okafor')).toBeDefined()
     expect(screen.queryByText('Kim Lee')).toBeNull()
     expect(api.calls.some((call) => call.query.get('utmSource') === 'facebook')).toBe(true)
 
-    fireEvent.change(screen.getByLabelText('Ad source'), { target: { value: '' } })
-    fireEvent.change(screen.getByLabelText('Campaign'), { target: { value: 'WINTER' } })
+    typeSearch('campaign:WINTER')
     expect(await screen.findByText('Sam Reyes', {}, { timeout: SETTLE_MS * 3 })).toBeDefined()
     expect(screen.queryByText('Kim Lee')).toBeNull()
     expect(api.calls.some((call) => call.query.get('utmCampaign') === 'WINTER' && !call.query.has('utmSource'))).toBe(true)
+  })
+
+  it('does not run a search with a mistake in it, and says what is wrong — ADR-0022', async () => {
+    const api = installFakeApi({ leads: leads() })
+    render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+    await screen.findByText('Sam Reyes')
+    const before = api.calls.filter((call) => call.path === '/api/v1/leads').length
+
+    typeSearch('hazmat stage:nowhere')
+
+    expect(await screen.findByText(/has no stage named “nowhere”/, {}, { timeout: SETTLE_MS * 3 })).toBeDefined()
+    // The list keeps what it had rather than showing a broader one than asked for.
+    expect(screen.getByText('Sam Reyes')).toBeDefined()
+    expect(api.calls.filter((call) => call.path === '/api/v1/leads')).toHaveLength(before)
+
+    typeSearch('hazmat stag:contacted')
+    expect(await screen.findByText(/There is no stag: filter. Did you mean stage:\?/, {}, { timeout: SETTLE_MS * 3 })).toBeDefined()
+  })
+
+  it('shows each filter as a chip that removes it', async () => {
+    const api = installFakeApi({ leads: leads() })
+    render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+    await screen.findByText('Sam Reyes')
+
+    typeSearch('dana no-contact:2d')
+    expect(await screen.findByText('No contact for 2 days')).toBeDefined()
+    await waitFor(() =>
+      expect(api.calls.some((call) => call.query.get('noContactOver') === '48' && call.query.get('search') === 'dana')).toBe(true),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove No contact for 2 days' }))
+    expect((searchBox() as HTMLInputElement).value).toBe('dana')
+    await waitFor(() => {
+      const last = api.calls.findLast((call) => call.path === '/api/v1/leads')
+      expect(last?.query.get('search')).toBe('dana')
+      expect(last?.query.has('noContactOver')).toBe(false)
+    })
+  })
+
+  it('keeps the search in the URL, and opens on it', async () => {
+    const api = installFakeApi({ leads: leads() })
+    window.history.replaceState(null, '', '/leads?q=hazmat')
+    render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+
+    expect((searchBox() as HTMLInputElement).value).toBe('hazmat')
+    await screen.findByText('Dana Okafor')
+    expect(api.calls.filter((call) => call.path === '/api/v1/leads').every((call) => call.query.get('search') === 'hazmat')).toBe(true)
+
+    typeSearch('stage:Contacted')
+    await waitFor(() => expect(window.location.search).toBe('?q=stage%3AContacted'))
+    typeSearch('')
+    await waitFor(() => expect(window.location.search).toBe(''))
+  })
+
+  it('offers operators, then their values, as it is typed', async () => {
+    installFakeApi({ leads: leads() })
+    render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+    await screen.findByText('Sam Reyes')
+
+    const box = searchBox() as HTMLInputElement
+    box.focus()
+    fireEvent.change(box, { target: { value: 'sta', selectionStart: 3 } })
+    const listbox = await screen.findByRole('listbox', { name: 'Suggestions' })
+    expect(within(listbox).getByRole('option', { name: /stage:/ })).toBeDefined()
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(box.value).toBe('stage:')
+
+    fireEvent.change(box, { target: { value: 'stage:con', selectionStart: 9 } })
+    const option = await screen.findByRole('option', { name: 'Contacted' })
+    fireEvent.mouseDown(option)
+    expect(box.value).toBe('stage:Contacted ')
+    expect(await screen.findByText('Stage: Contacted')).toBeDefined()
+  })
+
+  it('lists the operators under Filters, and adds one when picked', async () => {
+    installFakeApi({ leads: leads() })
+    render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+    await screen.findByText('Sam Reyes')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    fireEvent.click(screen.getByRole('button', { name: 'next:overdue' }))
+    expect((searchBox() as HTMLInputElement).value).toBe('next:')
+  })
+
+  it('takes typed-field and checklist filters the toolbar never had — ADR-0014', async () => {
+    const api = installFakeApi({ leads: leads() })
+    api.fields.push({
+      id: 1,
+      funnelId: 1,
+      key: 'years',
+      label: 'Years driving',
+      type: 'number',
+      options: [],
+      intakeKeys: [],
+      position: 0,
+      createdAt: new Date().toISOString(),
+    })
+    render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+    await screen.findByText('Sam Reyes')
+
+    typeSearch('f.years>=2 has:issues')
+    expect(await screen.findByText('Years driving ≥ 2')).toBeDefined()
+    await waitFor(() =>
+      expect(api.calls.some((call) => call.query.get('f.years.gte') === '2' && call.query.get('fieldIssues') === 'true')).toBe(true),
+    )
+
+    typeSearch('f.nope:1')
+    expect(await screen.findByText(/has no field “nope”/, {}, { timeout: SETTLE_MS * 3 })).toBeDefined()
+  })
+
+  it('takes words and dates in the spam view, and nothing that needs a stage', async () => {
+    const api = installFakeApi({ leads: [makeLead({ id: 3, name: 'Bot Submission', isSpam: true })] })
+    render(<LeadList isSpam onSessionExpired={vi.fn()} />)
+    await screen.findByText('Bot Submission')
+
+    typeSearch('stage:new')
+    expect(await screen.findByText(/not available in Spam/, {}, { timeout: SETTLE_MS * 3 })).toBeDefined()
+
+    typeSearch('after:2026-01-01')
+    await waitFor(() => expect(api.calls.some((call) => call.query.has('createdAfter'))).toBe(true))
+    expect(api.calls.some((call) => call.path === '/api/v1/stages')).toBe(false)
   })
 })

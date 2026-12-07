@@ -694,6 +694,137 @@ main {
   min-width: 18rem;
 }
 
+/* ---- lead search box (ADR-0022) ---------------------------------------- */
+
+/* Top-aligned, so opening the help list does not push Sort down beside it. */
+.lead-toolbar {
+  align-items: flex-start;
+}
+
+.lead-search {
+  position: relative;
+  flex: 1 1 28rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.lead-search-row {
+  position: relative;
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-end;
+}
+
+.lead-search-field {
+  flex: 1 1 auto;
+}
+
+.lead-search-field input[type='search'] {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.lead-search-suggestions {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  z-index: 30;
+  min-width: min(22rem, 100%);
+  max-width: 100%;
+  margin: 0;
+  padding: 0.375rem;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+.lead-search-suggestions li {
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.lead-search-suggestions li[aria-selected='true'] {
+  background: var(--accent-soft);
+}
+
+.lead-search-suggestion {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+}
+
+.lead-search-help {
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.lead-search-help p {
+  margin: 0 0 0.5rem;
+}
+
+.lead-search-help ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 0.35rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lead-search-help code {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.lead-search-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.25rem 0.1rem 0.6rem;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+
+.chip-error {
+  background: var(--error-bg);
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.chip-remove {
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 999px;
+  color: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chip-remove:hover:not(:disabled) {
+  background: rgb(0 0 0 / 0.08);
+}
+
 .empty {
   margin: 0;
   padding: 1.5rem;
@@ -1859,7 +1990,8 @@ fieldset.field {
     box-sizing: border-box;
   }
 
-  .toolbar .field:first-child {
+  .toolbar .field:first-child,
+  .toolbar .lead-search {
     flex: 1 1 100%;
   }
 
