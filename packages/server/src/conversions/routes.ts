@@ -1,15 +1,17 @@
-import type { Context, Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { actorOf, type AuthEnv } from '../auth/middleware.ts'
 import type { Db } from '../db/index.ts'
 import { parseFunnelParam } from '../funnels/service.ts'
 import { readJsonBody } from '../json-body.ts'
-import { testConnection, type ConversionTuning } from './dispatch.ts'
+import { sendContext, testConnection, type ConversionTuning } from './dispatch.ts'
+import { finishGoogleSignIn, startGoogleSignIn, trimTrailingSlashes } from './google-signin.ts'
 import {
   createConnection,
   deleteConnection,
   findTarget,
   listConnections,
+  storedSecret,
   updateConnection,
   type ConversionError,
 } from './service.ts'
@@ -40,6 +42,23 @@ function fail(c: Context, error: ConversionError) {
 }
 
 /**
+ * Credentials Philo stopped keeping — cleared, replaced or deleted with the
+ * connection — are handed back to the platform to forget, where it has a way
+ * (Google's refresh tokens, ADR-0021). Best effort, after the answer.
+ */
+function revokeDropped(
+  before: ReturnType<typeof storedSecret>,
+  after: ReturnType<typeof storedSecret>,
+  tuning: ConversionTuning | undefined,
+): void {
+  if (before === null || before.provider.revoke === undefined) return
+  if (after !== null && JSON.stringify(after.secret) === JSON.stringify(before.secret)) return
+  const parsed = before.provider.parseSecret(before.secret)
+  if (!parsed.ok) return
+  void before.provider.revoke(parsed.value, sendContext(tuning ?? {})).catch(() => undefined)
+}
+
+/**
  * A funnel's conversion tracking connections — ADR-0015, under
  * `/funnels/{id}/conversions`. Reading the list is open to every user, without
  * credentials; everything else is configuration, left off USER_API_ROUTES in
@@ -47,7 +66,7 @@ function fail(c: Context, error: ConversionError) {
  */
 export function registerConversionRoutes(
   routes: Hono<AuthEnv>,
-  deps: { db: Db; conversionTuning?: ConversionTuning | undefined },
+  deps: { db: Db; publicBaseUrl: string; conversionTuning?: ConversionTuning | undefined },
 ): void {
   routes.get('/:id/conversions', (c) => {
     const funnelId = parseId(c.req.param('id'))
@@ -69,8 +88,11 @@ export function registerConversionRoutes(
     const id = parseId(c.req.param('connectionId'))
     const body = await readJsonBody(c)
     if (funnelId === undefined || id === undefined || body === undefined) return c.json({ error: 'invalid_request' }, 400)
+    const before = storedSecret(deps.db, funnelId, id)
     const result = updateConnection(deps.db, funnelId, id, body)
-    return result.ok ? c.json({ connection: result.value }) : fail(c, result.error)
+    if (!result.ok) return fail(c, result.error)
+    revokeDropped(before, storedSecret(deps.db, funnelId, id), deps.conversionTuning)
+    return c.json({ connection: result.value })
   })
 
   /** Answers with the connections that remain. */
@@ -78,8 +100,11 @@ export function registerConversionRoutes(
     const funnelId = parseId(c.req.param('id'))
     const id = parseId(c.req.param('connectionId'))
     if (funnelId === undefined || id === undefined) return c.json({ error: 'invalid_request' }, 400)
+    const before = storedSecret(deps.db, funnelId, id)
     const result = deleteConnection(deps.db, funnelId, id)
-    return result.ok ? c.json({ connections: result.value }) : fail(c, result.error)
+    if (!result.ok) return fail(c, result.error)
+    revokeDropped(before, null, deps.conversionTuning)
+    return c.json({ connections: result.value })
   })
 
   /** One call to the platform now, answered with how it went — a refused one is still a 200. */
@@ -92,4 +117,45 @@ export function registerConversionRoutes(
     const outcome = await testConnection(deps.db, target.value, deps.conversionTuning)
     return c.json({ outcome: { at: new Date().toISOString(), status: outcome.status, ok: outcome.ok, error: outcome.error } })
   })
+
+  /**
+   * Google's consent page for a connection that signs in with the operator's
+   * OAuth client — ADR-0021. The PWA sends the browser there; Google sends it
+   * back to the callback, outside the API (google-signin.ts).
+   */
+  routes.post('/:id/conversions/:connectionId/google/authorize', (c) => {
+    const funnelId = parseId(c.req.param('id'))
+    const id = parseId(c.req.param('connectionId'))
+    if (funnelId === undefined || id === undefined) return c.json({ error: 'invalid_request' }, 400)
+    const result = startGoogleSignIn(deps.db, funnelId, id, deps.publicBaseUrl)
+    return result.ok ? c.json(result.value) : fail(c, result.error)
+  })
+}
+
+/**
+ * Where Google sends the browser back after "Sign in with Google" — ADR-0021.
+ * Reached without a Philo credential: it acts only on a state Philo issued to
+ * an admin minutes ago, once, and answers with a redirect to the funnel's Ad
+ * tracking screen carrying a result code, never a token.
+ */
+export function createGoogleCallbackRoutes(deps: {
+  db: Db
+  publicBaseUrl: string
+  appUrl: string
+  conversionTuning?: ConversionTuning | undefined
+}): Hono {
+  const routes = new Hono()
+  routes.get('/callback', async (c) => {
+    const { result } = await finishGoogleSignIn(
+      deps.db,
+      { state: c.req.query('state'), code: c.req.query('code'), error: c.req.query('error') },
+      deps.publicBaseUrl,
+      sendContext(deps.conversionTuning ?? {}),
+    )
+    c.header('Cache-Control', 'no-store')
+    // The code was in this request's URL: the next page must not be told it.
+    c.header('Referrer-Policy', 'no-referrer')
+    return c.redirect(`${trimTrailingSlashes(deps.appUrl)}/funnel/tracking?google=${result}`, 303)
+  })
+  return routes
 }

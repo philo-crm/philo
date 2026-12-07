@@ -6,8 +6,10 @@ import {
   DATA_MANAGER_SCOPE,
   googleProvider,
   INGEST_URL,
+  REVOKE_URL,
   serviceAccountAssertion,
   TOKEN_URL,
+  type ServiceAccountSecret,
 } from '../src/conversions/google.ts'
 import { ChangeFeed } from '../src/events/feed.ts'
 import { cleanupTestApps, createTestApp, defaultFormKey, jsonPost, setupAdmin, type TestApp } from './support/app.ts'
@@ -24,6 +26,7 @@ afterEach(() => {
 })
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
+const sha256Base64url = (value: string) => createHash('sha256').update(value).digest('base64url')
 
 const { privateKey: PRIVATE_KEY } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -40,6 +43,10 @@ const KEY_FILE = JSON.stringify({
 })
 const GCLID = 'Cj0KCQiA-example_gclid.123'
 const ACCESS_TOKEN = 'ya29.example-access-token'
+const REFRESH_TOKEN = '1//example-refresh-token'
+const SIGNED_IN = 'owner@example.com'
+const ID_TOKEN = `e30.${Buffer.from(JSON.stringify({ email: SIGNED_IN, sub: '1' })).toString('base64url')}.sig`
+const CLIENT_ID = '1234-abc.apps.googleusercontent.com'
 
 interface Call {
   url: string
@@ -57,12 +64,19 @@ function google(ingestAnswers: Answer[] = [200], tokenAnswers: Answer[] = [200])
   let tokens = 0
   const fetch = async (url: string, init: RequestInit) => {
     const raw = typeof init.body === 'string' ? init.body : ''
-    if (url === TOKEN_URL) {
+    if (url === REVOKE_URL) {
       calls.push({ url, init, body: undefined, form: new URLSearchParams(raw) })
+      return new Response('{}', { status: 200 })
+    }
+    if (url === TOKEN_URL) {
+      const form = new URLSearchParams(raw)
+      calls.push({ url, init, body: undefined, form })
       const next = tokenAnswers[Math.min(tokens++, tokenAnswers.length - 1)]!
-      const [status, answer] = Array.isArray(next)
-        ? next
-        : [next, { access_token: ACCESS_TOKEN, expires_in: 3599, token_type: 'Bearer' }]
+      const granted =
+        form.get('grant_type') === 'authorization_code'
+          ? { access_token: ACCESS_TOKEN, expires_in: 3599, refresh_token: REFRESH_TOKEN, id_token: ID_TOKEN }
+          : { access_token: ACCESS_TOKEN, expires_in: 3599, token_type: 'Bearer' }
+      const [status, answer] = Array.isArray(next) ? next : [next, granted]
       return new Response(JSON.stringify(answer), { status })
     }
     calls.push({ url, init, body: raw === '' ? undefined : (JSON.parse(raw) as Record<string, unknown>), form: undefined })
@@ -153,11 +167,12 @@ describe('Google normalization', () => {
     expect(googleProvider.normalizeId('fbc', GCLID)).toBeUndefined()
     expect(googleProvider.parseConfig({ customerId: '123-456-7890' })).toEqual({
       ok: true,
-      value: { customerId: '1234567890', loginCustomerId: '', auth: 'service_account' },
+      value: { customerId: '1234567890', loginCustomerId: '', auth: 'service_account', clientId: '' },
     })
     expect(googleProvider.parseConfig({ customerId: '12345' }).ok).toBe(false)
     expect(googleProvider.parseConfig({ customerId: '1234567890', loginCustomerId: 'x' }).ok).toBe(false)
     expect(googleProvider.parseConfig({ customerId: '1234567890', auth: 'oauth' }).ok).toBe(false)
+    expect(googleProvider.parseConfig({ customerId: '1234567890', auth: 'other' }).ok).toBe(false)
   })
 
   it('keeps only the email and key from a key file, and refuses anything else', () => {
@@ -176,7 +191,7 @@ describe('Google normalization', () => {
   it('signs a JWT Google can check with the key', () => {
     const parsed = googleProvider.parseSecret({ serviceAccountKey: KEY_FILE })
     if (!parsed.ok) throw new Error('unparsed')
-    const jwt = serviceAccountAssertion(parsed.value, 1_700_000_000_000)
+    const jwt = serviceAccountAssertion(parsed.value as ServiceAccountSecret, 1_700_000_000_000)
     const [header, claims, signature] = jwt.split('.')
     expect(JSON.parse(Buffer.from(header!, 'base64url').toString())).toEqual({ alg: 'RS256', typ: 'JWT' })
     expect(JSON.parse(Buffer.from(claims!, 'base64url').toString())).toEqual({
@@ -349,5 +364,108 @@ describe('Google Test', () => {
     const res = await h.api(`/funnels/${h.funnelId}/conversions/${id}/test`, { method: 'POST' })
     expect(await res.json()).toMatchObject({ outcome: { ok: true } })
     expect(h.calls.map((call) => call.url)).toEqual([TOKEN_URL])
+  })
+})
+
+async function oauthConnection(h: Harness) {
+  const created = await connect(h, {
+    config: { customerId: '1234567890', auth: 'oauth', clientId: CLIENT_ID },
+    secret: { clientSecret: 'GOCSPX-client-secret' },
+    stageEvents: [{ stageId: h.stages[0]!.id, eventName: '555' }],
+    clickIdKeys: { gclid: 'gclid_field' },
+  })
+  expect(created.status).toBe(201)
+  return created.body.connection
+}
+
+async function authorize(h: Harness, id: number) {
+  const res = await h.api(`/funnels/${h.funnelId}/conversions/${id}/google/authorize`, { method: 'POST' })
+  return { status: res.status, body: (await res.json()) as { url: string; redirectUri: string; error?: string } }
+}
+
+const callback = (h: Harness, query: string) => h.testApp.app.request(`/conversions/google/callback?${query}`)
+
+describe('Sign in with Google', () => {
+  it('cannot turn on before someone signs in', async () => {
+    const h = await harness()
+    const connection = await oauthConnection(h)
+    expect(connection).toMatchObject({ hasSecret: true, credentialLabel: null })
+    expect((await patch(h, connection.id, { enabled: true })).status).toBe(422)
+  })
+
+  it('signs in through the operator\'s client and keeps the refresh token, never answering it', async () => {
+    const h = await harness()
+    const { id } = await oauthConnection(h)
+    const started = await authorize(h, id)
+    expect(started.status).toBe(200)
+    const url = new URL(started.body.url)
+    expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth')
+    expect(url.searchParams.get('client_id')).toBe(CLIENT_ID)
+    expect(url.searchParams.get('redirect_uri')).toBe(started.body.redirectUri)
+    expect(started.body.redirectUri).toMatch(/\/conversions\/google\/callback$/)
+    expect(url.searchParams.get('scope')).toBe(`${DATA_MANAGER_SCOPE} openid email`)
+    expect(url.searchParams.get('access_type')).toBe('offline')
+    expect(url.searchParams.get('prompt')).toBe('consent')
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+    const state = url.searchParams.get('state')!
+
+    const res = await callback(h, `state=${state}&code=4/the-code`)
+    expect(res.status).toBe(303)
+    expect(res.headers.get('location')).toMatch(/\/funnel\/tracking\?google=connected$/)
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+    const exchange = h.calls.find((call) => call.form?.get('grant_type') === 'authorization_code')!
+    expect(exchange.form?.get('code')).toBe('4/the-code')
+    expect(exchange.form?.get('client_secret')).toBe('GOCSPX-client-secret')
+    expect(exchange.form?.get('redirect_uri')).toBe(started.body.redirectUri)
+    expect(sha256Base64url(exchange.form!.get('code_verifier')!)).toBe(url.searchParams.get('code_challenge'))
+
+    const listed = (await (await h.api(`/funnels/${h.funnelId}/conversions`)).json()) as { connections: unknown[] }
+    expect(listed.connections[0]).toMatchObject({ credentialLabel: SIGNED_IN, hasSecret: true })
+    expect(JSON.stringify(listed)).not.toContain(REFRESH_TOKEN)
+
+    // The state is spent.
+    const again = await callback(h, `state=${state}&code=4/the-code`)
+    expect(again.headers.get('location')).toMatch(/google=expired$/)
+
+    // Sending now uses the refresh token.
+    expect((await patch(h, id, { enabled: true })).status).toBe(200)
+    await submit(h, { email: 'a@example.com', gclid_field: GCLID })
+    await settle(() => h.ingestCalls().length > 0)
+    const refresh = h.calls.find((call) => call.form?.get('grant_type') === 'refresh_token')!
+    expect(refresh.form?.get('refresh_token')).toBe(REFRESH_TOKEN)
+    expect(refresh.form?.get('client_id')).toBe(CLIENT_ID)
+  })
+
+  it('answers an unknown state or a refusal without touching the connection', async () => {
+    const h = await harness()
+    const { id } = await oauthConnection(h)
+    expect((await callback(h, 'state=forged&code=x')).headers.get('location')).toMatch(/google=expired$/)
+    const state = new URL((await authorize(h, id)).body.url).searchParams.get('state')!
+    expect((await callback(h, `state=${state}&error=access_denied`)).headers.get('location')).toMatch(/google=denied$/)
+    expect(h.calls.filter((call) => call.url === TOKEN_URL)).toHaveLength(0)
+  })
+
+  it('does not sign in a connection whose account changed meanwhile', async () => {
+    const h = await harness()
+    const { id } = await oauthConnection(h)
+    const state = new URL((await authorize(h, id)).body.url).searchParams.get('state')!
+    await patch(h, id, { config: { customerId: '9999999999' }, secret: { clientSecret: 'GOCSPX-other' } })
+    expect((await callback(h, `state=${state}&code=x`)).headers.get('location')).toMatch(/google=changed$/)
+  })
+
+  it('refuses to start for a service account connection', async () => {
+    const h = await harness()
+    const id = await enabled(h)
+    expect((await authorize(h, id)).body).toMatchObject({ error: 'invalid_config' })
+  })
+
+  it('asks Google to forget the refresh token when the connection is deleted', async () => {
+    const h = await harness()
+    const { id } = await oauthConnection(h)
+    const state = new URL((await authorize(h, id)).body.url).searchParams.get('state')!
+    await callback(h, `state=${state}&code=x`)
+    await h.api(`/funnels/${h.funnelId}/conversions/${id}`, { method: 'DELETE' })
+    await settle(() => h.calls.some((call) => call.url === REVOKE_URL))
+    expect(h.calls.find((call) => call.url === REVOKE_URL)?.form?.get('token')).toBe(REFRESH_TOKEN)
   })
 })

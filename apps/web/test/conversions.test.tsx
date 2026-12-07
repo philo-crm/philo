@@ -101,6 +101,39 @@ describe('Google Ads ad tracking', () => {
   })
 })
 
+describe('Sign in with Google', () => {
+  it('connects with an OAuth client, then sends the browser to Google', async () => {
+    const api = installFakeApi()
+    const assign = vi.fn()
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as Location)
+    render(<FunnelSettings section="tracking" onSessionExpired={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText(/With Sign in with Google/))
+    const form = await screen.findByRole('form', { name: 'Connect Google Ads' })
+    expect(within(form).getByText(/\/conversions\/google\/callback as an authorized redirect URI/)).toBeDefined()
+    fireEvent.change(within(form).getByLabelText(/^Customer ID/), { target: { value: '1234567890' } })
+    fireEvent.change(within(form).getByLabelText(/^OAuth client ID/), { target: { value: '1-a.apps.googleusercontent.com' } })
+    fireEvent.change(within(form).getByLabelText('OAuth client secret'), { target: { value: 'GOCSPX-secret' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Connect' }))
+
+    expect(await screen.findByText(/Sign in with Google, pick the stages/)).toBeDefined()
+    expect(api.conversions[0]).toMatchObject({ provider: 'google', config: { auth: 'oauth', clientId: '1-a.apps.googleusercontent.com' } })
+    expect(await screen.findByText('Not signed in with Google yet.')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }))
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.google.com/o/oauth2/v2/auth?state=fake'))
+  })
+
+  it('says how a sign-in ended, once', async () => {
+    window.history.replaceState(null, '', '/funnel/tracking?google=failed')
+    installFakeApi({
+      conversions: [googleConnection({ config: { customerId: '1234567890', auth: 'oauth', clientId: 'x.apps.googleusercontent.com' }, credentialLabel: 'owner@example.com' })],
+    })
+    render(<FunnelSettings section="tracking" onSessionExpired={vi.fn()} />)
+    expect(await screen.findByText(/Google refused the sign-in/)).toBeDefined()
+    expect(window.location.search).toBe('')
+    expect(await screen.findByRole('button', { name: 'Sign in again' })).toBeDefined()
+  })
+})
+
 describe('funnel ad tracking settings', () => {
   it('connects Meta off, without ever showing the token back', async () => {
     const api = installFakeApi()

@@ -80,6 +80,13 @@ export interface ConversionProvider<Config = Record<string, unknown>, Secret = R
   normalizePhone?(digits: string): string
   /** Who the stored credentials sign in as, safe to show beside the connection (never the secret itself). */
   credentialLabel?(secret: Secret): string
+  /**
+   * Whether these credentials can send yet. Default: any the adapter parses.
+   * Google's sign-in has a client secret before it has a refresh token — ADR-0021.
+   */
+  canSend?(config: Config, secret: Secret): boolean
+  /** Asks the platform to forget credentials Philo is dropping. Best effort; failures are ignored. */
+  revoke?(secret: Secret, context: SendContext): Promise<void>
   send(conversions: Conversion[], config: Config, secret: Secret, context: SendContext): Promise<SendOutcome>
   /**
    * The settings screen's Test: the platform's test event where it has one, else a credentials check.

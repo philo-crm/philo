@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   apiErrorMessage,
+  fetchChecklist,
+  fetchFields,
   fetchLeads,
   fetchStages,
-  MAX_UTM_LENGTH,
   promoteLead,
   PAGE_SIZE,
 } from './api.ts'
@@ -15,6 +16,8 @@ import { useLiveChanges } from './live.ts'
 import { firstFailure } from './http.ts'
 import { Link } from './router.tsx'
 import { useResource, useSessionGuard } from './useResource.ts'
+import { funnelInView, removeToken, resolveSearch, tokenize, type SearchContext } from './leadSearch.ts'
+import { LeadSearchBox } from './LeadSearchBox.tsx'
 
 export interface LeadListProps {
   /** The spam view is the same list over the quarantine — see DESIGN.md (Intake endpoint). */
@@ -30,8 +33,8 @@ export interface LeadListProps {
 /** Long enough that typing a name is one query, short enough to feel live. */
 const SEARCH_DEBOUNCE_MS = 250
 
-const ALL_STAGES = 'all'
-const ALL_FUNNELS = 'all'
+/** What the follow-up view opens on — ADR-0017, written as the box would — ADR-0022. */
+const FOLLOW_UPS_QUERY = 'next:due'
 
 /** The orders the list offers — ADR-0014, ADR-0017. The first is the server's default. */
 const SORTS: Record<string, { label: string; query: Pick<LeadQuery, 'sort' | 'order'> }> = {
@@ -42,47 +45,29 @@ const SORTS: Record<string, { label: string; query: Pick<LeadQuery, 'sort' | 'or
   recentReply: { label: 'Recently replied', query: { sort: 'lastReply', order: 'desc' } },
 }
 
-/** Timer filters a follow-up promise is usually made in. */
-const WAITING: Record<string, { label: string; query: Pick<LeadQuery, 'inStageOver' | 'noContactOver' | 'noReplyOver'> }> = {
-  any: { label: 'Any', query: {} },
-  noContact24: { label: 'No contact in 24 h', query: { noContactOver: 24 } },
-  noContact48: { label: 'No contact in 48 h', query: { noContactOver: 48 } },
-  noContact168: { label: 'No contact in 7 days', query: { noContactOver: 168 } },
-  noReply48: { label: 'No reply in 48 h', query: { noReplyOver: 48 } },
-  noReply168: { label: 'No reply in 7 days', query: { noReplyOver: 168 } },
-  inStage48: { label: 'In stage over 48 h', query: { inStageOver: 48 } },
-  inStage168: { label: 'In stage over 7 days', query: { inStageOver: 168 } },
+/** The box's text as the URL carries it, so a filtered list can be bookmarked and gone back to — ADR-0022. */
+function initialSearch(fallback: string): string {
+  const params = new URLSearchParams(window.location.search)
+  return params.get('q') ?? fallback
 }
 
-/** The next-step filter — ADR-0017. */
-const NEXT_STEPS: Record<string, { label: string; query: Pick<LeadQuery, 'nextStep'> }> = {
-  any: { label: 'Any', query: {} },
-  due: { label: 'Due today or overdue', query: { nextStep: 'due' } },
-  overdue: { label: 'Overdue', query: { nextStep: 'overdue' } },
-  set: { label: 'Has a next step', query: { nextStep: 'set' } },
-  none: { label: 'No next step', query: { nextStep: 'none' } },
+function writeSearchToUrl(text: string, fallback: string) {
+  const url = new URL(window.location.href)
+  if (text === fallback) url.searchParams.delete('q')
+  else url.searchParams.set('q', text)
+  const next = `${url.pathname}${url.search}${url.hash}`
+  if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+    window.history.replaceState(window.history.state, '', next)
+  }
 }
 
 export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadListProps) {
-  const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('')
-  /**
-   * "All funnels", remembered with the funnel selected when it was picked, so
-   * choosing another funnel in the top bar ends it rather than leaving the
-   * list and the switcher naming different things.
-   */
-  const [acrossUnder, setAcrossUnder] = useState<{ funnelId: number | undefined } | undefined>(undefined)
-  const [stageFilter, setStageFilter] = useState<{ funnelId: number | undefined; stageId: number | undefined }>({
-    funnelId: undefined,
-    stageId: undefined,
-  })
-  const [paging, setPaging] = useState<{ funnelId: number | undefined; offset: number }>({ funnelId: undefined, offset: 0 })
+  const fallbackSearch = followUps ? FOLLOW_UPS_QUERY : ''
+  const [searchInput, setSearchInput] = useState(() => initialSearch(fallbackSearch))
+  /** The box's text once typing has settled: what is read into a query. */
+  const [search, setSearch] = useState(() => searchInput.trim())
+  const [paging, setPaging] = useState<{ key: string; offset: number }>({ key: '', offset: 0 })
   const [sortKey, setSortKey] = useState(followUps ? 'nextStep' : 'newest')
-  const [waitingKey, setWaitingKey] = useState('any')
-  /** Attribution filters as typed, and as applied — ADR-0018. Exact matches, ignoring case. */
-  const [utmInput, setUtmInput] = useState({ source: '', campaign: '' })
-  const [utm, setUtm] = useState({ source: '', campaign: '' })
-  const [nextStepKey, setNextStepKey] = useState(followUps ? 'due' : 'any')
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [promotingId, setPromotingId] = useState<number | undefined>(undefined)
 
@@ -99,78 +84,111 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
     const timer = window.setTimeout(() => {
       applied.current = next
       setSearch(next)
-      // A narrowed result set has no page three; staying on it would show an
-      // empty table for a search that matched plenty.
-      setPaging((previous) => ({ ...previous, offset: 0 }))
+      writeSearchToUrl(next, fallbackSearch)
     }, SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [searchInput])
-
-  // The same debounce for the attribution filters, inert until one changes.
-  const appliedUtm = useRef(utm)
-  useEffect(() => {
-    const next = { source: utmInput.source.trim(), campaign: utmInput.campaign.trim() }
-    if (next.source === appliedUtm.current.source && next.campaign === appliedUtm.current.campaign) return
-    const timer = window.setTimeout(() => {
-      appliedUtm.current = next
-      setUtm(next)
-      setPaging((previous) => ({ ...previous, offset: 0 }))
-    }, SEARCH_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [utmInput])
+  }, [searchInput, fallbackSearch])
 
   const funnels = useFunnels()
-  const [selectedFunnel, selectFunnel] = useSelectedFunnel(funnels.data)
+  const [selectedFunnel] = useSelectedFunnel(funnels.data)
   const multiFunnel = (funnels.data?.length ?? 0) > 1
-  // The list follows the funnel chosen in the top bar, like the board — unless
-  // it was asked to look across all of them. The spam view has no funnels.
-  const acrossFunnels = acrossUnder !== undefined && acrossUnder.funnelId === selectedFunnel
-  const funnelId = isSpam || !multiFunnel || acrossFunnels ? undefined : selectedFunnel
-  // A stage filter or a page belongs to the funnel it was set under; switching
-  // funnels, from here or from the top bar, starts both over.
-  const stageId = stageFilter.funnelId === funnelId ? stageFilter.stageId : undefined
-  const offset = paging.funnelId === funnelId ? paging.offset : 0
-  const setStageId = (id: number | undefined) => setStageFilter({ funnelId, stageId: id })
-  const setOffset = useCallback((next: number) => setPaging({ funnelId, offset: next }), [funnelId])
+  // `newer:` and `older:` count back from when the search was settled, not from
+  // each render, or the query would change under the list every time it drew.
+  const searchedAt = useMemo(() => (search === '' ? undefined : new Date()), [search])
+  const baseContext: SearchContext = { isSpam, funnels: funnels.data, selectedFunnelId: selectedFunnel, now: searchedAt }
+  // The funnel the box puts in view — `funnel:` or the top bar's. Stages,
+  // fields and checklist items are named against it.
+  const inView = funnelInView(tokenize(search), baseContext)
+  const inViewLive = funnelInView(tokenize(searchInput), baseContext)
+  // In a one-funnel instance the only funnel is the one in view.
+  const namesFunnel = isSpam ? undefined : multiFunnel ? inView.funnelId : funnels.data?.[0]?.id
+  const oneFunnel = !isSpam && funnels.data !== undefined && (!multiFunnel || inView.funnelId !== undefined)
   // Until the funnels are known, so the list does not flash every funnel's
   // leads before narrowing to the selected one.
   const ready = isSpam || funnels.data !== undefined || funnels.error !== undefined
 
+  // Not fetched in the spam view, which names no stages — a request whose
+  // answer nothing uses is one more thing that can fail for no reason.
+  // Each answer is tagged with the funnel it was asked for: the hook keeps the
+  // last answer on screen while the next loads, and a stage name must never be
+  // read against another funnel's stages.
+  const loadStages = useCallback(
+    async (signal: AbortSignal) => ({
+      funnelId: namesFunnel,
+      items: oneFunnel ? await fetchStages(signal, multiFunnel ? namesFunnel : undefined) : [],
+    }),
+    [oneFunnel, multiFunnel, namesFunnel],
+  )
+  const stages = useResource(loadStages)
+  // Fields and checklist items only matter once the box names one; until then
+  // nothing is fetched for them.
+  const wantsFields = oneFunnel && namesFunnel !== undefined && /(^|\s)(f\.|has:|no:)/i.test(searchInput)
+  const wantsChecklist = oneFunnel && namesFunnel !== undefined && /(^|\s)check\./i.test(searchInput)
+  const loadFields = useCallback(
+    async (signal: AbortSignal) => ({
+      funnelId: namesFunnel,
+      items: wantsFields ? await fetchFields(namesFunnel!, signal) : undefined,
+    }),
+    [wantsFields, namesFunnel],
+  )
+  const fields = useResource(loadFields)
+  const loadChecklist = useCallback(
+    async (signal: AbortSignal) => ({
+      funnelId: namesFunnel,
+      items: wantsChecklist ? await fetchChecklist(namesFunnel!, signal) : undefined,
+    }),
+    [wantsChecklist, namesFunnel],
+  )
+  const checklist = useResource(loadChecklist)
+  /** An answer for the funnel in view; `undefined` while that one is loading, `null` if it failed. */
+  function current<T>(resource: { data?: { funnelId: number | undefined; items: T } | undefined; error?: unknown; loading: boolean }) {
+    if (resource.error !== undefined && !resource.loading) return null
+    const data = resource.data
+    return data !== undefined && data.funnelId === namesFunnel ? data.items : undefined
+  }
+
+  const stageList = current(stages)
+  const context: SearchContext = {
+    ...baseContext,
+    // A stage list that failed to load names no stages; the error says why.
+    stages: stageList === null ? [] : stageList,
+    fields: current(fields),
+    checklist: current(checklist),
+  }
+  // Read twice: as typed, for the chips and suggestions, and as settled, for the
+  // query. A query with a mistake in it is not run — ADR-0022.
+  const live = resolveSearch(searchInput, inViewLive.funnelId === inView.funnelId ? context : baseContext)
+  const settled = resolveSearch(search, context)
+  // Compared as text: the resolved query is a new object every render.
+  const settledQuery =
+    !ready || settled.pending || settled.errors.length > 0 ? undefined : JSON.stringify(settled.query)
+  const [goodQuery, setGoodQuery] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    if (settledQuery !== undefined) setGoodQuery(settledQuery)
+  }, [settledQuery])
+  // A page belongs to the query it was read under; a new query starts on page one.
+  const queryKey = `${goodQuery ?? ''}|${sortKey}`
+  const offset = paging.key === queryKey ? paging.offset : 0
+  const setOffset = useCallback((next: number) => setPaging({ key: queryKey, offset: next }), [queryKey])
+
   const loadLeads = useCallback(
     (signal: AbortSignal) =>
-      ready
+      ready && goodQuery !== undefined
         ? fetchLeads(
             {
               isSpam,
-              funnelId,
-              stageId,
-              search,
-              // The quarantine is read newest first and has no stages to wait in.
+              ...(JSON.parse(goodQuery) as Partial<LeadQuery>),
+              // The quarantine is read newest first.
               ...(isSpam ? {} : SORTS[sortKey]?.query),
-              ...(isSpam ? {} : WAITING[waitingKey]?.query),
-              ...(isSpam ? {} : NEXT_STEPS[nextStepKey]?.query),
-              ...(isSpam ? {} : { utmSource: utm.source, utmCampaign: utm.campaign }),
               limit: PAGE_SIZE,
               offset,
             },
             signal,
           )
         : new Promise<never>(() => undefined),
-    [ready, isSpam, funnelId, stageId, search, sortKey, waitingKey, nextStepKey, utm, offset],
+    [ready, isSpam, goodQuery, sortKey, offset],
   )
   const page = useResource(loadLeads)
-  // Stages belong to a funnel (ADR-0009), so the stage filter offers one
-  // funnel's: the one chosen, or the only one there is. Across several funnels
-  // it is hidden rather than a list of same-named stages nobody can tell apart.
-  const showStageFilter = !isSpam && (!multiFunnel || funnelId !== undefined)
-
-  // Not fetched in the spam view, which shows no stage filter — a request whose
-  // answer nothing renders is one more thing that can fail for no reason.
-  const loadStages = useCallback(
-    (signal: AbortSignal) => (showStageFilter ? fetchStages(signal, funnelId) : Promise.resolve([])),
-    [showStageFilter, funnelId],
-  )
-  const stages = useResource(loadStages)
   // Anything that changes a lead can change which page it is on, so the page is
   // refetched; a funnel renamed or restaged changes the labels and the filter.
   useLiveChanges((events) => {
@@ -179,7 +197,7 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
       funnels.refresh()
       stages.refresh()
     }
-  }, funnelId)
+  }, inView.funnelId)
   const funnelNames = new Map((funnels.data ?? []).map((funnel) => [funnel.id, funnel.name]))
 
   // One error for the screen. A failed funnel load counts: it leaves the stage
@@ -191,6 +209,8 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
   // Promoting the last lead on a page leaves the caller looking at nothing;
   // step back rather than make them find the pagination control themselves.
   const pageData = page.data
+  // A search that opened with a mistake (from a bookmark, say) has nothing to show yet.
+  const blocked = goodQuery === undefined && settled.errors.length > 0
   useEffect(() => {
     if (pageData !== undefined && pageData.leads.length === 0 && pageData.offset > 0) {
       setOffset(Math.max(0, pageData.offset - PAGE_SIZE))
@@ -227,147 +247,39 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
         <div className="screen-title">
           <h1>{isSpam ? 'Spam' : followUps ? 'Follow-ups' : 'Leads'}</h1>
           <p className="count" aria-live="polite">
-            {page.loading && page.data === undefined
+            {blocked
+              ? 'Search not run'
+              : page.loading && page.data === undefined
               ? 'Loading…'
               : `${total} ${total === 1 ? 'lead' : 'leads'}`}
           </p>
         </div>
       </header>
 
-      <div className="toolbar">
-        <label className="field">
-          <span className="field-label">Search</span>
-          <input
-            type="search"
-            value={searchInput}
-            placeholder="Name, email, phone, answers"
-            onChange={(event) => setSearchInput(event.target.value)}
-          />
-        </label>
+      <div className="toolbar lead-toolbar">
+        <LeadSearchBox
+          value={searchInput}
+          onChange={setSearchInput}
+          context={context}
+          chips={live.chips}
+          // Mistakes show once typing has settled on them, not mid-word.
+          showErrors={searchInput.trim() === search}
+          onRemove={(chip) => {
+            const next = removeToken(searchInput, chip)
+            setSearchInput(next)
+          }}
+        />
 
-        {!isSpam && multiFunnel && (
-          <label className="field">
-            <span className="field-label">Funnel</span>
-            <select
-              value={funnelId === undefined ? ALL_FUNNELS : String(funnelId)}
-              onChange={(event) => {
-                const value = event.target.value
-                setAcrossUnder(value === ALL_FUNNELS ? { funnelId: selectedFunnel } : undefined)
-                if (value !== ALL_FUNNELS) selectFunnel(Number(value))
-              }}
-            >
-              <option value={ALL_FUNNELS}>All funnels</option>
-              {(funnels.data ?? []).map((funnel) => (
-                <option key={funnel.id} value={String(funnel.id)}>
-                  {funnel.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
-        {showStageFilter && (
-          <label className="field">
-            <span className="field-label">Stage</span>
-            <select
-              value={stageId === undefined ? ALL_STAGES : String(stageId)}
-              onChange={(event) => {
-                const value = event.target.value
-                setStageId(value === ALL_STAGES ? undefined : Number(value))
-                setOffset(0)
-              }}
-            >
-              <option value={ALL_STAGES}>All stages</option>
-              {(stages.data ?? []).map((stage) => (
-                <option key={stage.id} value={String(stage.id)}>
-                  {stage.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         {!isSpam && (
           <label className="field">
             <span className="field-label">Sort</span>
-            <select
-              value={sortKey}
-              onChange={(event) => {
-                setSortKey(event.target.value)
-                setOffset(0)
-              }}
-            >
+            <select value={sortKey} onChange={(event) => setSortKey(event.target.value)}>
               {Object.entries(SORTS).map(([key, sort]) => (
                 <option key={key} value={key}>
                   {sort.label}
                 </option>
               ))}
             </select>
-          </label>
-        )}
-
-        {!isSpam && (
-          <label className="field">
-            <span className="field-label">Next step</span>
-            <select
-              value={nextStepKey}
-              onChange={(event) => {
-                setNextStepKey(event.target.value)
-                setOffset(0)
-              }}
-            >
-              {Object.entries(NEXT_STEPS).map(([key, option]) => (
-                <option key={key} value={key}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
-        {!isSpam && (
-          <label className="field">
-            <span className="field-label">Waiting</span>
-            <select
-              value={waitingKey}
-              onChange={(event) => {
-                setWaitingKey(event.target.value)
-                setOffset(0)
-              }}
-            >
-              {Object.entries(WAITING).map(([key, waiting]) => (
-                <option key={key} value={key}>
-                  {waiting.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
-        {!isSpam && (
-          <label className="field">
-            <span className="field-label">Ad source</span>
-            <input
-              type="text"
-              value={utmInput.source}
-              maxLength={MAX_UTM_LENGTH}
-              placeholder="e.g. facebook"
-              title="The lead's utm_source, matched exactly, ignoring case"
-              onChange={(event) => setUtmInput((previous) => ({ ...previous, source: event.target.value }))}
-            />
-          </label>
-        )}
-
-        {!isSpam && (
-          <label className="field">
-            <span className="field-label">Campaign</span>
-            <input
-              type="text"
-              value={utmInput.campaign}
-              maxLength={MAX_UTM_LENGTH}
-              placeholder="utm_campaign"
-              title="The lead's utm_campaign, matched exactly, ignoring case"
-              onChange={(event) => setUtmInput((previous) => ({ ...previous, campaign: event.target.value }))}
-            />
           </label>
         )}
       </div>
@@ -378,27 +290,17 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
         </p>
       )}
 
-      {leads.length === 0 && !page.loading ? (
+      {/* Under a mistake the list is the last search's, so an empty one does not speak for this search. */}
+      {blocked || (leads.length === 0 && !page.loading && settled.errors.length > 0) ? null : leads.length === 0 &&
+        !page.loading ? (
         <p className="empty">
-          {isSpam
+          {isSpam && search === ''
             ? 'Nothing is quarantined.'
-            : followUps &&
-                nextStepKey === 'due' &&
-                search === '' &&
-                stageId === undefined &&
-                waitingKey === 'any' &&
-                utm.source === '' &&
-                utm.campaign === ''
+            : followUps && search === FOLLOW_UPS_QUERY
               ? 'Nothing is due. Every promise is kept or still ahead.'
-            : search !== '' ||
-                stageId !== undefined ||
-                funnelId !== undefined ||
-                waitingKey !== 'any' ||
-                nextStepKey !== 'any' ||
-                utm.source !== '' ||
-                utm.campaign !== ''
-              ? 'No leads match those filters.'
-              : 'No leads yet. They appear here as the intake form is submitted.'}
+              : search !== ''
+                ? 'No leads match that search.'
+                : 'No leads yet. They appear here as the intake form is submitted.'}
         </p>
       ) : (
         // Wrapped so a narrow screen scrolls the grid rather than the page.
@@ -428,7 +330,7 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
                   {!isSpam && (
                     <td>
                       <span className="tag">
-                        {multiFunnel && funnelId === undefined
+                        {multiFunnel && inView.funnelId === undefined
                           ? `${funnelNames.get(lead.funnelId) ?? 'Funnel'} · ${lead.stageName}`
                           : lead.stageName}
                       </span>

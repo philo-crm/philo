@@ -39,9 +39,8 @@ import {
   type StageRulePreview,
   type LeadDetail,
   type LeadPage,
-  type LeadSort,
+  type LeadQuery as SdkLeadQuery,
   type NewNote,
-  type NextStepFilter,
   type NextStepPatch,
   type ScheduleSettings,
   type LeadRecord,
@@ -136,18 +135,8 @@ export type {
 } from '@philo/sdk'
 
 /** The screens always say which view they want and page explicitly. */
-export interface LeadQuery {
-  /** Left out lists every funnel's leads. */
-  funnelId?: number | undefined
-  stageId?: number | undefined
-  search?: string | undefined
+export interface LeadQuery extends SdkLeadQuery {
   isSpam: boolean
-  inStageOver?: number | undefined
-  noContactOver?: number | undefined
-  noReplyOver?: number | undefined
-  nextStep?: NextStepFilter | undefined
-  sort?: LeadSort | undefined
-  order?: 'asc' | 'desc' | undefined
   limit: number
   offset: number
 }
@@ -945,6 +934,17 @@ export function updateConversionConnection(
   patch: ConversionConnectionInput,
 ): Promise<ConversionConnection> {
   return philo.funnels.conversions.update(funnelId, connectionId, patch)
+}
+
+/** Google's consent page for a connection that signs in with the operator's OAuth client — ADR-0021. */
+export function authorizeGoogleConnection(funnelId: number, connectionId: number): Promise<{ url: string; redirectUri: string }> {
+  return philo.funnels.conversions.googleAuthorize(funnelId, connectionId)
+}
+
+/** Where Google sends the browser back: the API server's callback, which the OAuth client must list. */
+export function googleRedirectUri(): string {
+  const api = (import.meta.env.VITE_PHILO_API_URL as string | undefined) || window.location.origin
+  return `${api.replace(/\/+$/, '')}/conversions/google/callback`
 }
 
 export function testConversionConnection(funnelId: number, connectionId: number): Promise<ConversionOutcome> {

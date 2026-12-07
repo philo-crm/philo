@@ -17,6 +17,7 @@ import { createEventRoutes } from './events/routes.ts'
 import type { ConversionTuning } from './conversions/dispatch.ts'
 import { createFunnelRoutes } from './funnels/routes.ts'
 import { createEmailPreviewFrameRoutes, EMAIL_PREVIEW_FRAME_PATH } from './email/preview-frame.ts'
+import { createGoogleCallbackRoutes } from './conversions/routes.ts'
 import { createIntakeRoutes, type IntakeTuning } from './intake/routes.ts'
 import {
   DEFAULT_ATTACHMENT_QUOTA,
@@ -424,6 +425,18 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
       },
       options.intakeTuning ?? {},
     ),
+  )
+
+  // Google's "Sign in with Google" lands here, outside the API: the browser
+  // carries no Philo credential on Google's redirect — ADR-0021.
+  app.route(
+    '/conversions/google',
+    createGoogleCallbackRoutes({
+      db: options.db,
+      publicBaseUrl: options.publicBaseUrl,
+      appUrl: options.appUrl,
+      conversionTuning: options.conversionTuning,
+    }),
   )
 
   // The one page the PWA frames: the email template preview, which needs a

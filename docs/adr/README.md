@@ -42,3 +42,4 @@ named `NNNN-short-kebab-title.md`.
 - [0019 — Two-way email on the lead: messages, reply tokens, IMAP intake](0019-two-way-email.md) (amends 0014's "moving sends nothing"; inbound transport amended by 0020)
 - [0020 — Inbound mail: a built-in SMTP receiver on a reply subdomain](0020-inbound-smtp-receiver.md) (amends 0019's IMAP intake and plus-addressed token)
 - [0021 — Google Ads conversions: the Data Manager API, and how Philo gets Google credentials](0021-google-ads-conversions.md) (amends 0015's adapter interface)
+- [0022 — One search box for the lead list, with operators, parsed in the PWA](0022-lead-search-operators.md)
