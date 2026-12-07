@@ -325,6 +325,9 @@ DEPLOYMENT.md (Backup).
   value that does not fit is dropped from it, never a reason to refuse the
   lead, and every key stays in `fields` as sent. The lead list filters by
   `utmSource`, `utmMedium` and `utmCampaign`, exact and ignoring case.
+  The PWA offers these and every other lead-list filter as operators in one
+  search box, parsed into the same query parameters
+  ([ADR-0022](adr/0022-lead-search-operators.md)).
   Philo cannot see the landing page, so the website captures these.
 - **Spam:** hidden honeypot field (`_hp`) + per-caller rate limit (in-process;
   single instance) + request size cap. Honeypot hits are **accepted with
