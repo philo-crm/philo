@@ -109,9 +109,14 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
 
   // Not fetched in the spam view, which names no stages — a request whose
   // answer nothing uses is one more thing that can fail for no reason.
+  // Each answer is tagged with the funnel it was asked for: the hook keeps the
+  // last answer on screen while the next loads, and a stage name must never be
+  // read against another funnel's stages.
   const loadStages = useCallback(
-    (signal: AbortSignal) =>
-      oneFunnel ? fetchStages(signal, multiFunnel ? namesFunnel : undefined) : Promise.resolve([]),
+    async (signal: AbortSignal) => ({
+      funnelId: namesFunnel,
+      items: oneFunnel ? await fetchStages(signal, multiFunnel ? namesFunnel : undefined) : [],
+    }),
     [oneFunnel, multiFunnel, namesFunnel],
   )
   const stages = useResource(loadStages)
@@ -120,21 +125,35 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
   const wantsFields = oneFunnel && namesFunnel !== undefined && /(^|\s)(f\.|has:|no:)/i.test(searchInput)
   const wantsChecklist = oneFunnel && namesFunnel !== undefined && /(^|\s)check\./i.test(searchInput)
   const loadFields = useCallback(
-    (signal: AbortSignal) => (wantsFields ? fetchFields(namesFunnel!, signal) : Promise.resolve(undefined)),
+    async (signal: AbortSignal) => ({
+      funnelId: namesFunnel,
+      items: wantsFields ? await fetchFields(namesFunnel!, signal) : undefined,
+    }),
     [wantsFields, namesFunnel],
   )
   const fields = useResource(loadFields)
   const loadChecklist = useCallback(
-    (signal: AbortSignal) => (wantsChecklist ? fetchChecklist(namesFunnel!, signal) : Promise.resolve(undefined)),
+    async (signal: AbortSignal) => ({
+      funnelId: namesFunnel,
+      items: wantsChecklist ? await fetchChecklist(namesFunnel!, signal) : undefined,
+    }),
     [wantsChecklist, namesFunnel],
   )
   const checklist = useResource(loadChecklist)
+  /** An answer for the funnel in view; `undefined` while that one is loading, `null` if it failed. */
+  function current<T>(resource: { data?: { funnelId: number | undefined; items: T } | undefined; error?: unknown; loading: boolean }) {
+    if (resource.error !== undefined && !resource.loading) return null
+    const data = resource.data
+    return data !== undefined && data.funnelId === namesFunnel ? data.items : undefined
+  }
 
+  const stageList = current(stages)
   const context: SearchContext = {
     ...baseContext,
-    stages: stages.loading && stages.data === undefined ? undefined : (stages.data ?? []),
-    fields: fields.error !== undefined ? null : fields.data,
-    checklist: checklist.error !== undefined ? null : checklist.data,
+    // A stage list that failed to load names no stages; the error says why.
+    stages: stageList === null ? [] : stageList,
+    fields: current(fields),
+    checklist: current(checklist),
   }
   // Read twice: as typed, for the chips and suggestions, and as settled, for the
   // query. A query with a mistake in it is not run — ADR-0022.
