@@ -339,10 +339,15 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 Types: \`lead.created\` (a form submission, a lead filed by hand, or one
 promoted out of spam), \`lead.updated\` (contact, details, a note or a file),
 \`lead.stage_changed\` (with \`data.from\`, which may be another funnel),
-\`lead.deleted\` (\`data.leadId\` only) and \`funnel.changed\` (its stages or
-name). Quarantined leads produce none. \`actor\` says who made the change, as
+\`lead.deleted\` (\`data.leadId\` only), \`funnel.changed\` (its stages or
+name) and \`lead.message\` (an email received or sent on a lead:
+\`data.leadId\` and \`data.message\` with \`id\`, \`direction\`, \`kind\`,
+\`status\`, \`auto\` and \`at\`, never the subject, body or addresses; read
+GET /leads/{id}/messages for those, and a \`lead.updated\` follows it).
+Quarantined leads produce none. \`actor\` says who made the change, as
 the lead timeline does: \`user:<id>\`, \`api_key:<id>\`, \`oauth:<client_id>\`,
-\`form:<form_key>\` or \`rule:<id>\` (a stage rule) — a receiver that writes back can skip its own changes by
+\`form:<form_key>\`, \`rule:<id>\` (a stage rule) or \`system\` (a reply the
+mail receiver filed by itself) — a receiver that writes back can skip its own changes by
 it. A body looks like:
 
     {"id":"<uuid>","type":"lead.stage_changed","occurredAt":"...","actor":"api_key:2",

@@ -39,6 +39,6 @@ named `NNNN-short-kebab-title.md`.
 - [0016 — Stage rules that read typed field values and checklist results](0016-rules-read-answers.md) (amends 0014's stage rules)
 - [0017 — A next-step date on each lead, with a daily follow-up digest](0017-next-step-date.md) (amends 0004's new-lead-only trigger)
 - [0018 — Lead attribution: UTM tags, referrer and click ids, first touch](0018-lead-attribution.md) (amends 0015's readable ids)
-- [0019 — Two-way email on the lead: messages, reply tokens, IMAP intake](0019-two-way-email.md) (amends 0014's "moving sends nothing"; inbound transport amended by 0020)
+- [0019 — Two-way email on the lead: messages, reply tokens, IMAP intake](0019-two-way-email.md) (amends 0014's "moving sends nothing"; inbound transport amended by 0020; change events and reply notifications made precise 2026-12-07)
 - [0020 — Inbound mail: a built-in SMTP receiver on a reply subdomain](0020-inbound-smtp-receiver.md) (amends 0019's IMAP intake and plus-addressed token)
 - [0021 — Google Ads conversions: the Data Manager API, and how Philo gets Google credentials](0021-google-ads-conversions.md) (amends 0015's adapter interface)

@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChangeFeed } from '../src/events/feed.ts'
+import { leadMessages, leads } from '../src/db/schema.ts'
 import { signPayload, startWebhookDelivery } from '../src/webhooks/deliver.ts'
 import { MAX_WEBHOOKS } from '../src/webhooks/service.ts'
 import { cleanupTestApps, createTestApp, defaultFormKey, jsonPost, setupAdmin, type TestApp } from './support/app.ts'
@@ -349,6 +350,40 @@ describe('delivery', () => {
     await settle(() => received.length > 0)
     const { data } = JSON.parse(received[0]!.body) as { data: { lead: { id: number } } }
     expect((await h.api(`/leads/${data.lead.id}`, { method: 'DELETE' })).status).toBe(204)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+
+    expect(received).toHaveLength(1)
+  })
+
+  it('does not resend a lead.message about a lead deleted while its retry waits', async () => {
+    const { received, at } = await receiver([500, 204])
+    const h = await harness([100])
+    await register(h, { url: at(), events: ['lead.message'] })
+    await submit(h.testApp, 'dana@example.com')
+    const [lead] = h.testApp.db.select().from(leads).all()
+    const [row] = h.testApp.db
+      .insert(leadMessages)
+      .values({
+        leadId: lead!.id,
+        direction: 'in',
+        status: 'received',
+        kind: 'reply',
+        fromAddr: 'dana@example.com',
+        toAddr: 'inbox@reply.example.com',
+        subject: 'Re: Hello',
+        bodyText: 'Hi',
+        messageId: '<retry@example.com>',
+        actor: 'system',
+        sentAt: new Date(),
+      })
+      .returning({ id: leadMessages.id })
+      .all()
+    h.feed.publishMessage(h.testApp.db, row!.id)
+    await settle(() => received.length > 0)
+    const body = JSON.parse(received[0]!.body) as { type: string; data: Record<string, unknown> }
+    expect(body).toMatchObject({ type: 'lead.message', data: { leadId: lead!.id } })
+    expect(received[0]!.body).not.toContain('dana@example.com')
+    expect((await h.api(`/leads/${lead!.id}`, { method: 'DELETE' })).status).toBe(204)
     await new Promise((resolve) => setTimeout(resolve, 200))
 
     expect(received).toHaveLength(1)

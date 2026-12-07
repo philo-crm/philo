@@ -768,8 +768,9 @@ export interface ChangeEvent {
   /**
    * Who made it, as the lead timeline names it: `user:<id>` (the person, from
    * the PWA), `api_key:<id>`, `oauth:<client_id>` (an agent or connector), or
-   * `form:<form_key>` (an intake submission). A receiver that writes back can
-   * skip its own changes by this.
+   * `form:<form_key>` (an intake submission), `rule:<id>` (a stage rule), or
+   * `system` (a reply the mail receiver filed by itself). A receiver that
+   * writes back can skip its own changes by this.
    */
   actor: string
   /** For a moved lead, the funnel it is in now; `data.from` says where it was. */
@@ -779,6 +780,21 @@ export interface ChangeEvent {
     lead?: LeadRecord
     leadId?: number
     from?: { id: number; name: string; funnelId: number }
+    /**
+     * `lead.message` only, beside `leadId`: a message that was received or
+     * sent on the lead — ADR-0019. Metadata only; read the thread for the
+     * subject, body and addresses.
+     */
+    message?: {
+      id: number
+      direction: 'in' | 'out'
+      kind: 'composed' | 'stage_email' | 'reply' | 'imported'
+      status: 'received' | 'sent'
+      /** Inbound: an auto-reply or bulk mail. */
+      auto: boolean
+      /** When it was sent or received. */
+      at: string
+    }
   }
 }
 

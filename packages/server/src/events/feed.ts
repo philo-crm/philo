@@ -7,7 +7,9 @@
 
 import { randomUUID } from 'node:crypto'
 import type { Principal } from '../auth/middleware.ts'
+import { eq } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
+import { leadMessages } from '../db/schema.ts'
 import { findLead, type LeadRecord } from '../leads/service.ts'
 
 export const CHANGE_TYPES = [
@@ -16,6 +18,7 @@ export const CHANGE_TYPES = [
   'lead.stage_changed',
   'lead.deleted',
   'funnel.changed',
+  'lead.message',
 ] as const
 export type ChangeType = (typeof CHANGE_TYPES)[number]
 
@@ -24,12 +27,34 @@ export type ChangeType = (typeof CHANGE_TYPES)[number]
  * request (`user:<id>`, `api_key:<id>`, `oauth:<client_id>`), or the form a
  * submission came through (`form:<form_key>`).
  */
-export type ChangeActor = Principal['actor'] | `form:${string}` | `rule:${number}`
+export type ChangeActor = Principal['actor'] | `form:${string}` | `rule:${number}` | 'system'
+
+const ACTOR_PATTERN = /^(?:user:\d+|api_key:\d+|oauth:.+|form:.+|rule:\d+|system)$/
+
+/** A stored actor string (a message's `actor`) as a change actor; anything unrecognised is `system`. */
+export function toChangeActor(raw: string): ChangeActor {
+  return ACTOR_PATTERN.test(raw) ? (raw as ChangeActor) : 'system'
+}
 
 export interface StageRef {
   id: number
   name: string
   funnelId: number
+}
+
+/**
+ * `lead.message`'s view of a message — ADR-0019, "Changes and reply
+ * notifications". Metadata only: no subject, body or address.
+ */
+export interface MessageRef {
+  id: number
+  direction: 'in' | 'out'
+  kind: 'composed' | 'stage_email' | 'reply' | 'imported'
+  status: 'received' | 'sent'
+  /** Inbound: an auto-reply or bulk mail. */
+  auto: boolean
+  /** When it was sent or received. */
+  at: string
 }
 
 export interface ChangeEvent {
@@ -50,6 +75,8 @@ export interface ChangeEvent {
     leadId?: number
     /** `lead.stage_changed` only: where it was. May be in another funnel. */
     from?: StageRef
+    /** `lead.message` only, beside `leadId`. */
+    message?: MessageRef
   }
 }
 
@@ -88,7 +115,7 @@ export class ChangeFeed {
    */
   publishLead(
     db: Db,
-    type: Exclude<ChangeType, 'lead.deleted' | 'funnel.changed'>,
+    type: Exclude<ChangeType, 'lead.deleted' | 'funnel.changed' | 'lead.message'>,
     leadId: number,
     actor: ChangeActor,
     from?: StageRef,
@@ -96,6 +123,46 @@ export class ChangeFeed {
     const lead = findLead(db, leadId)
     if (lead === undefined || lead.isSpam) return
     this.publish(type, lead.funnelId, actor, from === undefined ? { lead } : { lead, from })
+  }
+
+  /**
+   * `lead.message` for a stored message that is `received` or `sent` on a
+   * lead outside the quarantine — ADR-0019. Anything else publishes nothing.
+   * `actor` defaults to the message's own. Answers the actor it was
+   * published as, or undefined when it was not.
+   */
+  publishMessage(db: Db, messageId: number, actor?: ChangeActor): ChangeActor | undefined {
+    const [row] = db.select().from(leadMessages).where(eq(leadMessages.id, messageId)).limit(1).all()
+    if (row === undefined || row.leadId === null) return undefined
+    if (row.status !== 'received' && row.status !== 'sent') return undefined
+    const lead = findLead(db, row.leadId)
+    if (lead === undefined || lead.isSpam) return undefined
+    const message: MessageRef = {
+      id: row.id,
+      direction: row.direction,
+      kind: row.kind,
+      status: row.status,
+      auto: row.auto,
+      at: (row.sentAt ?? row.createdAt).toISOString(),
+    }
+    const by = actor ?? toChangeActor(row.actor)
+    this.publish('lead.message', lead.funnelId, by, { leadId: lead.id, message })
+    return by
+  }
+
+  /**
+   * After messages were stored on one lead: `lead.message` for each, then
+   * one `lead.updated` if any was published. Never throws — the mail is
+   * already committed, and a listener's trouble is not the sender's.
+   */
+  publishMessages(db: Db, leadId: number, messageIds: readonly number[], actor?: ChangeActor): void {
+    try {
+      let by: ChangeActor | undefined
+      for (const id of messageIds) by = this.publishMessage(db, id, actor) ?? by
+      if (by !== undefined) this.publishLead(db, 'lead.updated', leadId, by)
+    } catch (error: unknown) {
+      console.error(`lead ${leadId}: could not publish its messages`, error)
+    }
   }
 
   get listenerCount(): number {

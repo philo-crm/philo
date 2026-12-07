@@ -4,9 +4,10 @@ import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser'
 import { SMTPServer, type SMTPServerAddress, type SMTPServerDataStream, type SMTPServerSession } from 'smtp-server'
 import type { Db } from '../db/index.ts'
 import { readEmailSettings } from '../email/settings.ts'
+import type { ChangeFeed } from '../events/feed.ts'
 import type { AttachmentQuota } from '../leads/attachments.ts'
 import { textOfHtml } from '../messages/service.ts'
-import { fileInbound, purgeUnmatched, type InboundMail } from './file.ts'
+import { fileInbound, purgeUnmatched, type FileOutcome, type InboundMail } from './file.ts'
 import { setReceiving } from './state.ts'
 import { INBOX_LOCAL_PART, isReplyToken, leadIdForToken } from './tokens.ts'
 
@@ -47,6 +48,18 @@ export interface ReceiverOptions {
   senderHourly?: number | undefined
   /** Replaced in tests, which have no DNS. */
   checkDmarc?: DmarcCheck | undefined
+  /** Where a message stored on a lead is announced — ADR-0019, #144. */
+  changes?: ChangeFeed | undefined
+}
+
+/**
+ * `lead.message` per message newly stored on a lead, then one `lead.updated`.
+ * A duplicate or mail left in the review queue announces nothing. Never throws.
+ */
+export function publishFiled(changes: ChangeFeed | undefined, db: Db, outcome: FileOutcome): void {
+  if (changes === undefined) return
+  if (outcome.status === 'filed' && outcome.leadId !== null) changes.publishMessages(db, outcome.leadId, [outcome.id])
+  else if (outcome.status === 'imported') changes.publishMessages(db, outcome.leadId, outcome.ids)
 }
 
 export interface RunningReceiver {
@@ -255,12 +268,15 @@ export async function startReceiver(options: ReceiverOptions): Promise<RunningRe
           helo: session.hostNameAppearsAs,
           sender: envelopeFrom,
         }).catch(() => false)
+        let outcome: FileOutcome
         try {
-          fileInbound(db, mail, options.quota)
+          outcome = fileInbound(db, mail, options.quota)
         } catch (error: unknown) {
           console.error('smtp receiver: could not store a message', error)
           throw smtpError(451, '4.3.0 Could not store the message, try again later')
         }
+        // After the commit, and outside the 451 path: the message is stored.
+        publishFiled(options.changes, db, outcome)
       })().then(
         () => callback(),
         (error: unknown) => {

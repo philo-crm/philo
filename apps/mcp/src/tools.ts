@@ -1518,7 +1518,8 @@ function registerWebhookTools(server: McpServer, philo: PhiloClient): void {
       title: 'Register a webhook',
       description:
         'Posts each change to `url` as JSON while Philo runs: lead.created, lead.updated, ' +
-        'lead.stage_changed, lead.deleted (id only), funnel.changed. Each POST carries ' +
+        'lead.stage_changed, lead.deleted (id only), funnel.changed, lead.message (an email sent or ' +
+        'received on a lead: ids and metadata, no subject or body). Each POST carries ' +
         'X-Philo-Signature: sha256=HMAC-SHA256(secret, "<X-Philo-Timestamp>.<body>"). ' +
         'The secret is in this answer and nowhere else — hand it to the receiver now. For a ' +
         'receiver that only accepts a static key, set authHeader as well. Failures are retried twice; deliveries are best-effort, so reconcile with list_leads if ' +

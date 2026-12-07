@@ -67,7 +67,7 @@ export function createMessageQueueRoutes(deps: MessageQueueRoutesDeps): Hono<Aut
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
     const result = assignUnmatched(deps.db, id, body['leadId'], actorOf(c), deps.attachmentQuota)
     if (!result.ok) return c.json({ error: result.error }, STATUS[result.error])
-    if (result.value.leadId !== null) deps.changes.publishLead(deps.db, 'lead.updated', result.value.leadId, actorOf(c))
+    if (result.value.leadId !== null) deps.changes.publishMessages(deps.db, result.value.leadId, [result.value.id], actorOf(c))
     return c.json({ message: result.value })
   })
 

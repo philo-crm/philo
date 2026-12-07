@@ -13,6 +13,7 @@ import { combineLeadCreatedHooks } from './notify.ts'
 import { loadOrCreateSigningKey } from './oauth/signing-key.ts'
 import { loadOrCreateVapidKeys } from './push/keys.ts'
 import { createLiveLeadHook, LiveFeed } from './push/live.ts'
+import { startReplyNotifications } from './push/replies.ts'
 import { createLeadPushHook, resetSubscriptionsForNewKeys } from './push/service.ts'
 import { startWebhookDelivery } from './webhooks/deliver.ts'
 import { startConversionDelivery } from './conversions/dispatch.ts'
@@ -73,8 +74,10 @@ export function bootServer(config: Config): BootedServer {
   startConversionDelivery(db, changeFeed)
   // The one unattended writer — ADR-0014. Publishes its own moves.
   startRuleRunner(db, changeFeed)
+  // "Reply received", by push and in-app, for a reply the receiver filed — ADR-0019, #144.
+  startReplyNotifications({ db, appUrl: config.appUrl, changes: changeFeed, live: liveFeed, push: pushDeps })
   // Messages to leads still queued, from before a restart or awaiting a retry — ADR-0019.
-  startMessageSender({ db, createSender })
+  startMessageSender({ db, createSender, changes: changeFeed })
 
   const app = createApp({
     db,
@@ -104,11 +107,11 @@ export function bootServer(config: Config): BootedServer {
   return {
     app,
     changes: { listen: (listener) => changeFeed.listen(listener) },
-    onListening: () => onListening(config, db, emailDeps),
+    onListening: () => onListening(config, db, emailDeps, changeFeed),
   }
 }
 
-function onListening(config: Config, db: Db, emailDeps: EmailDeps): void {
+function onListening(config: Config, db: Db, emailDeps: EmailDeps, changes: ChangeFeed): void {
   console.log(`  public base url: ${config.publicBaseUrl}`)
   console.log(`  app url:         ${config.appUrl}`)
   console.log(
@@ -153,7 +156,7 @@ function onListening(config: Config, db: Db, emailDeps: EmailDeps): void {
   // in memory, so this is what carries the guarantee across a restart — but a
   // mail server that is down must not hold up serving.
   void sweepUnsentEmails(emailDeps)
-  startSmtpReceiver(config, db, emailSettings.replyDomain)
+  startSmtpReceiver(config, db, emailSettings.replyDomain, changes)
   for (const warning of configWarnings(config)) console.warn(`  note: ${warning}`)
   if (config.trustProxy) {
     // Worth stating positively: this is the setting that decides whether a header
@@ -179,13 +182,13 @@ function onListening(config: Config, db: Db, emailDeps: EmailDeps): void {
  * is reported and the rest keeps serving: replies then go to the funnel's
  * reply-to, as on an instance with no receiver.
  */
-function startSmtpReceiver(config: Config, db: Db, replyDomain: string): void {
+function startSmtpReceiver(config: Config, db: Db, replyDomain: string, changes: ChangeFeed): void {
   const receiver = config.smtpReceiver
   if (receiver === undefined) {
     console.log('  replies:         not received (set PHILO_SMTP_LISTEN to run the receiver, ADR-0020)')
     return
   }
-  startReceiver({ db, quota: config.attachmentQuota, ...receiver }).then(
+  startReceiver({ db, quota: config.attachmentQuota, changes, ...receiver }).then(
     (running) => {
       console.log(`  replies:         receiving on ${receiver.host}:${running.port}`)
       if (replyDomain === '') {

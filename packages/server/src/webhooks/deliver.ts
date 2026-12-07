@@ -142,7 +142,12 @@ async function attempt(db: Db, target: WebhookTarget, payload: Payload, tuning: 
 function refreshed(db: Db, event: ChangeEvent, targetId: number): ChangeEvent | undefined {
   if (!webhooksFor(db, event).some((target) => target.id === targetId)) return undefined
   const { lead } = event.data
-  if (lead === undefined) return event
+  if (lead === undefined) {
+    // `lead.message` names its lead by id only; the same rule holds for it.
+    if (event.type !== 'lead.message' || event.data.leadId === undefined) return event
+    const current = findLead(db, event.data.leadId)
+    return current === undefined || current.isSpam ? undefined : event
+  }
   const current = findLead(db, lead.id)
   if (current === undefined || current.isSpam) return undefined
   return { ...event, data: { ...event.data, lead: current } }

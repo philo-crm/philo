@@ -163,6 +163,7 @@ export const CHANGE_TYPES = [
   'lead.stage_changed',
   'lead.deleted',
   'funnel.changed',
+  'lead.message',
 ] as const
 export type ChangeType = (typeof CHANGE_TYPES)[number]
 

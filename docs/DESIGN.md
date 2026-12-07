@@ -380,7 +380,10 @@ Full rationale: [ADR-0004](adr/0004-push-best-effort-email-guaranteed.md).
   instance); the server ends each stream after 15 minutes so the client
   reconnects with a current credential. A browser with a working
   subscription never opens it.
-- **Trigger: new lead only.** No stage-transition push in MVP — the person
+- **Triggers: a new lead, and a reply.** A reply the mail receiver files
+  onto a lead by itself, other than an auto-reply, posts "Reply from <name>"
+  through push and the in-app stream to the same users, never with the
+  mail's subject or words (ADR-0019). No stage-transition push — the person
   moving the card is the person who'd be notified.
 - **The daily follow-up digest** ([ADR-0017](adr/0017-next-step-date.md)) is
   the one other trigger. Once a day at `schedule.digest_hour` (default 8) in
@@ -401,13 +404,17 @@ Full rationale: [ADR-0010](adr/0010-change-feed-and-webhooks.md).
 - **One in-process change feed.** Every route that commits a change publishes
   one event after the commit: `lead.created`, `lead.updated`,
   `lead.stage_changed` (with the stage it left), `lead.deleted` (the id
-  only — see Erasure) and `funnel.changed`. Quarantined leads publish nothing.
+  only — see Erasure), `funnel.changed`, and `lead.message` when an email
+  is received or sent on a lead (its id and metadata only, never the
+  subject, body or addresses, followed by `lead.updated` — ADR-0019).
+  Quarantined leads publish nothing.
   An entrypoint that embeds the server can listen in process too:
   `bootServer` returns the feed as `changes`, listen-only, and `ChangeEvent`
   is exported from `@philo/server`.
   Every event names its `actor` in the timeline's words — `user:<id>`,
   `api_key:<id>`, `oauth:<client_id>`, `form:<form_key>` for an intake
-  submission, or `rule:<id>` for a stage-timer rule's move (ADR-0014); a lead
+  submission, `rule:<id>` for a stage-timer rule's move (ADR-0014), or
+  `system` for a reply the mail receiver filed by itself; a lead
   promoted out of spam names whoever promoted it. A receiver
   that writes back uses it to skip its own changes, and an integration to tell
   a person from an agent.

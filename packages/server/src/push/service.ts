@@ -110,6 +110,25 @@ export function buildLeadNotification(lead: LeadRecord, appUrl: string): Declara
 }
 
 /**
+ * A reply arrived. Names the lead as the new-lead banner does, and never the
+ * mail's subject or words — ADR-0019. Its own tag, so it does not replace a
+ * new-lead banner, while a second reply replaces the first.
+ */
+export function buildReplyNotification(lead: LeadRecord, appUrl: string): DeclarativeNotification {
+  const name = lead.name?.trim() ?? ''
+  const who = name !== '' ? name : (lead.email?.trim() ?? '')
+  return {
+    web_push: DECLARATIVE_WEB_PUSH_VERSION,
+    notification: {
+      title: clamp(who === '' ? 'Reply received' : `Reply from ${who}`),
+      body: 'Open Philo to read it.',
+      navigate: `${appUrl.replace(/\/+$/, '')}/leads/${lead.id}`,
+      tag: `philo-reply-${lead.id}`,
+    },
+  }
+}
+
+/**
  * The earliest account, as fallback contact for the VAPID `sub` claim. Only
  * consulted for a non-https base URL — see `vapidSubject`.
  */
@@ -217,6 +236,29 @@ export async function sendNewLeadPush(
   leadId: number,
   slots: SendSlots = sendSlots(MAX_CONCURRENT_PUSH_SENDS),
 ): Promise<void> {
+  await sendLeadPush(deps, leadId, buildLeadNotification, 'new-lead', slots)
+}
+
+/**
+ * "Reply received" for a lead, to the same devices as a new lead — ADR-0019,
+ * "Changes and reply notifications". Never throws and never rejects.
+ */
+export async function sendReplyPush(
+  deps: PushDeps,
+  leadId: number,
+  slots: SendSlots = sendSlots(MAX_CONCURRENT_PUSH_SENDS),
+): Promise<void> {
+  await sendLeadPush(deps, leadId, buildReplyNotification, 'reply', slots)
+}
+
+/** One notification about one lead to every deliverable device. Never throws. */
+async function sendLeadPush(
+  deps: PushDeps,
+  leadId: number,
+  build: (lead: LeadRecord, appUrl: string) => DeclarativeNotification,
+  what: string,
+  slots: SendSlots,
+): Promise<void> {
   try {
     const lead = getLead(deps.db, leadId)
     if (lead === undefined) return
@@ -234,7 +276,7 @@ export async function sendNewLeadPush(
     const send = deps.send ?? buildSender(deps)
     if (send === undefined) return
 
-    const payload = JSON.stringify(buildLeadNotification(lead, deps.appUrl))
+    const payload = JSON.stringify(build(lead, deps.appUrl))
     await Promise.all(
       subscriptions.map((subscription) =>
         slots(async () => {
@@ -247,7 +289,7 @@ export async function sendNewLeadPush(
       ),
     )
   } catch (error: unknown) {
-    console.error(`lead ${leadId}: new-lead push failed`, error)
+    console.error(`lead ${leadId}: ${what} push failed`, error)
   }
 }
 
@@ -351,5 +393,13 @@ export function createLeadPushHook(deps: PushDeps): LeadCreatedHook {
   const slots = sendSlots(MAX_CONCURRENT_PUSH_SENDS)
   return (lead) => {
     void sendNewLeadPush(deps, lead.id, slots)
+  }
+}
+
+/** "Reply received" pushes, sharing one bound on open sends — see push/replies.ts. */
+export function createReplyPusher(deps: PushDeps): (leadId: number) => void {
+  const slots = sendSlots(MAX_CONCURRENT_PUSH_SENDS)
+  return (leadId) => {
+    void sendReplyPush(deps, leadId, slots)
   }
 }

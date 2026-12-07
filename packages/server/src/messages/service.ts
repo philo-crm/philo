@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, isNull, lt, lte, or } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { leadEvents, leadMessages, leads } from '../db/schema.ts'
+import type { ChangeFeed } from '../events/feed.ts'
 import { replyToFor } from '../inbound/tokens.ts'
 import { maxAttempts, retryDelayMs, type RetryTuning } from '../email/retry.ts'
 import {
@@ -89,6 +90,8 @@ export interface MessageDeps {
   db: Db
   createSender?: EmailSenderFactory | undefined
   retry?: RetryTuning | undefined
+  /** Where a sent message is announced as `lead.message` — ADR-0019, #144. */
+  changes?: ChangeFeed | undefined
 }
 
 type Row = typeof leadMessages.$inferSelect
@@ -517,6 +520,7 @@ export async function sendMessage(deps: MessageDeps, id: number, now = new Date(
       })
       if (accepted.length === 0) throw new Error('the server refused the recipient')
       recordSent(deps.db, row, new Date())
+      deps.changes?.publishMessages(deps.db, row.leadId, [row.id])
     } catch (error: unknown) {
       console.error(`message ${id}: send failed`, error)
       recordFailure(deps, row, error, now)

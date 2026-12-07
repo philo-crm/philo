@@ -29,6 +29,7 @@ const CHANGE_LABELS: Record<ChangeType, string> = {
   'lead.stage_changed': 'A lead moves stage',
   'lead.deleted': 'A lead is deleted',
   'funnel.changed': 'A funnel or its stages change',
+  'lead.message': 'An email to or from a lead is sent or received',
 }
 
 function describeDelivery(delivery: WebhookDelivery | null): string {

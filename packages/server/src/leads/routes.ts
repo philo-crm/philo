@@ -605,7 +605,7 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
         outcome.ids.length === 0
           ? []
           : deps.db.select().from(leadMessages).where(inArray(leadMessages.id, outcome.ids)).all()
-      if (outcome.ids.length > 0) deps.changes.publishLead(deps.db, 'lead.updated', id, actorOf(c))
+      deps.changes.publishMessages(deps.db, id, outcome.ids, actorOf(c))
       return c.json(
         { messages: rows.map(toRecord), duplicates: outcome.duplicates, dropped: outcome.dropped },
         outcome.ids.length > 0 ? 201 : 200,

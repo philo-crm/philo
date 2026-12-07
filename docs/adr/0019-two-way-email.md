@@ -2,7 +2,9 @@
 
 - **Status:** Accepted. Inbound transport and the reply token's form amended by
   [0020](0020-inbound-smtp-receiver.md): a built-in SMTP receiver on a reply
-  subdomain replaces IMAP polling.
+  subdomain replaces IMAP polling. The `lead.message` change and reply
+  notifications made precise on 2026-12-07 (see "Changes and reply
+  notifications", #144).
 - **Date:** 2026-12-06
 - **Amends:** [ADR-0014](0014-typed-fields-checklists-stage-timers.md)'s
   "moving sends nothing": a person moving a lead may confirm a stage email.
@@ -115,7 +117,8 @@ auto-reply or bounce), `flags` (JSON list, see Sensitive content),
   and never a subject or body. `GET /leads/{id}/events` shows them in
   order with notes and stage moves; `GET /leads/{id}/messages` pages the
   thread with bodies. The change feed gains `lead.message` with the message
-  id, so a webhook receiver fetches the body if it wants it.
+  id, so a webhook receiver fetches the body if it wants it. "Changes and
+  reply notifications" below says when it fires and what it carries.
 
 ### Reply tokens
 
@@ -238,6 +241,39 @@ same. Imported mail keeps its own dates, so it sorts into the timeline where
 it happened, and it moves `last_contact_at` and `last_reply_at` by its own
 dates and direction (outbound when the sender is a funnel address or a
 user's email).
+
+### Changes and reply notifications
+
+Amended 2026-12-07 (#144): the first build stored replies without telling
+anyone.
+
+- **`lead.message`** is published once, after the commit, for each message
+  that becomes `received` or `sent` on a lead: a reply filed by the
+  receiver, each message an import or forward stores, a queued message
+  assigned to a lead, and an outgoing message once the server accepts it.
+  A duplicate, mail left in the review queue, a draft, a queued or failed
+  send, and a lead in the spam quarantine publish nothing.
+- **It carries metadata only:** `data.leadId` and `data.message` with
+  `id`, `direction`, `kind`, `status`, `auto` and `at` (when it was sent or
+  received). No subject, body, address or contact detail, so a webhook
+  receiver reads the thread through the API if it needs them. It does not
+  carry the lead either.
+- **`lead.updated` follows** in the same places, with the lead as it now
+  stands, so a consumer that mirrors lead fields picks up a moved
+  `last_reply_at` or `last_contact_at` or a new attachment.
+- **The actor** is the message's own: whoever wrote or approved an outgoing
+  message, the person who forwarded, uploaded or assigned mail, and
+  `system` for a reply the receiver filed by itself.
+- **A webhook with no event list receives every type**, as before, so such
+  webhooks start receiving `lead.message`. The release notes say so.
+- **Reply notifications.** A reply the receiver files by itself (actor
+  `system`, kind `reply`, not an auto-reply) posts a "Reply received"
+  notification through push and the in-app live stream, to the same users
+  and under the same access rules as the new-lead notification. It names
+  the lead as that notification does, and never the subject or body. Mail
+  a person forwarded, uploaded or assigned notifies nobody, because that
+  person already knows. There is no email channel for it: the operator's
+  mailbox may be where the reply came from.
 
 ### Sensitive content (D1: flag only)
 
