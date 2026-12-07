@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm'
+import { and, count, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { heldAttachments, leadEvents, leadMessages, leads } from '../db/schema.ts'
 import { addAttachment, cleanContentType, cleanFilename, MAX_ATTACHMENT_BYTES, storedBytes, type AttachmentQuota } from '../leads/attachments.ts'
@@ -6,6 +6,7 @@ import { importToLead, insiderAddresses, planImport } from './import.ts'
 import {
   MAX_INBOUND_BODY_LENGTH,
   MAX_INBOUND_SUBJECT_LENGTH,
+  MAX_UNMATCHED_MESSAGES,
   UNMATCHED_RETENTION_MS,
   type InboundMail,
 } from './mail.ts'
@@ -23,6 +24,7 @@ import { INBOX_LOCAL_PART, isReplyToken, leadIdForToken } from './tokens.ts'
 export {
   MAX_INBOUND_BODY_LENGTH,
   MAX_INBOUND_SUBJECT_LENGTH,
+  MAX_UNMATCHED_MESSAGES,
   UNMATCHED_RETENTION_MS,
   type InboundAttachment,
   type InboundMail,
@@ -34,6 +36,8 @@ export type FileOutcome =
   | { status: 'imported'; ids: number[]; leadId: number }
   /** The same Message-ID is already stored: a sender retrying after a lost 250. */
   | { status: 'duplicate' }
+  /** Mail for the review queue while it already holds MAX_UNMATCHED_MESSAGES. Nothing is stored. */
+  | { status: 'queue_full' }
 
 /** The lead a recipient address names by its token, if any. */
 function leadByToken(db: Db, mail: InboundMail): { leadId: number; to: string } | undefined {
@@ -123,6 +127,14 @@ export function fileInbound(db: Db, mail: InboundMail, quota: AttachmentQuota, n
         .all()
     }
     const filedOn = lead === undefined ? null : (leadId ?? null)
+    if (filedOn === null) {
+      const [queued] = tx
+        .select({ n: count() })
+        .from(leadMessages)
+        .where(eq(leadMessages.status, 'unmatched'))
+        .all()
+      if ((queued?.n ?? 0) >= MAX_UNMATCHED_MESSAGES) return { status: 'queue_full' } as const
+    }
     // The sender's clock, kept between the lead's creation and now.
     let sentAt = mail.date !== undefined && !Number.isNaN(mail.date.getTime()) ? mail.date : now
     if (sentAt > now) sentAt = now

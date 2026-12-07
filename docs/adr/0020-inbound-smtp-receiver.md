@@ -96,7 +96,12 @@ needs no SPF or DKIM of its own.
   says.
 - **Load.** At most 10 connections at once and 30 messages per sending
   address per hour; past either, a 421 or 451 asks the sender to retry later.
-  Tunable by environment variable.
+  Tunable by environment variable. The sending address is the connecting IP
+  address, an IPv6 /64 counted as one, never the envelope sender or `From`,
+  which the client chooses. One address holds at most 3 connections, and
+  always fewer than all of them. The review queue holds at most 40
+  unassigned messages; past that, mail that names no lead gets a 452 and is
+  not stored, while mail that matches a lead is filed as usual.
 - **Authentication results.** SPF, DKIM and DMARC are checked with
   [mailauth](https://github.com/postalsys/mailauth) (MIT). A message that
   fails DMARC is still filed, with an `unverified` flag the PWA shows: a lead

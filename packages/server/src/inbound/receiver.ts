@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser'
 import { SMTPServer, type SMTPServerAddress, type SMTPServerDataStream, type SMTPServerSession } from 'smtp-server'
+import { addressBlock } from '../client-key.ts'
 import type { Db } from '../db/index.ts'
 import { readEmailSettings } from '../email/settings.ts'
 import type { ChangeFeed } from '../events/feed.ts'
@@ -22,7 +23,12 @@ import { INBOX_LOCAL_PART, isReplyToken, leadIdForToken } from './tokens.ts'
 /** ADR-0020: SIZE is advertised at 25 MB. */
 export const MAX_INBOUND_BYTES = 25 * 1024 * 1024
 export const DEFAULT_MAX_CLIENTS = 10
+/** Messages per connecting address (an IPv6 /64) per hour. */
 export const DEFAULT_SENDER_HOURLY = 30
+/** Connections one address may hold at once, and always fewer than maxClients. */
+const MAX_CONNECTIONS_PER_ADDRESS = 3
+/** Addresses whose hour is remembered; the least recently seen go first. */
+const MAX_TRACKED_ADDRESSES = 10_000
 /** Recipients one message may name; ours are one or two. */
 const MAX_RECIPIENTS = 10
 const HOUR_MS = 60 * 60 * 1000
@@ -176,25 +182,41 @@ async function readAll(stream: SMTPServerDataStream): Promise<Buffer> {
   return stream.sizeExceeded ? Buffer.alloc(0) : Buffer.concat(chunks)
 }
 
+/**
+ * What the load limits count against: the connecting address, an IPv6 /64 as
+ * one. Never MAIL FROM or From, which the client picks anew per message.
+ */
+function addressKey(session: SMTPServerSession): string {
+  return addressBlock(session.remoteAddress)
+}
+
 export async function startReceiver(options: ReceiverOptions): Promise<RunningReceiver> {
   const { db } = options
   const checkDmarc = options.checkDmarc ?? mailauthDmarc
   const senderHourly = options.senderHourly ?? DEFAULT_SENDER_HOURLY
+  const maxClients = options.maxClients ?? DEFAULT_MAX_CLIENTS
+  const perAddress = Math.max(1, Math.min(MAX_CONNECTIONS_PER_ADDRESS, maxClients - 1))
   const sent = new Map<string, number[]>()
+  const connections = new Map<string, number>()
+  const connectionKeys = new Map<string, string>()
 
-  /** Sliding hour per sending address; the map forgets quiet senders. */
-  function allowSender(address: string, now = Date.now()): boolean {
-    const recent = (sent.get(address) ?? []).filter((at) => now - at < HOUR_MS)
-    if (recent.length >= senderHourly) {
-      sent.set(address, recent)
-      return false
+  /**
+   * Sliding hour per connecting address, counted at MAIL FROM so messages in
+   * flight at once share it. An entry moves to the back on every attempt, so
+   * when the map is full the addresses quiet the longest are dropped, never
+   * one still being refused.
+   */
+  function allowAddress(key: string, now = Date.now()): boolean {
+    const recent = (sent.get(key) ?? []).filter((at) => now - at < HOUR_MS)
+    sent.delete(key)
+    const allowed = recent.length < senderHourly
+    if (allowed) recent.push(now)
+    sent.set(key, recent)
+    for (const oldest of sent.keys()) {
+      if (sent.size <= MAX_TRACKED_ADDRESSES) break
+      sent.delete(oldest)
     }
-    recent.push(now)
-    sent.set(address, recent)
-    if (sent.size > 10_000) {
-      for (const [key, times] of sent) if (times.every((at) => now - at >= HOUR_MS)) sent.delete(key)
-    }
-    return true
+    return allowed
   }
 
   function acceptsRecipient(address: string): boolean {
@@ -220,16 +242,34 @@ export async function startReceiver(options: ReceiverOptions): Promise<RunningRe
     authOptional: true,
     disabledCommands: ['AUTH'],
     size: options.maxBytes ?? MAX_INBOUND_BYTES,
-    maxClients: options.maxClients ?? DEFAULT_MAX_CLIENTS,
+    maxClients,
     logger: false,
     // The client's host name is not used for anything, so no DNS round trip per connection.
     disableReverseLookup: true,
     socketTimeout: 60_000,
     closeTimeout: 5_000,
-    onMailFrom(address: SMTPServerAddress, _session: SMTPServerSession, callback) {
-      const sender = address.address.toLowerCase()
-      if (!allowSender(sender === '' ? '<>' : sender)) {
-        callback(smtpError(451, '4.7.1 Too much mail from this sender, try again later'))
+    onConnect(session: SMTPServerSession, callback) {
+      const key = addressKey(session)
+      const open = connections.get(key) ?? 0
+      if (open >= perAddress) {
+        callback(smtpError(421, '4.7.0 Too many connections from this address, try again later'))
+        return
+      }
+      connections.set(key, open + 1)
+      connectionKeys.set(session.id, key)
+      callback()
+    },
+    onClose(session: SMTPServerSession) {
+      const key = connectionKeys.get(session.id)
+      if (key === undefined) return
+      connectionKeys.delete(session.id)
+      const open = (connections.get(key) ?? 1) - 1
+      if (open > 0) connections.set(key, open)
+      else connections.delete(key)
+    },
+    onMailFrom(_address: SMTPServerAddress, session: SMTPServerSession, callback) {
+      if (!allowAddress(addressKey(session))) {
+        callback(smtpError(451, '4.7.1 Too much mail from this address, try again later'))
         return
       }
       callback()
@@ -275,6 +315,7 @@ export async function startReceiver(options: ReceiverOptions): Promise<RunningRe
           console.error('smtp receiver: could not store a message', error)
           throw smtpError(451, '4.3.0 Could not store the message, try again later')
         }
+        if (outcome.status === 'queue_full') throw smtpError(452, '4.3.1 The review queue is full, try again later')
         // After the commit, and outside the 451 path: the message is stored.
         publishFiled(options.changes, db, outcome)
       })().then(

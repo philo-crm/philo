@@ -10,6 +10,13 @@ export const MAX_INBOUND_BODY_LENGTH = 100_000
 /** How long an unassigned message waits in the review queue — ADR-0019. */
 export const UNMATCHED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
+/**
+ * Unassigned messages the review queue may hold. Anyone can write to `inbox@`,
+ * so past this the receiver asks the sender to retry rather than store more;
+ * mail that names a lead is filed regardless.
+ */
+export const MAX_UNMATCHED_MESSAGES = 40
+
 export interface InboundAttachment {
   filename: string | undefined
   contentType: string
