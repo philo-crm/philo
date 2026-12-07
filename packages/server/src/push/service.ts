@@ -83,6 +83,13 @@ export interface PushDeps {
   access?: AccessPolicy | undefined
 }
 
+/** Without trailing slashes. A loop, not `/\/+$/`, which backtracks on a long run of them. */
+function trimTrailingSlashes(url: string): string {
+  let end = url.length
+  while (end > 0 && url[end - 1] === '/') end -= 1
+  return url.slice(0, end)
+}
+
 function clamp(value: string): string {
   return value.length <= MAX_TEXT_LENGTH ? value : `${value.slice(0, MAX_TEXT_LENGTH - 1)}…`
 }
@@ -103,7 +110,7 @@ export function buildLeadNotification(lead: LeadRecord, appUrl: string): Declara
     notification: {
       title: clamp(name === '' ? 'New lead' : `New lead: ${name}`),
       body: clamp(details.length === 0 ? 'Open Philo to see the details.' : details.join(' · ')),
-      navigate: `${appUrl.replace(/\/+$/, '')}/leads/${lead.id}`,
+      navigate: `${trimTrailingSlashes(appUrl)}/leads/${lead.id}`,
       tag: `philo-lead-${lead.id}`,
     },
   }
@@ -122,7 +129,7 @@ export function buildReplyNotification(lead: LeadRecord, appUrl: string): Declar
     notification: {
       title: clamp(who === '' ? 'Reply received' : `Reply from ${who}`),
       body: 'Open Philo to read it.',
-      navigate: `${appUrl.replace(/\/+$/, '')}/leads/${lead.id}`,
+      navigate: `${trimTrailingSlashes(appUrl)}/leads/${lead.id}`,
       tag: `philo-reply-${lead.id}`,
     },
   }
