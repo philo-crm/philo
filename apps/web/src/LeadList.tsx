@@ -8,7 +8,7 @@ import {
   promoteLead,
   PAGE_SIZE,
 } from './api.ts'
-import { formatDateTime, formatElapsed, formatNextStep, leadContact, leadTitle } from './format.ts'
+import { formatDateTime, formatDay, formatElapsed, formatNextStep, leadContact, leadTitle } from './format.ts'
 import { NextStepBadge } from './LeadNextStep.tsx'
 import type { LeadQuery } from './api.ts'
 import { useFunnels, useSelectedFunnel } from './FunnelPicker.tsx'
@@ -370,7 +370,9 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
                     </td>
                   )}
                   <td className="muted">{lead.source ?? '—'}</td>
-                  <td className="muted numeric">{formatDateTime(lead.createdAt)}</td>
+                  <td className="muted numeric" title={formatDateTime(lead.createdAt)}>
+                    {formatDay(lead.createdAt)}
+                  </td>
                   {isSpam && (
                     <td>
                       <button

@@ -934,6 +934,12 @@ main {
   vertical-align: baseline;
 }
 
+/* Dates and durations stay on one line: a date broken over four lines made
+   every row that tall. Cells keep them short (the full time is the title). */
+.grid td.numeric {
+  white-space: nowrap;
+}
+
 .grid td a {
   font-weight: 550;
   text-decoration: none;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LeadEventRecord } from '../src/api.ts'
-import { actorLabel, describeEvent, formatDateTime, formatElapsed, formatFieldValue, humanizeKey, leadTitle } from '../src/format.ts'
+import { actorLabel, describeEvent, formatDateTime, formatDay, formatElapsed, formatFieldValue, humanizeKey, leadTitle } from '../src/format.ts'
 
 function event(overrides: Partial<LeadEventRecord>): LeadEventRecord {
   return {
@@ -156,5 +156,22 @@ describe('formatElapsed', () => {
     ['2026-07-01T12:00:00.000Z', '9d'],
   ])('%s reads as %s', (iso, expected) => {
     expect(formatElapsed(iso, now)).toBe(expected)
+  })
+})
+
+describe('formatDay', () => {
+  const now = new Date('2026-12-07T12:00:00')
+
+  it('leaves the year off this year and puts it on any other', () => {
+    expect(formatDay('2026-03-04T12:00:00', now)).not.toContain('2026')
+    expect(formatDay('2025-03-04T12:00:00', now)).toContain('2025')
+  })
+
+  it('shows no time of day', () => {
+    expect(formatDay('2026-03-04T15:45:00', now)).not.toMatch(/45/)
+  })
+
+  it('hands back what it cannot read', () => {
+    expect(formatDay('not a date', now)).toBe('not a date')
   })
 })

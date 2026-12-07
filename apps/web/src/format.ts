@@ -50,6 +50,20 @@ export function formatDateTime(iso: string): string {
 }
 
 /**
+ * The day of an instant, short enough for a table cell: `Dec 6`, with the year
+ * only when it is not this year. The full time goes in the cell's title.
+ */
+export function formatDay(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  })
+}
+
+/**
  * How long ago an instant was, compact enough for a table cell: `just now`,
  * `40m`, `30h`, `9d`. Hours run to two days before switching, because "a day"
  * hides the difference between 24 and 47 hours that a 48-hour follow-up
