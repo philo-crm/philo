@@ -5,7 +5,7 @@ import type { Db } from '../db/index.ts'
 import { parseFunnelParam } from '../funnels/service.ts'
 import { readJsonBody } from '../json-body.ts'
 import { sendContext, testConnection, type ConversionTuning } from './dispatch.ts'
-import { finishGoogleSignIn, startGoogleSignIn } from './google-signin.ts'
+import { finishGoogleSignIn, startGoogleSignIn, trimTrailingSlashes } from './google-signin.ts'
 import {
   createConnection,
   deleteConnection,
@@ -155,7 +155,7 @@ export function createGoogleCallbackRoutes(deps: {
     c.header('Cache-Control', 'no-store')
     // The code was in this request's URL: the next page must not be told it.
     c.header('Referrer-Policy', 'no-referrer')
-    return c.redirect(`${deps.appUrl.replace(/\/+$/, '')}/funnel/tracking?google=${result}`, 303)
+    return c.redirect(`${trimTrailingSlashes(deps.appUrl)}/funnel/tracking?google=${result}`, 303)
   })
   return routes
 }
