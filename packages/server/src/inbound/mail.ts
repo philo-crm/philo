@@ -32,7 +32,7 @@ export interface InboundMail {
   /** The `Date` header, when it parses. */
   date: Date | undefined
   auto: boolean
-  /** Failed DMARC — filed anyway, labelled (ADR-0020). */
+  /** Did not pass DMARC — filed anyway, labelled (ADR-0020), and never a staff forward. */
   unverified: boolean
   attachments: InboundAttachment[]
 }

@@ -595,6 +595,8 @@ export function createLeadRoutes(deps: LeadRoutesDeps): Hono<AuthEnv> {
       if (mail.from === '' && mail.text.trim() === '' && mail.attachments.length === 0) {
         return c.json({ error: 'invalid_email' }, 400)
       }
+      // The signed-in uploader vouches for the file; its messages are filed as theirs.
+      mail.unverified = false
       const insiders = insiderAddresses(deps.db)
       const outcome = importToLead(deps.db, id, planImport(mail, 'upload', insiders), deps.attachmentQuota, {
         actor: actorOf(c),

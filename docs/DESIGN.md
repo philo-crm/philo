@@ -533,8 +533,10 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   Matching: the token, then `In-Reply-To`/`References` against stored
   Message-IDs, else the review queue. A matched message writes
   `message_received` and moves `last_reply_at` (not for auto-replies);
-  attachments become lead attachments under ADR-0008's limits. DMARC
-  failures are filed with an `unverified` flag. The review queue
+  attachments become lead attachments under ADR-0008's limits. Mail that
+  does not pass DMARC (a failure, no policy, a lookup error or a timeout) is
+  filed with an `unverified` flag and is never imported as a staff forward.
+  The review queue
   (`GET /messages/unmatched`, `POST /messages/{id}/assign`,
   `DELETE /messages/{id}`, any user) keeps mail 30 days, with its
   attachments in `held_attachments` until it is assigned

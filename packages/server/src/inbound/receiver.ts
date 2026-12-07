@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
+import { domainToASCII } from 'node:url'
 import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser'
 import { SMTPServer, type SMTPServerAddress, type SMTPServerDataStream, type SMTPServerSession } from 'smtp-server'
 import type { Db } from '../db/index.ts'
@@ -28,10 +29,15 @@ const MAX_RECIPIENTS = 10
 const HOUR_MS = 60 * 60 * 1000
 const AUTH_TIMEOUT_MS = 15_000
 
-/** Whether the message failed DMARC. Anything inconclusive is not a failure. */
+/**
+ * Whether the message is unverified: true unless DMARC passed for the domain
+ * of `from`, the author Philo files it under. No policy, a lookup error or a
+ * timeout is unverified too, because a staff address in `From` is trusted only
+ * on a pass.
+ */
 export type DmarcCheck = (
   message: Buffer,
-  session: { ip: string; helo: string; sender: string | undefined },
+  session: { ip: string; helo: string; sender: string | undefined; from: string },
 ) => Promise<boolean>
 
 export interface ReceiverOptions {
@@ -74,9 +80,23 @@ function smtpError(code: number, message: string): Error {
   return Object.assign(new Error(message), { responseCode: code })
 }
 
-/** mailauth, bounded: a slow DNS answer must not hold the sender for long. */
+function asciiDomain(domain: string): string {
+  return domainToASCII(domain.trim().toLowerCase().replace(/\.$/, ''))
+}
+
+function sameDomain(a: string, b: string): boolean {
+  const left = asciiDomain(a)
+  return left !== '' && left === asciiDomain(b)
+}
+
+/**
+ * mailauth, bounded: a slow DNS answer must not hold the sender for long, and
+ * an answer after the bound is not applied.
+ */
 const mailauthDmarc: DmarcCheck = async (message, session) => {
   const { authenticate } = await import('mailauth')
+  const at = session.from.lastIndexOf('@')
+  const fromDomain = at < 1 ? '' : session.from.slice(at + 1)
   const check = authenticate(message, {
     ip: session.ip,
     helo: session.helo,
@@ -84,9 +104,14 @@ const mailauthDmarc: DmarcCheck = async (message, session) => {
     mta: hostname(),
     disableArc: true,
     disableBimi: true,
-  }).then((result) => result.dmarc !== false && result.dmarc.status.result === 'fail')
-  const timeout = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), AUTH_TIMEOUT_MS).unref())
-  return Promise.race([check, timeout]).catch(() => false)
+  }).then(
+    (result) =>
+      result.dmarc === false ||
+      result.dmarc.status.result !== 'pass' ||
+      !sameDomain(result.dmarc.status.header?.from ?? '', fromDomain),
+  )
+  const timeout = new Promise<boolean>((resolve) => setTimeout(() => resolve(true), AUTH_TIMEOUT_MS).unref())
+  return Promise.race([check, timeout]).catch(() => true)
 }
 
 function firstAddress(value: AddressObject | AddressObject[] | undefined): string | undefined {
@@ -123,7 +148,7 @@ function referencesOf(parsed: ParsedMail): string[] {
   return (Array.isArray(refs) ? refs : refs.split(/\s+/)).filter((ref) => ref !== '').slice(-50)
 }
 
-/** Parsed mail as the filer takes it. */
+/** Parsed mail as the filer takes it; unverified until the caller establishes otherwise. */
 export function toInboundMail(parsed: ParsedMail, recipients: string[], replyDomain: string, envelopeFrom: string | undefined): InboundMail {
   const from = firstAddress(parsed.from) ?? envelopeFrom?.toLowerCase() ?? ''
   const text = parsed.text !== undefined && parsed.text.trim() !== '' ? parsed.text : typeof parsed.html === 'string' ? textOfHtml(parsed.html) : ''
@@ -138,7 +163,7 @@ export function toInboundMail(parsed: ParsedMail, recipients: string[], replyDom
     references: referencesOf(parsed),
     date: parsed.date,
     auto: isAutomatic(parsed, from),
-    unverified: false,
+    unverified: true,
     attachments: parsed.attachments.map((file) => ({
       filename: file.filename,
       contentType: file.contentType,
@@ -267,7 +292,8 @@ export async function startReceiver(options: ReceiverOptions): Promise<RunningRe
           ip: session.remoteAddress,
           helo: session.hostNameAppearsAs,
           sender: envelopeFrom,
-        }).catch(() => false)
+          from: mail.from,
+        }).catch(() => true)
         let outcome: FileOutcome
         try {
           outcome = fileInbound(db, mail, options.quota)

@@ -221,7 +221,7 @@ describe('LeadDetail', () => {
     expect((within(form).getByLabelText('Subject') as HTMLInputElement).value).toBe('')
   })
 
-  it("shows the lead's reply in the thread, and warns when it failed DMARC (ADR-0020)", async () => {
+  it("shows the lead's reply in the thread, and warns when it did not pass DMARC (ADR-0020)", async () => {
     installFakeApi({
       leads: [applicant()],
       messages: [
@@ -252,7 +252,7 @@ describe('LeadDetail', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Re: Your interview/ }))
     expect(screen.getByText(/Reply from lead5@example\.com/)).toBeDefined()
     expect(screen.getByText('Tuesday works.')).toBeDefined()
-    expect(screen.getByText(/failed DMARC/)).toBeDefined()
+    expect(screen.getByText(/did not pass DMARC/)).toBeDefined()
   })
 
   it('imports a .eml onto the thread with its own sender (roadmap 5.5)', async () => {

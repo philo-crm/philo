@@ -527,7 +527,7 @@ export interface LeadMessage {
   /** Inbound: an auto-reply or bulk mail, which does not count as a reply. */
   auto: boolean
   /**
-   * Labels: `unverified` when the mail failed DMARC (ADR-0020); `unsplit` on a
+   * Labels: `unverified` when the mail did not pass DMARC (ADR-0020); `unsplit` on a
    * forward Philo could not split into its messages, which moves no clock;
    * `sensitive` with its reasons (`id_number`, `birth_date`, `document`) on
    * inbound mail that looks like it holds them. A label only: nothing is hidden.

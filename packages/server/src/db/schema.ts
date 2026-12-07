@@ -346,7 +346,7 @@ export const leadMessages = sqliteTable(
     /** Inbound: an auto-reply or bulk mail, which never moves `last_reply_at`. */
     auto: integer('auto', { mode: 'boolean' }).notNull().default(false),
     /**
-   * JSON list of labels on the message: `unverified` (failed DMARC, ADR-0020),
+   * JSON list of labels on the message: `unverified` (did not pass DMARC, ADR-0020),
    * `unsplit` (a forward kept whole), `sensitive` plus `id_number`,
    * `birth_date` or `document` (ADR-0019 D1, a label only).
    */
