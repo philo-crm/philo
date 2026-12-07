@@ -468,7 +468,7 @@ function AnswerRow({
   const isChecklist = draft.subject === 'checklist' || draft.subject.startsWith('check:')
   const n = index + 1
   return (
-    <div className="panel fields" role="group" aria-label={`Condition ${n}`}>
+    <div className="condition-row" role="group" aria-label={`Condition ${n}`}>
       <label className="field">
         <span className="field-label">Condition {n}</span>
         <select value={draft.subject} onChange={(event) => onChange(freshAnswer(event.target.value, fields))}>
@@ -513,11 +513,9 @@ function AnswerRow({
           <AnswerValue field={field} draft={draft} onChange={onChange} />
         </>
       )}
-      <div className="form-footer">
-        <button type="button" onClick={onRemove}>
-          Remove condition {n}
-        </button>
-      </div>
+      <button type="button" className="condition-remove" onClick={onRemove}>
+        Remove condition {n}
+      </button>
     </div>
   )
 }

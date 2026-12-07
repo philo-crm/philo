@@ -660,6 +660,17 @@ main {
   margin: 0;
 }
 
+/* The title takes the slack, so controls after it sit together on the right
+   instead of spreading across the row. */
+.screen-head > h1 {
+  margin-right: auto;
+}
+
+/* A screen's grid gap spaces its blocks; a paragraph's own margins would double it. */
+.screen > p {
+  margin: 0;
+}
+
 .screen-title {
   display: flex;
   align-items: baseline;
@@ -1231,9 +1242,11 @@ main {
 
 .note-form {
   display: grid;
-  gap: 0.5rem;
+  gap: 0.75rem;
   justify-items: start;
-  margin-bottom: 1rem;
+  margin-bottom: 1.25rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--border);
 }
 
 .note-form textarea {
@@ -1395,6 +1408,33 @@ main {
 .fields {
   display: grid;
   gap: 0.875rem;
+  /* In a settings card the row is as tall as the description beside it; the
+     fields stay at the top rather than stretching to fill it. */
+  align-content: start;
+}
+
+.fields > h2 {
+  margin: 0;
+}
+
+/* A save bar closing a padded panel runs to its edges, as it does on a
+   settings card, rather than floating as a grey box inside the padding. */
+.panel:not(.settings-cards) > .form-footer:last-child,
+.panel:not(.settings-cards) > form:last-child > .form-footer:last-child {
+  margin: 0.25rem -1.125rem -1rem;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+}
+
+/* Actions under a block of fields, in a panel that is not itself a grid. */
+.panel > .fields + .settings-actions {
+  margin-top: 1rem;
+}
+
+/* A two-abreast form still saves along its whole width. */
+.fields-2 > .form-footer,
+.fields-2 > [role='alert'] {
+  grid-column: 1 / -1;
 }
 
 /* Boxes that hold a host name or an address are read across, not down, so they
@@ -1563,8 +1603,12 @@ main {
 
 .message-form {
   display: grid;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.import-email {
+  margin-bottom: 1.25rem;
 }
 
 .message-list {
@@ -1577,14 +1621,30 @@ main {
 
 .message {
   border-top: 1px solid var(--border);
-  padding-top: 0.5rem;
+  padding-top: 0.625rem;
 }
 
+/* A button that opens the message: it reads as a heading and its line of
+   detail, not as two underlined links. */
 .message-head {
   display: grid;
   gap: 0.125rem;
   text-align: left;
   width: 100%;
+  text-decoration: none;
+  color: inherit;
+}
+
+.message-head .message-subject {
+  color: var(--accent);
+}
+
+.message-head .muted {
+  font-size: 0.85rem;
+}
+
+.message-head:hover .message-subject {
+  text-decoration: underline;
 }
 
 .message-subject {
@@ -1731,10 +1791,48 @@ main {
   margin: 0 0 0.2rem;
 }
 
+/* One answer condition in the rule form — ADR-0016: its pickers side by side
+   on a sunken strip, so a list of them reads as rows rather than nested cards. */
+.condition-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.75rem;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.condition-row select,
+.condition-row input:not([type='checkbox']) {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+fieldset.field:has(> .condition-row) {
+  gap: 0.5rem;
+}
+
+.condition-remove {
+  align-self: end;
+  justify-self: end;
+  font-size: 0.85rem;
+  padding: 0.25rem 0.6rem;
+}
+
 /* A lead's screening checklist — ADR-0014. */
 .checklist {
   display: grid;
-  gap: 0.875rem;
+  /* Wider than a form's gap: each question carries its own answer and note,
+     and a fieldset's legend cannot take a rule between them. */
+  gap: 1.375rem;
+}
+
+
+.checklist-item .row-actions {
+  gap: 0.375rem 1rem;
+  align-items: center;
 }
 
 .checklist-item input:not([type='radio']) {
@@ -1762,8 +1860,16 @@ fieldset.field {
   border: 0;
   margin: 0;
   padding: 0;
+  min-inline-size: 0;
   display: grid;
   gap: 0.375rem;
+}
+
+/* A legend sits outside the fieldset's grid, so the gap above does not reach
+   it: without this the first choice touches the label. */
+fieldset.field > legend {
+  padding: 0;
+  margin-bottom: 0.375rem;
 }
 
 /* ---- narrow screens ---------------------------------------------------- */
@@ -1921,6 +2027,15 @@ fieldset.field {
   align-items: center;
   gap: 0.5rem;
   font-weight: 500;
+}
+
+.next-step > p {
+  margin: 0 0 0.5rem;
+}
+
+.next-step > .row-actions,
+.next-step > .empty + button {
+  margin-top: 0.75rem;
 }
 
 .next-step-form,

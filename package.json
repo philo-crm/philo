@@ -19,7 +19,8 @@
     "lint": "oxlint --deny-warnings",
     "start": "node apps/standalone/dist/index.js",
     "test": "npm run test --workspaces",
-    "typecheck": "npm run typecheck --workspaces"
+    "typecheck": "npm run typecheck --workspaces",
+    "seed:demo": "npm run seed:demo --workspace packages/server"
   },
   "devDependencies": {
     "oxlint": "1.76.0"

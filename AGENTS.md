@@ -146,6 +146,11 @@ Local state lands in `apps/standalone/data` (gitignored) — `npm run dev` runs 
 that workspace, so the default relative data dir resolves against it, not the
 repo root. Deleting that directory is how you get a fresh first-boot instance:
 the IdP's setup dialog, seeded stages and all.
+`npm run seed:demo` fills a fresh data directory with made-up sample data
+(funnels, fields, checklist, rules, leads with history, a third funnel left
+empty) and prints the admin to sign in as. It refuses a database that already
+has an account. Use it when a UI change needs a screen with data and one
+without.
 
 Schema changes go through drizzle-kit and have rules of their own, including one
 about the FTS triggers that will silently break search if ignored — see
