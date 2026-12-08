@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { leadEvents, leadMessages, leads } from '../src/db/schema.ts'
+import { leadEvents, leadMessages, leads, pipelines } from '../src/db/schema.ts'
 import { sweepMessages, textOfHtml } from '../src/messages/service.ts'
 import {
   cleanupTestApps,
@@ -78,6 +78,16 @@ describe('POST /api/v1/leads/:id/messages', () => {
     expect(JSON.parse(sent!.payload)).toEqual({ messageId: message.id, direction: 'out', kind: 'composed' })
     const [lead] = testApp.db.select({ lastContactAt: leads.lastContactAt }).from(leads).where(eq(leads.id, leadId)).all()
     expect(lead?.lastContactAt).not.toBeNull()
+  })
+
+  it('sends from the funnel’s From address, with a Message-ID on its domain', async () => {
+    const { testApp, sender, user, leadId } = await setup()
+    testApp.db.update(pipelines).set({ fromAddress: 'recruiting@example.test' }).run()
+    await compose(testApp, user, leadId, { subject: 'Hi', body: 'Hello' })
+    await settle()
+    expect(sender.sent[0]!.messageId).toMatch(/^<[0-9a-f-]+@example\.test>$/)
+    const [row] = testApp.db.select().from(leadMessages).all()
+    expect(row).toMatchObject({ status: 'sent', fromAddr: 'recruiting@example.test' })
   })
 
   it('refuses what could not go, before storing anything', async () => {

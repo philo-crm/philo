@@ -252,7 +252,7 @@ describe('LeadDetail', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Re: Your interview/ }))
     expect(screen.getByText(/Reply from lead5@example\.com/)).toBeDefined()
     expect(screen.getByText('Tuesday works.')).toBeDefined()
-    expect(screen.getByText(/failed DMARC/)).toBeDefined()
+    expect(screen.getByText(/did not vouch for this email/)).toBeDefined()
   })
 
   it('imports a .eml onto the thread with its own sender (roadmap 5.5)', async () => {

@@ -234,6 +234,7 @@ function parseRecipients(raw: string): string[] {
 function FunnelEditor({ funnel, deletable, lastFunnel, onChanged }: FunnelEditorProps) {
   const [name, setName] = useState(funnel.name)
   const [fromName, setFromName] = useState(funnel.fromName)
+  const [fromAddress, setFromAddress] = useState(funnel.fromAddress)
   const [replyTo, setReplyTo] = useState(funnel.replyTo)
   const [recipients, setRecipients] = useState(funnel.notifyRecipients.join('\n'))
   const [approval, setApproval] = useState(funnel.approval)
@@ -264,6 +265,7 @@ function FunnelEditor({ funnel, deletable, lastFunnel, onChanged }: FunnelEditor
         updateFunnel(funnel.id, {
           name,
           fromName,
+          fromAddress,
           replyTo,
           notifyRecipients: parseRecipients(recipients),
           ...(approval === funnel.approval ? {} : { approval }),
@@ -308,7 +310,7 @@ function FunnelEditor({ funnel, deletable, lastFunnel, onChanged }: FunnelEditor
         </SettingsCard>
         <SettingsCard
           title="Sender"
-          description="Overrides for email about this funnel's leads. Leave a box blank to use the server's settings."
+          description="Overrides for email about this funnel's leads. Leave a box blank to use the server's settings. Your mail provider has to allow sending as a From address set here, usually by verifying its domain."
         >
           <label className="field">
             <span className="field-label">From name for this funnel</span>
@@ -317,6 +319,16 @@ function FunnelEditor({ funnel, deletable, lastFunnel, onChanged }: FunnelEditor
               placeholder="Same as the server"
               maxLength={MAX_SETTINGS_NAME_LENGTH}
               onChange={(event) => setFromName(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">From address for this funnel</span>
+            <input
+              type="email"
+              value={fromAddress}
+              autoComplete="off"
+              placeholder="Same as the server"
+              onChange={(event) => setFromAddress(event.target.value)}
             />
           </label>
           <label className="field">

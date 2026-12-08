@@ -161,8 +161,18 @@ function deactivate(tx: Tx, id: number, now: Date): void {
   tx.update(users).set({ disabledAt: now }).where(eq(users.id, id)).run()
   tx.delete(apiKeys).where(eq(apiKeys.userId, id)).run()
   revokeGrants(tx, id)
-  tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, id)).run()
+  forgetDevices(tx, id)
   voidLinks(tx, id, now)
+}
+
+/**
+ * Every push subscription the account holds. Whoever held a revoked credential
+ * may have registered a device with it, and a device needs no credential to
+ * keep receiving each new lead. The person's own browsers register again on
+ * their next signed-in load.
+ */
+export function forgetDevices(tx: Pick<Db, 'delete'>, id: number): void {
+  tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, id)).run()
 }
 
 /** Every OAuth grant the account holds: access and refresh tokens and unredeemed codes. */
@@ -175,9 +185,10 @@ export function revokeGrants(tx: Pick<Db, 'delete'>, id: number): void {
 
 /**
  * A password change, in one transaction: the new hash, every pending link
- * voided (an unused reset link is a way in the person means to close), and
- * every grant revoked but the one in hand — the access token making the
- * request and the refresh token issued with it. `issueTokens` writes a pair
+ * voided (an unused reset link is a way in the person means to close), every
+ * push subscription deleted, and every grant revoked but the one in hand —
+ * the access token making the request and the refresh token issued with it.
+ * `issueTokens` writes a pair
  * with one timestamp, which is what ties them together; another pair issued
  * to the same client in the same millisecond would survive too.
  */
@@ -185,6 +196,7 @@ export function changePassword(db: Db, id: number, passwordHash: string, current
   db.transaction((tx) => {
     tx.update(users).set({ passwordHash }).where(eq(users.id, id)).run()
     voidLinks(tx, id)
+    forgetDevices(tx, id)
     const current =
       currentTokenHash === undefined
         ? undefined

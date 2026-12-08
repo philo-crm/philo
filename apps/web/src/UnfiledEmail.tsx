@@ -128,7 +128,7 @@ function UnfiledItem({ message, onDone, onError }: UnfiledItemProps) {
       )}
       {message.flags.includes('unverified') && (
         <p className="notice notice-warn">
-          The sender's domain did not vouch for this email (it failed DMARC), so it may not be from who it says.
+          The sender's domain did not vouch for this email (DMARC), so it may not be from who it says.
         </p>
       )}
       <p className="message-body">{message.bodyText}</p>

@@ -38,6 +38,11 @@ export const pipelines = sqliteTable('pipelines', {
   name: text('name').notNull(),
   /** From display name for this funnel's mail. Empty inherits `email.from_name`. */
   fromName: text('from_name').notNull().default(''),
+  /**
+   * From address for this funnel's mail. Empty inherits `email.from_address`.
+   * The provider has to allow sending as it — docs/EMAIL.md.
+   */
+  fromAddress: text('from_address').notNull().default(''),
   /** Where replies to this funnel's acknowledgment land. Empty inherits `email.reply_to`. */
   replyTo: text('reply_to').notNull().default(''),
   /** JSON array of addresses for the new-lead notification. Empty: everyone who can sign in. */

@@ -34,6 +34,12 @@ export interface InboundMail {
   auto: boolean
   /** Failed DMARC — filed anyway, labelled (ADR-0020). */
   unverified: boolean
+  /**
+   * Passed DMARC. Only such mail may speak for the business: imported as a
+   * staff forward, or attributed to a staff account. A From header naming a
+   * staff address is otherwise just a claim.
+   */
+  authenticated: boolean
   attachments: InboundAttachment[]
 }
 

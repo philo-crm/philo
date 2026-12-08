@@ -61,7 +61,13 @@ export function insiderAddresses(db: Db): Set<string> {
     settings.fromAddress,
     settings.replyTo,
     ...db.select({ email: users.email }).from(users).all().map((row) => row.email),
-    ...db.select({ replyTo: pipelines.replyTo }).from(pipelines).all().map((row) => row.replyTo),
+    // A funnel's own From and Reply-to are the business's as much as the
+    // instance's are: staff forward from them too (#157).
+    ...db
+      .select({ fromAddress: pipelines.fromAddress, replyTo: pipelines.replyTo })
+      .from(pipelines)
+      .all()
+      .flatMap((row) => [row.fromAddress, row.replyTo]),
   ]
   return new Set(addresses.map((address) => address.trim().toLowerCase()).filter((address) => address !== ''))
 }
@@ -97,7 +103,8 @@ export function planImport(
   via: 'forward' | 'upload',
   insiders: Set<string>,
 ): ImportPlan {
-  const insider = insiders.has(mail.from) && !mail.unverified
+  // A signed-in person uploaded it, or DMARC vouched for the forwarder.
+  const insider = insiders.has(mail.from) && !mail.unverified && (via === 'upload' || mail.authenticated)
   const split = insider ? splitForward(mail.text) : undefined
   const fallbackSubject = stripForwardPrefix(mail.subject)
   const messages: ImportMessage[] = (split?.parts ?? []).map((part) => ({

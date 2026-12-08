@@ -107,14 +107,20 @@ export function validateSubscription(
  * checked in the same transaction as the write: a refused endpoint inserts
  * nothing, and a burst of requests cannot each see room that only one has.
  * Replacing an endpoint the account already holds never counts against them.
+ *
+ * `held` is asked in the same transaction too: the route awaits a DNS lookup
+ * after authorizing, and a password change in that gap deletes the account's
+ * devices, so a row written after it would outlive the credential that asked.
  */
 export function saveSubscription(
   db: Db,
   userId: number,
   input: PushSubscriptionInput,
-): Result<void, 'too_many_subscriptions'> {
+  held: (tx: Pick<Db, 'select'>) => boolean,
+): Result<void, 'too_many_subscriptions' | 'credential_revoked'> {
   return db.transaction(
     (tx) => {
+      if (!held(tx)) return err('credential_revoked')
       const [existing] = tx
         .select({ userId: pushSubscriptions.userId })
         .from(pushSubscriptions)

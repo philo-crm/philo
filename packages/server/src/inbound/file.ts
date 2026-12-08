@@ -81,8 +81,13 @@ function cleanMessageId(raw: string | undefined): string | undefined {
  */
 export function fileInbound(db: Db, mail: InboundMail, quota: AttachmentQuota, now = new Date()): FileOutcome {
   const byToken = leadByToken(db, mail)
-  if (byToken !== undefined && !mail.unverified) {
-    const insiders = insiderAddresses(db)
+  const insiders = insiderAddresses(db)
+  if (insiders.has(mail.from) && !mail.authenticated) {
+    // Mail claiming to be the business that DMARC did not vouch for is filed
+    // as a plain reply, and labelled so nobody takes it for the staff member.
+    mail = { ...mail, unverified: true }
+  }
+  if (byToken !== undefined && mail.authenticated) {
     if (insiders.has(mail.from)) {
       const imported = importToLead(db, byToken.leadId, planImport(mail, 'forward', insiders), quota, {
         insiders,

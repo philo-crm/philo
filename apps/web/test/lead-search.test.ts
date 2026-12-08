@@ -7,6 +7,7 @@ const funnel = (id: number, name: string, forms: string[] = []): FunnelRecord =>
   name,
   isDefault: id === 1,
   fromName: '',
+  fromAddress: '',
   replyTo: '',
   notifyRecipients: [],
   approval: 'off',

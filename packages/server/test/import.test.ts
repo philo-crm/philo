@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createTransport } from 'nodemailer'
 import MailComposer from 'nodemailer/lib/mail-composer/index.js'
-import { heldAttachments, leadAttachments, leadEvents, leadMessages, leads } from '../src/db/schema.ts'
+import { heldAttachments, leadAttachments, leadEvents, leadMessages, leads, pipelines } from '../src/db/schema.ts'
 import { splitForward } from '../src/inbound/forward.ts'
 import { startReceiver, type RunningReceiver } from '../src/inbound/receiver.ts'
 import {
@@ -49,7 +49,7 @@ async function setup(options: { dmarcFails?: boolean } = {}) {
     host: '127.0.0.1',
     port: 0,
     quota: { leadBytes: 1024 * 1024, totalBytes: 2 * 1024 * 1024 },
-    checkDmarc: async () => options.dmarcFails === true,
+    checkDmarc: async () => (options.dmarcFails === true ? 'fail' : 'pass'),
   })
   const res = await testApp.app.request(
     '/api/v1/leads',
@@ -164,6 +164,17 @@ describe('forwarding to a lead’s address (5.5)', () => {
     // The same thread forwarded again adds nothing.
     await mail(port, { to: token, text: GMAIL_THREAD })
     expect(messagesOf(testApp, leadId)).toHaveLength(2)
+  })
+
+  it('counts a forward from a funnel’s From address as the business’s', async () => {
+    const { testApp, leadId, port, token } = await setup()
+    testApp.db.update(pipelines).set({ fromAddress: 'recruiting@example.test' }).run()
+    await mail(port, { to: token, from: 'recruiting@example.test', text: GMAIL_THREAD })
+    const rows = messagesOf(testApp, leadId)
+    expect(rows.map((row) => [row.kind, row.direction])).toEqual([
+      ['imported', 'in'],
+      ['imported', 'out'],
+    ])
   })
 
   it('keeps a forward it cannot split as one message that moves no clock', async () => {

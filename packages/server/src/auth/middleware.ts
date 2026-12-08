@@ -1,7 +1,9 @@
+import { and, eq } from 'drizzle-orm'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { Db } from '../db/index.ts'
+import { accessTokens, apiKeys, users } from '../db/schema.ts'
 import { FIRST_PARTY_CLIENT_ID } from '../oauth/first-party.ts'
-import { resolveAccessToken } from '../oauth/tokens.ts'
+import { hashAccessToken, resolveAccessToken } from '../oauth/tokens.ts'
 import { resolveApiKey } from './api-keys.ts'
 import { verifyExternalToken, type ExternalIdp, type ExternalRefusal } from './external-idp.ts'
 import { ROLES_ON_ACCOUNTS, userWithAccess, type AccessPolicy } from './access.ts'
@@ -36,6 +38,47 @@ export interface Principal {
    */
   role: Role
   actor: `user:${number}` | `api_key:${number}` | `oauth:${string}`
+  /** The credential itself, for `credentialHeld`. Never serialized. */
+  credential: Credential
+}
+
+/** An external IdP's tokens are not Philo's to revoke; deactivation is what refuses them. */
+export type Credential =
+  | { kind: 'api_key'; id: number }
+  | { kind: 'access_token'; tokenHash: string }
+  | { kind: 'external' }
+
+/**
+ * Whether the credential a request was authorized with is still held and its
+ * account still active. For a write that comes after an await: a password
+ * change, reset or deactivation landing in between revoked the credential, and
+ * nothing it writes may outlive that. Call it inside the write's transaction.
+ */
+export function credentialHeld(db: Pick<Db, 'select'>, principal: Principal): boolean {
+  const userId = principal.user.id
+  const [account] = db.select({ disabledAt: users.disabledAt }).from(users).where(eq(users.id, userId)).all()
+  if (account === undefined || account.disabledAt !== null) return false
+  const { credential } = principal
+  switch (credential.kind) {
+    case 'api_key':
+      return (
+        db
+          .select({ id: apiKeys.id })
+          .from(apiKeys)
+          .where(and(eq(apiKeys.id, credential.id), eq(apiKeys.userId, userId)))
+          .all().length > 0
+      )
+    case 'access_token':
+      return (
+        db
+          .select({ userId: accessTokens.userId })
+          .from(accessTokens)
+          .where(and(eq(accessTokens.tokenHash, credential.tokenHash), eq(accessTokens.userId, userId)))
+          .all().length > 0
+      )
+    case 'external':
+      return true
+  }
 }
 
 export interface AuthEnv {
@@ -70,13 +113,13 @@ export async function resolvePrincipal(deps: AuthDeps, token: string): Promise<P
 /** As `resolvePrincipal`, keeping the reason an external token was refused with 403. */
 async function resolveCredential(deps: AuthDeps, token: string): Promise<Principal | ExternalRefusal | undefined> {
   const key = resolveApiKey(deps.db, token)
-  if (key !== undefined) return withUser(deps, key.userId, `api_key:${key.id}`)
+  if (key !== undefined) return withUser(deps, key.userId, `api_key:${key.id}`, { kind: 'api_key', id: key.id })
 
   const grant = resolveAccessToken(deps.db, token)
   if (grant !== undefined) {
     // The PWA's grant is the person themself; any other client acts for them.
     const actor = grant.clientId === FIRST_PARTY_CLIENT_ID ? (`user:${grant.userId}` as const) : (`oauth:${grant.clientId}` as const)
-    return withUser(deps, grant.userId, actor)
+    return withUser(deps, grant.userId, actor, { kind: 'access_token', tokenHash: hashAccessToken(token) })
   }
 
   if (deps.externalIdp === undefined) return undefined
@@ -86,12 +129,18 @@ async function resolveCredential(deps: AuthDeps, token: string): Promise<Princip
     user: external.user,
     role: external.user.role,
     actor: external.clientId === deps.externalIdp.clientId ? `user:${external.user.id}` : `oauth:${external.clientId}`,
+    credential: { kind: 'external' },
   }
 }
 
-function withUser(deps: AuthDeps, userId: number, actor: Principal['actor']): Principal | undefined {
+function withUser(
+  deps: AuthDeps,
+  userId: number,
+  actor: Principal['actor'],
+  credential: Credential,
+): Principal | undefined {
   const user = userWithAccess(deps.db, userId, deps.access ?? ROLES_ON_ACCOUNTS)
-  return user === undefined ? undefined : { user, role: user.role, actor }
+  return user === undefined ? undefined : { user, role: user.role, actor, credential }
 }
 
 /**
@@ -119,7 +168,7 @@ export function bearerMiddleware(deps: AuthDeps): MiddlewareHandler<AuthEnv> {
 }
 
 /** RFC 6750 §3. `error` only when a credential was presented and refused. */
-function unauthorized(c: Context) {
+export function unauthorized(c: Context) {
   const presented = c.req.header('authorization') !== undefined
   c.header('WWW-Authenticate', presented ? 'Bearer realm="philo", error="invalid_token"' : 'Bearer realm="philo"')
   return c.json({ error: 'unauthorized' }, 401)
@@ -182,9 +231,13 @@ export const requireAdmin: MiddlewareHandler<AuthEnv> = createRequireAdmin(undef
  * serving an anonymous request.
  */
 export function currentUser(c: Context<AuthEnv>): SessionUser {
+  return currentPrincipal(c).user
+}
+
+export function currentPrincipal(c: Context<AuthEnv>): Principal {
   const principal = c.get('principal')
-  if (principal === undefined) throw new Error('currentUser() requires requireAuth() on the route')
-  return principal.user
+  if (principal === undefined) throw new Error('currentPrincipal() requires requireAuth() on the route')
+  return principal
 }
 
 /**

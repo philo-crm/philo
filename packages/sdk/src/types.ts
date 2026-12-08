@@ -431,6 +431,11 @@ export interface FunnelRecord {
   /** The funnel every call that names none acts on. */
   isDefault: boolean
   fromName: string
+  /**
+   * From address for this funnel's email. Empty inherits the instance's. The
+   * mail provider has to allow sending as it.
+   */
+  fromAddress: string
   replyTo: string
   /** Empty: everyone who can sign in gets the new-lead notification. */
   notifyRecipients: string[]
@@ -448,6 +453,7 @@ export interface FunnelRecord {
 export interface FunnelPatch {
   name?: string | undefined
   fromName?: string | undefined
+  fromAddress?: string | undefined
   replyTo?: string | undefined
   notifyRecipients?: string[] | undefined
   approval?: 'off' | 'agents' | 'everyone' | undefined

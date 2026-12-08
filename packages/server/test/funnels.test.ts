@@ -35,6 +35,7 @@ interface FunnelResponse {
   name: string
   isDefault: boolean
   fromName: string
+  fromAddress: string
   replyTo: string
   notifyRecipients: string[]
   leadCount: number
@@ -65,8 +66,8 @@ async function call<T>(
   return { status: res.status, body: (await res.json()) as T }
 }
 
-async function setup() {
-  const testApp = createTestApp()
+async function setup(createEmailSender?: EmailSenderFactory) {
+  const testApp = createTestApp({ createEmailSender })
   const authorization = await setupAdmin(testApp)
   return { testApp, authorization }
 }
@@ -159,11 +160,46 @@ describe('funnels', () => {
     })
     expect(bad).toEqual({ status: 400, body: { error: 'invalid_notify_recipients' } })
 
+    expect(updated.body.funnel.fromAddress).toBe('')
+
     const missing = await call(testApp, authorization, '/funnels/999', {
       method: 'PATCH',
       body: JSON.stringify({ name: 'x' }),
     })
     expect(missing.status).toBe(404)
+  })
+
+  it('sets, validates and clears the funnel’s From address', async () => {
+    const { testApp, authorization } = await setup()
+    const funnel = await createFunnel(testApp, authorization, 'Recruiting')
+    const other = await createFunnel(testApp, authorization, 'Info')
+    expect(funnel.fromAddress).toBe('')
+
+    const set = await call<{ funnel: FunnelResponse }>(testApp, authorization, `/funnels/${funnel.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ fromAddress: ' Recruiting@Example.test ' }),
+    })
+    expect(set.status).toBe(200)
+    expect(set.body.funnel.fromAddress).toBe('recruiting@example.test')
+    const listed = await call<{ funnels: FunnelResponse[] }>(testApp, authorization, '/funnels')
+    expect(listed.body.funnels.find((row) => row.id === funnel.id)?.fromAddress).toBe('recruiting@example.test')
+    expect(listed.body.funnels.find((row) => row.id === other.id)?.fromAddress).toBe('')
+    const read = await call<{ funnel: FunnelResponse }>(testApp, authorization, `/funnels/${funnel.id}`)
+    expect(read.body.funnel.fromAddress).toBe('recruiting@example.test')
+
+    for (const bad of ['not an address', 42, 'a@b']) {
+      const refused = await call(testApp, authorization, `/funnels/${funnel.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ fromAddress: bad }),
+      })
+      expect(refused).toEqual({ status: 400, body: { error: 'invalid_from_address' } })
+    }
+
+    const cleared = await call<{ funnel: FunnelResponse }>(testApp, authorization, `/funnels/${funnel.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ fromAddress: '  ' }),
+    })
+    expect(cleared.body.funnel.fromAddress).toBe('')
   })
 
   it('deletes only an empty funnel, and never the last one', async () => {
@@ -285,21 +321,25 @@ describe('funnel-scoped leads', () => {
   })
 })
 
-/** Records each message with the sender name its configuration carried. */
-function capturingSender(): { sent: (OutgoingEmail & { fromName: string })[]; factory: EmailSenderFactory } {
-  const sent: (OutgoingEmail & { fromName: string })[] = []
+type CapturedEmail = OutgoingEmail & { fromName: string; fromAddress: string }
+
+/** Records each message with the sender its configuration carried. */
+function capturingSender(): { sent: CapturedEmail[]; factory: EmailSenderFactory } {
+  const sent: CapturedEmail[] = []
   return {
     sent,
     factory: (config: EmailSettings) => async (email) => {
-      sent.push({ ...email, fromName: config.fromName })
+      sent.push({ ...email, fromName: config.fromName, fromAddress: config.fromAddress })
       return { accepted: email.to }
     },
   }
 }
 
 describe('funnel-scoped email', () => {
-  async function funnelLead(): Promise<{ testApp: TestApp; leadId: number; funnelId: number; authorization: string }> {
-    const { testApp, authorization } = await setup()
+  async function funnelLead(
+    createEmailSender?: EmailSenderFactory,
+  ): Promise<{ testApp: TestApp; leadId: number; funnelId: number; authorization: string }> {
+    const { testApp, authorization } = await setup(createEmailSender)
     configureEmail(testApp)
     const second = await createFunnel(testApp, authorization, 'Owner-operators')
     await submit(testApp, second.forms[0]!.formKey, { name: 'Dana', email: 'dana@example.com' })
@@ -339,7 +379,7 @@ describe('funnel-scoped email', () => {
     const notify = inherited.sent.find((email) => email.subject.startsWith('New lead'))
     const ack = inherited.sent.find((email) => email.subject.startsWith('Thanks'))
     expect(notify?.to).toEqual(['admin@example.com'])
-    expect(ack).toMatchObject({ fromName: 'Example Co', replyTo: 'hello@example.com' })
+    expect(ack).toMatchObject({ fromName: 'Example Co', fromAddress: 'no-reply@example.com', replyTo: 'hello@example.com' })
 
     await call(testApp, authorization, `/funnels/${funnelId}`, {
       method: 'PATCH',
@@ -360,5 +400,47 @@ describe('funnel-scoped email', () => {
     const ack2 = overridden.sent.find((email) => email.subject.startsWith('Thanks'))
     expect(notify2?.to).toEqual(['recruiter@example.com'])
     expect(ack2).toMatchObject({ fromName: 'Owner-operator Team', replyTo: 'owners@example.com' })
+  })
+
+  it('sends the arrival emails from the funnel’s From address, and leaves other funnels alone', async () => {
+    const { testApp, leadId, funnelId, authorization } = await funnelLead()
+    await call(testApp, authorization, `/funnels/${funnelId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ fromName: 'Example Recruiting', fromAddress: 'recruiting@example.test' }),
+    })
+    const sender = capturingSender()
+    await sendNewLeadEmails({ db: testApp.db, appUrl: TEST_APP_URL, createSender: sender.factory }, leadId)
+    expect(sender.sent).toHaveLength(2)
+    for (const email of sender.sent) {
+      expect(email).toMatchObject({ fromName: 'Example Recruiting', fromAddress: 'recruiting@example.test' })
+    }
+
+    await submit(testApp, (await call<{ funnels: FunnelResponse[] }>(testApp, authorization, '/funnels')).body.funnels[0]!.forms[0]!.formKey, {
+      name: 'Sam',
+      email: 'sam@example.com',
+    })
+    const [elsewhere] = await leadsOf(testApp, authorization, '')
+    const other = capturingSender()
+    await sendNewLeadEmails({ db: testApp.db, appUrl: TEST_APP_URL, createSender: other.factory }, elsewhere!.id)
+    expect(other.sent.map((email) => email.fromAddress)).toEqual(['no-reply@example.com', 'no-reply@example.com'])
+  })
+
+  it('sends a template test from the funnel’s From address', async () => {
+    const sender = capturingSender()
+    const { testApp, funnelId, authorization } = await funnelLead(sender.factory)
+    await call(testApp, authorization, `/funnels/${funnelId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ fromAddress: 'recruiting@example.test' }),
+    })
+    // With no Reply-to anywhere, a reply goes to the address the mail came from.
+    configureEmail(testApp, { replyTo: '' })
+    sender.sent.length = 0
+    const res = await call(testApp, authorization, `/settings/email/templates/new_lead_ack/test?funnel=${funnelId}`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+    expect(res.status).toBe(200)
+    expect(sender.sent).toHaveLength(1)
+    expect(sender.sent[0]).toMatchObject({ fromAddress: 'recruiting@example.test', replyTo: 'recruiting@example.test' })
   })
 })

@@ -263,17 +263,20 @@ export function validateEmailSettings(
 
 /**
  * The instance settings as one funnel sends with them — ADR-0009. The funnel's
- * sender name and reply-to override the instance's when set; the mail server,
- * From address and business name are instance-wide and never overridden.
+ * sender name, From address and reply-to override the instance's when set; the
+ * mail server and business name are instance-wide and never overridden.
+ * "Configured" stays a question about the instance: a funnel's From address
+ * stands in for the instance's only once there is one (`isEmailConfigured`).
  */
 export function withFunnelOverrides(
   config: EmailSettings,
-  funnel: { fromName: string; replyTo: string } | undefined,
+  funnel: { fromName: string; fromAddress: string; replyTo: string } | undefined,
 ): EmailSettings {
   if (funnel === undefined) return config
   return {
     ...config,
     fromName: funnel.fromName === '' ? config.fromName : funnel.fromName,
+    fromAddress: funnel.fromAddress === '' || config.fromAddress === '' ? config.fromAddress : funnel.fromAddress,
     replyTo: funnel.replyTo === '' ? config.replyTo : funnel.replyTo,
   }
 }

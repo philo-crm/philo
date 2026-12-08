@@ -33,11 +33,22 @@ Business — and none of it is an environment variable.
 | Sender | Reply-to | Where replies land. Set this to a **real inbox someone reads** — Philo does not receive email. |
 | Business | Business name | Fills `{{business.name}}` in templates. |
 
-Each **funnel** (Funnel settings, from the funnel switcher in the top bar) can override three of these for its own
-mail: the From name, the Reply-to, and who gets the new-lead notification —
-every admin unless the funnel lists its own addresses. Leave an
-override blank to use the values above. The mail server, From address and
-business name are always the instance's.
+Each **funnel** (Funnel settings, from the funnel switcher in the top bar) can override four of these for its own
+mail: the From name, the From address, the Reply-to, and who gets the
+new-lead notification — every admin unless the funnel lists its own
+addresses. Leave an override blank to use the values above. The mail server
+and business name are always the instance's, and the instance From address
+is still required before anything sends.
+
+A funnel's From address goes on everything that funnel sends: the arrival
+emails, stage emails, messages written on a lead (approved or not), and
+template tests. Your provider or relay has to allow sending as it: put it on
+a domain the provider has verified, or add it as an allowed send-as address
+or alias on relays that check (Gmail and Microsoft 365 do). Otherwise the
+relay refuses the message or rewrites the From. Mail forwarded from a
+funnel's From address counts as the business's, the same as the instance's
+(see Replies below). To check, send a template test from that funnel's
+template editor.
 
 Save, then use **Test** at the bottom of the page to send yourself a message. It
 sends with the settings as *stored*, not as typed, so a green result is a
@@ -91,7 +102,8 @@ Philo cannot help with this part; it belongs to your provider and your DNS.
 - **SPF and DKIM** for the sending domain, both, as the provider instructs.
 - **DMARC** once those pass — start at `p=none` and read the reports before
   tightening.
-- **The From address must be on the verified domain.** Sending as
+- **The From address must be on the verified domain**, and so must every
+  funnel's From address. Sending as
   `you@gmail.com` through a provider that verified `example.com` fails DMARC
   and lands in spam.
 - The acknowledgment carries your **Reply-to**, so a candidate who replies
@@ -207,8 +219,11 @@ two ways:
   (agents: `import_email`). It keeps its own date and direction the same way,
   and its attachments become the lead's.
 
-A forward that fails DMARC is treated as an ordinary reply, so nobody can
-pass mail off as the business's by faking a From address. A message forwarded
+A forward is only split when DMARC **passes** for the business's domain.
+One that fails, or whose domain publishes no DMARC policy, is filed as an
+ordinary reply with a warning, so nobody can pass mail off as the business's
+by faking a From address. If your domain has no DMARC record, publish one
+(even `p=none`) for forwarding to work, or upload the .eml instead. A message forwarded
 as an attachment is read as part of the forward's text.
 
 The lead list shows each lead's **Last reply**, can sort by it, and can filter
