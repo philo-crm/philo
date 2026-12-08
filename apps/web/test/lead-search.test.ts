@@ -98,6 +98,55 @@ describe('the lead search box — ADR-0022', () => {
     expect(resolveSearch('f.endorsement:"a, b"', one).query.fields).toEqual([{ key: 'endorsement', equals: 'a, b' }])
   })
 
+  it('names a value that does not suit the field’s type instead of sending it', () => {
+    const typed: SearchContext = {
+      ...one,
+      fields: [
+        ...one.fields!,
+        field('cdl', 'Has a CDL', 'boolean'),
+        field('hired', 'Hired on', 'date'),
+        field('notes', 'Notes'),
+      ],
+    }
+    const mistakes: [string, string][] = [
+      ['f.years:two', 'Years driving is a number field, so it takes a number such as 3 or 2.5.'],
+      ['f.years>=two', 'Years driving is a number field, so it takes a number such as 3 or 2.5.'],
+      ['f.years:<=1e3', 'Years driving is a number field, so it takes a number such as 3 or 2.5.'],
+      ['f.years:1,2', 'Years driving takes one value. To match a comma, put the value in quotes.'],
+      ['f.cdl:yes', 'Has a CDL is a yes/no field, so it takes true or false.'],
+      ['f.hired:yesterday', 'Hired on is a date field, so it takes a date as YYYY-MM-DD.'],
+      ['f.hired>=2026-02-30', 'Hired on is a date field, so it takes a date as YYYY-MM-DD.'],
+      ['f.notes:a,b', 'Notes takes one value. To match a comma, put the value in quotes.'],
+      ['f.notes>=b', 'Notes is not a number or date field, so it takes no >= or <=.'],
+      ['f.endorsement:<=hazmat', 'Endorsement is not a number or date field, so it takes no >= or <=.'],
+    ]
+    for (const [text, error] of mistakes) {
+      const result = resolveSearch(text, typed)
+      expect(result.errors, text).toEqual([error])
+      expect(result.query.fields, text).toBeUndefined()
+      expect(result.chips[0]?.error, text).toBe(error)
+    }
+
+    // Values that suit their type still go through, booleans lower-cased as the server reads them.
+    const { query, errors } = resolveSearch(
+      'f.years:-2.5 f.cdl:TRUE f.hired>=2026-02-01 f.hired:<=2026-02-28 f.notes:"a, b"',
+      typed,
+    )
+    expect(errors).toEqual([])
+    expect(query.fields).toEqual([
+      { key: 'years', equals: '-2.5' },
+      { key: 'cdl', equals: 'true' },
+      { key: 'hired', gte: '2026-02-01' },
+      { key: 'hired', lte: '2026-02-28' },
+      { key: 'notes', equals: 'a, b' },
+    ])
+
+    // With the funnel's fields unknown, the server is left to judge.
+    expect(resolveSearch('f.years:two', { ...one, fields: null }).query.fields).toEqual([
+      { key: 'years', equals: 'two' },
+    ])
+  })
+
   it('reads dates as whole local days, and spans back from now', () => {
     const { query } = resolveSearch('after:2026-11-01 before:2026-11-30', one)
     expect(query.createdAfter).toBe(new Date(2026, 10, 1).toISOString())
