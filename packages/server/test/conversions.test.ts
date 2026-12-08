@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startConversionDelivery } from '../src/conversions/dispatch.ts'
+import { conversionEventId, startConversionDelivery } from '../src/conversions/dispatch.ts'
 import { isConsent, normalizeEmail, normalizePhone } from '../src/conversions/hashing.ts'
 import { META_GRAPH_VERSION, metaProvider } from '../src/conversions/meta.ts'
 import { ChangeFeed } from '../src/events/feed.ts'
@@ -152,7 +152,7 @@ describe('/api/v1/funnels/:id/conversions', () => {
       provider: 'meta',
       enabled: false,
       hasSecret: true,
-      sendContact: true,
+      contactFields: ['email', 'phone'],
       requirePlatformId: true,
       config: { datasetId: '987654321', testEventCode: '' },
     })
@@ -458,5 +458,238 @@ describe('Test', () => {
     const id = (await connect(h, { config: { datasetId: '1' } })).body.connection.id
     const res = await h.api(`/funnels/${h.funnelId}/conversions/${id}/test`, { method: 'POST' })
     expect(res.status).toBe(422)
+  })
+})
+
+type Event = { event_id: string; event_name: string; user_data: Record<string, unknown> }
+const events = (h: Harness) => h.calls.flatMap((call) => (call.body?.['data'] as Event[] | undefined) ?? [])
+
+async function counts(h: Harness) {
+  const [connection] = ((await (await h.api(`/funnels/${h.funnelId}/conversions`)).json()) as {
+    connections: Array<{ sentSinceBoot: number; skippedSinceBoot: number }>
+  }).connections
+  return { sent: connection!.sentSinceBoot, skipped: connection!.skippedSinceBoot }
+}
+
+const move = (h: Harness, leadId: number, stageIndex: number) =>
+  h.api(`/leads/${leadId}/stage`, jsonPost({ stageId: h.stages[stageIndex]!.id }))
+
+describe('which identifiers a connection sends (ADR-0023, #150)', () => {
+  it('sends no phone with email only, whatever prefix the number was written with', async () => {
+    const h = await harness([200], { batchWindowMs: 30 })
+    await enabled(h, { contactFields: ['email'] })
+    await submit(h, { email: 'plus@example.com', phone: '+1 650 555 1212', meta_lead_id: LEAD_ID })
+    await submit(h, { email: 'zeros@example.com', phone: '0044 20 7946 0958', meta_lead_id: LEAD_ID })
+    await settle(() => events(h).length === 2)
+    for (const event of events(h)) {
+      expect(event.user_data).toHaveProperty('em')
+      expect(event.user_data).not.toHaveProperty('ph')
+    }
+  })
+
+  it('sends no email with phone only', async () => {
+    const h = await harness()
+    await enabled(h, { contactFields: ['phone'] })
+    await submit(h, { email: 'a@example.com', phone: '+1 650 555 1212', meta_lead_id: LEAD_ID })
+    await settle(() => h.calls.length > 0)
+    const [event] = events(h)
+    expect(event!.user_data['ph']).toEqual([sha256('16505551212')])
+    expect(event!.user_data).not.toHaveProperty('em')
+  })
+
+  it('still takes sendContact, refuses an unknown identifier, and answers contactFields', async () => {
+    const h = await harness()
+    const created = await connect(h, { config: { datasetId: '1' }, sendContact: false })
+    expect(created.body.connection['contactFields']).toEqual([])
+    expect(created.body.connection).not.toHaveProperty('sendContact')
+    const id = created.body.connection.id
+    expect((await patch(h, id, { sendContact: true })).body.connection['contactFields']).toEqual(['email', 'phone'])
+    expect((await patch(h, id, { contactFields: ['phone', 'email', 'phone'] })).body.connection['contactFields']).toEqual([
+      'email',
+      'phone',
+    ])
+    expect((await patch(h, id, { contactFields: ['name'] })).body.error).toBe('invalid_contact_fields')
+    expect((await patch(h, id, { contactFields: 'email' })).body.error).toBe('invalid_contact_fields')
+  })
+})
+
+describe('send each lead once (ADR-0023, #149)', () => {
+  it('sends nothing the second time a lead enters a reported stage', async () => {
+    const h = await harness()
+    const id = await enabled(h, { stageEvents: [{ stageId: h.stages[1]!.id, eventName: 'Qualified' }] })
+    const leadId = await submit(h, { email: 'a@example.com', meta_lead_id: LEAD_ID })
+    await move(h, leadId, 1)
+    await settle(() => h.calls.length > 0)
+    await move(h, leadId, 0)
+    await move(h, leadId, 1)
+    await pause(60)
+    expect(events(h)).toHaveLength(1)
+    expect(events(h)[0]!.event_id).toBe(conversionEventId(id, leadId, 'Qualified'))
+    expect(await counts(h)).toEqual({ sent: 1, skipped: 1 })
+  })
+
+  it('sends once even when the lead leaves and comes back before the batch goes', async () => {
+    const h = await harness([200], { batchWindowMs: 60 })
+    await enabled(h, { stageEvents: [{ stageId: h.stages[1]!.id }] })
+    const leadId = await submit(h, { email: 'a@example.com', meta_lead_id: LEAD_ID })
+    await move(h, leadId, 1)
+    await move(h, leadId, 0)
+    await move(h, leadId, 1)
+    await settle(() => h.calls.length > 0)
+    await pause(60)
+    expect(events(h)).toHaveLength(1)
+  })
+
+  it('reports an event once even when two stages carry its name', async () => {
+    const h = await harness()
+    await enabled(h, {
+      stageEvents: [
+        { stageId: h.stages[1]!.id, eventName: 'Qualified' },
+        { stageId: h.stages[2]!.id, eventName: 'Qualified' },
+      ],
+    })
+    const leadId = await submit(h, { email: 'a@example.com', meta_lead_id: LEAD_ID })
+    await move(h, leadId, 1)
+    await settle(() => h.calls.length > 0)
+    await move(h, leadId, 2)
+    await pause(60)
+    expect(events(h)).toHaveLength(1)
+  })
+
+  it('sends nothing for an edit', async () => {
+    const h = await harness()
+    await enabled(h)
+    const leadId = await submit(h, { email: 'a@example.com', meta_lead_id: LEAD_ID })
+    await settle(() => h.calls.length > 0)
+    const res = await h.api(`/leads/${leadId}`, { ...jsonPost({ name: 'Renamed' }), method: 'PATCH' })
+    expect(res.status).toBe(200)
+    await pause(60)
+    expect(events(h)).toHaveLength(1)
+  })
+
+  it('sends no lead already in a stage when a connection is turned on, back on, or given that stage', async () => {
+    const h = await harness()
+    const leadId = await submit(h, { email: 'early@example.com', meta_lead_id: LEAD_ID })
+    await move(h, leadId, 1)
+    const id = await enabled(h, { stageEvents: [{ stageId: h.stages[1]!.id }] })
+    await pause(40)
+    await patch(h, id, { enabled: false })
+    await patch(h, id, { enabled: true })
+    await patch(h, id, { stageEvents: [{ stageId: h.stages[1]!.id }, { stageId: h.stages[0]!.id }] })
+    await pause(60)
+    expect(h.calls).toHaveLength(0)
+  })
+
+  it('tries again on a later entry when the first send was refused for good', async () => {
+    const h = await harness([[400, { error: { message: 'Invalid parameter', code: 100 } }], 200])
+    await enabled(h, { stageEvents: [{ stageId: h.stages[1]!.id }] })
+    const leadId = await submit(h, { email: 'a@example.com', meta_lead_id: LEAD_ID })
+    await move(h, leadId, 1)
+    await settle(() => h.calls.length > 0)
+    await pause(30)
+    await move(h, leadId, 0)
+    await move(h, leadId, 1)
+    await settle(() => h.calls.length > 1)
+    expect(h.calls).toHaveLength(2)
+  })
+
+  it('drops its record with the lead', async () => {
+    const h = await harness()
+    await enabled(h)
+    const leadId = await submit(h, { email: 'a@example.com', meta_lead_id: LEAD_ID })
+    await settle(() => h.calls.length > 0)
+    await pause(20)
+    const rows = () => h.testApp.db.$client.prepare('SELECT count(*) AS n FROM conversion_sends').get() as { n: number }
+    expect(rows().n).toBe(1)
+    await h.api(`/leads/${leadId}`, { method: 'DELETE' })
+    expect(rows().n).toBe(0)
+  })
+})
+
+async function suppress(h: Harness, body: Record<string, unknown>) {
+  const res = await h.api('/conversions/suppressions', jsonPost(body))
+  return { status: res.status, body: (await res.json()) as { suppressions?: Array<{ id: number; kind: string; hash: string }>; error?: string } }
+}
+
+describe('the opt-out list (ADR-0023, #149)', () => {
+  it('never sends a suppressed email, however it is written, and counts the skip', async () => {
+    const h = await harness([200], { batchWindowMs: 30 })
+    await enabled(h)
+    const added = await suppress(h, { email: '  Jo.Smith+ads@GMAIL.com ' })
+    expect(added.status).toBe(201)
+    expect(added.body.suppressions).toEqual([
+      expect.objectContaining({ kind: 'email', hash: sha256('josmith@gmail.com') }),
+    ])
+    await submit(h, { email: 'JOSMITH@gmail.com', meta_lead_id: LEAD_ID })
+    await submit(h, { email: 'jo.smith@gmail.com ', meta_lead_id: LEAD_ID })
+    await submit(h, { email: 'someone-else@example.com', meta_lead_id: LEAD_ID })
+    await settle(() => h.calls.length > 0)
+    await pause(40)
+    expect(events(h).map((event) => event.user_data['em'])).toEqual([[sha256('someone-else@example.com')]])
+    expect(await counts(h)).toEqual({ sent: 1, skipped: 2 })
+  })
+
+  it('beats consent, and stops even a lead that would go on its platform id alone', async () => {
+    const h = await harness()
+    await enabled(h, { consentKey: 'ads_consent', contactFields: [] })
+    await suppress(h, { email: 'yes@example.com' })
+    await submit(h, { email: 'yes@example.com', meta_lead_id: LEAD_ID, ads_consent: 'yes' })
+    await pause(60)
+    expect(h.calls).toHaveLength(0)
+  })
+
+  it('matches a phone, written with or without its prefix', async () => {
+    const h = await harness([200], { batchWindowMs: 30 })
+    await enabled(h, { phoneCountryCode: '1' })
+    expect((await suppress(h, { phone: '+1 (650) 555-1212' })).status).toBe(201)
+    await submit(h, { email: 'a@example.com', phone: '650 555 1212', meta_lead_id: LEAD_ID })
+    await submit(h, { email: 'b@example.com', phone: '001 650 555 1212', meta_lead_id: LEAD_ID })
+    await pause(80)
+    expect(h.calls).toHaveLength(0)
+  })
+
+  it('needs a country code for a local number when no connection gives one', async () => {
+    const h = await harness()
+    expect((await suppress(h, { phone: '650 555 1212' })).body.error).toBe('phone_needs_country_code')
+    const added = await suppress(h, { phone: '650 555 1212', countryCode: '+1' })
+    expect(added.body.suppressions).toEqual([expect.objectContaining({ kind: 'phone', hash: sha256('16505551212') })])
+    expect((await suppress(h, { email: 'not an address' })).body.error).toBe('invalid_email')
+    expect((await suppress(h, {})).body.error).toBe('invalid_request')
+  })
+
+  it('takes a lead in one action, keeps only hashes, and outlives the lead', async () => {
+    const h = await harness()
+    await enabled(h)
+    const leadId = await submit(h, { email: 'Opt.Out@example.com', phone: '+44 20 7946 0958' })
+    const added = await suppress(h, { leadId })
+    expect(added.body.suppressions?.map((entry) => entry.kind).toSorted()).toEqual(['email', 'phone'])
+    expect((await h.api(`/leads/${leadId}`, { method: 'DELETE' })).status).toBe(204)
+
+    const listed = await (await h.api('/conversions/suppressions')).text()
+    expect(JSON.parse(listed).suppressions).toHaveLength(2)
+    for (const plain of ['opt.out', 'Opt.Out', '7946', 'leadId']) expect(listed).not.toContain(plain)
+
+    await submit(h, { email: 'opt.out@example.com', meta_lead_id: LEAD_ID })
+    await pause(60)
+    expect(h.calls).toHaveLength(0)
+    expect((await suppress(h, { leadId: 999_999 })).status).toBe(404)
+  })
+
+  it('stops a conversion already waiting when its lead is added', async () => {
+    const h = await harness([200], { batchWindowMs: 60 })
+    await enabled(h)
+    const leadId = await submit(h, { email: 'late@example.com', meta_lead_id: LEAD_ID })
+    await suppress(h, { leadId })
+    await pause(120)
+    expect(h.calls).toHaveLength(0)
+  })
+
+  it('removes an entry, and answers 404 for one that is gone', async () => {
+    const h = await harness()
+    const added = await suppress(h, { email: 'a@example.com' })
+    const id = added.body.suppressions![0]!.id
+    const res = await h.api(`/conversions/suppressions/${id}`, { method: 'DELETE' })
+    expect(await res.json()).toEqual({ suppressions: [] })
+    expect((await h.api(`/conversions/suppressions/${id}`, { method: 'DELETE' })).status).toBe(404)
   })
 })

@@ -14,6 +14,19 @@ export function normalizeEmail(raw: string | null): string | undefined {
   return email
 }
 
+/**
+ * Google's rule for its own mail domains: no dots, nothing after a `+`. The
+ * Google adapter applies it before hashing, and the opt-out list always does —
+ * ADR-0021, ADR-0023.
+ */
+export function gmailRule(email: string): string {
+  const at = email.lastIndexOf('@')
+  const domain = email.slice(at + 1)
+  if (domain !== 'gmail.com' && domain !== 'googlemail.com') return email
+  const local = email.slice(0, at).split('+')[0]!.replace(/\./g, '')
+  return `${local}@${domain}`
+}
+
 /** E.164 allows at most 15 digits; fewer than 8 with a country code is not a reachable number. */
 const MIN_PHONE_DIGITS = 8
 const MAX_PHONE_DIGITS = 15

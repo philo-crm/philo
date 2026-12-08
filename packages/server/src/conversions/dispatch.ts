@@ -3,7 +3,8 @@
  * beside the live stream and webhooks: when a lead enters a stage a funnel's
  * connection reports, it works out the conversion once, from the few things it
  * may read, and hands it to the adapter in a batch. Best-effort and in memory,
- * like webhooks: a restart drops what is waiting.
+ * like webhooks: a restart drops what is waiting. Each lead goes once per
+ * connection and event, and never while it is on the opt-out list — ADR-0023.
  */
 
 import { eq } from 'drizzle-orm'
@@ -13,6 +14,7 @@ import type { ChangeEvent, ChangeFeed } from '../events/feed.ts'
 import type { LeadRecord } from '../leads/service.ts'
 import { isConsent, normalizeEmail, normalizePhone, sha256Hex } from './hashing.ts'
 import type { Conversion, Fetch, SendContext, SendOutcome } from './provider.ts'
+import { claimSend, isSuppressed, markSent, releaseSend, releaseUnsent } from './suppressions.ts'
 import {
   countSent,
   countSkipped,
@@ -41,25 +43,33 @@ interface Pending {
   conversion: Conversion
 }
 
+/** Stable per connection, lead and event, so the platform drops a resend — ADR-0023. */
+export function conversionEventId(connectionId: number, leadId: number, eventName: string): string {
+  return `philo-${leadId}-${sha256Hex(`${connectionId}:${eventName}`).slice(0, 16)}`
+}
+
 export function sendContext(tuning: ConversionTuning): SendContext {
   return { fetch: tuning.fetch ?? ((url, init) => fetch(url, init)), timeoutMs: tuning.timeoutMs ?? TIMEOUT_MS }
 }
 
 /**
  * The conversion for `lead` entering its stage, or undefined when the rules say
- * it must not go: no consent, no id the platform issued while one is required,
- * or nothing left to match on. Reads the platform ids (from the named intake
- * keys and the captured click ids), the email, the phone and the consent
- * answer, and nothing else about the lead.
+ * it must not go: on the opt-out list, no consent, no id the platform issued
+ * while one is required, or nothing left to match on. Reads the platform ids
+ * (from the named intake keys and the captured click ids), the email, the
+ * phone and the consent answer, and nothing else about the lead.
  */
 export function buildConversion(
+  db: Db,
   target: ConversionTarget,
   lead: LeadRecord,
   eventName: string,
-  change: { id: string; occurredAt: string },
+  change: { occurredAt: string },
   salt: string,
 ): Conversion | undefined {
   const { provider } = target
+  // The opt-out list beats everything, consent included — ADR-0023.
+  if (isSuppressed(db, lead.email, lead.phone, target.phoneCountryCode)) return undefined
   if (target.consentKey !== '' && !isConsent(lead.fields[target.consentKey])) return undefined
 
   const ids: Record<string, string> = {}
@@ -78,16 +88,19 @@ export function buildConversion(
 
   let emailHash: string | undefined
   let phoneHash: string | undefined
-  if (target.sendContact) {
+  // Only the identifiers the connection lists are even read — ADR-0023.
+  if (target.contactFields.includes('email')) {
     const email = normalizeEmail(lead.email)
     if (email !== undefined) emailHash = sha256Hex(provider.normalizeEmail?.(email) ?? email)
+  }
+  if (target.contactFields.includes('phone')) {
     const phone = normalizePhone(lead.phone, target.phoneCountryCode)
     if (phone !== undefined) phoneHash = sha256Hex(provider.normalizePhone?.(phone) ?? phone)
   }
   if (Object.keys(ids).length === 0 && emailHash === undefined && phoneHash === undefined) return undefined
 
   return {
-    eventId: `philo-${lead.id}-${change.id}`,
+    eventId: conversionEventId(target.id, lead.id, eventName),
     eventName,
     occurredAt: new Date(change.occurredAt),
     ids,
@@ -98,13 +111,17 @@ export function buildConversion(
   }
 }
 
-function leadExists(db: Db, id: number): boolean {
-  return db.select({ id: leads.id }).from(leads).where(eq(leads.id, id)).limit(1).all().length > 0
+/** The lead's contact details as they now stand, or undefined once it is erased. */
+function currentContact(db: Db, id: number): { email: string | null; phone: string | null } | undefined {
+  const [row] = db.select({ email: leads.email, phone: leads.phone }).from(leads).where(eq(leads.id, id)).limit(1).all()
+  return row
 }
 
 /** Reports stage entries to every enabled connection of the lead's funnel. Returns the stop. */
 export function startConversionDelivery(db: Db, feed: ChangeFeed, tuning: ConversionTuning = {}): () => void {
   const context = sendContext(tuning)
+  // Claims from before a restart belonged to a queue that is gone.
+  releaseUnsent(db)
   const delays = tuning.retryDelaysMs ?? RETRY_DELAYS_MS
   const queues = new Map<number, Pending[]>()
   const timers = new Set<NodeJS.Timeout>()
@@ -118,10 +135,32 @@ export function startConversionDelivery(db: Db, feed: ChangeFeed, tuning: Conver
     timers.add(timer)
   }
 
-  /** What may still go: the lead not erased, and young enough for the platform to take. */
+  function release(connectionId: number, items: Pending[]) {
+    try {
+      for (const item of items) releaseSend(db, connectionId, item.leadId, item.conversion.eventName)
+    } catch (caught: unknown) {
+      console.error('could not release a conversion send', caught)
+    }
+  }
+
+  /**
+   * What may still go: the lead not erased, not put on the opt-out list since,
+   * and young enough for the platform to take. The rest is released.
+   */
   function stillSendable(target: ConversionTarget, items: Pending[]): Pending[] {
     const oldest = Date.now() - target.provider.maxAgeMs
-    return items.filter((item) => item.conversion.occurredAt.getTime() > oldest && leadExists(db, item.leadId))
+    const keep: Pending[] = []
+    const drop: Pending[] = []
+    for (const item of items) {
+      const contact = currentContact(db, item.leadId)
+      const ok =
+        item.conversion.occurredAt.getTime() > oldest &&
+        contact !== undefined &&
+        !isSuppressed(db, contact.email, contact.phone, target.phoneCountryCode)
+      ;(ok ? keep : drop).push(item)
+    }
+    release(target.id, drop)
+    return keep
   }
 
   function record(id: number, outcome: SendOutcome) {
@@ -136,7 +175,7 @@ export function startConversionDelivery(db: Db, feed: ChangeFeed, tuning: Conver
   function send(connectionId: number, items: Pending[], retry: number) {
     // Re-read on every attempt: turned off, deleted or emptied since means it does not go.
     const target = currentTarget(db, connectionId)
-    if (target === undefined) return
+    if (target === undefined) return release(connectionId, items)
     const batch = stillSendable(target, items)
     if (batch.length === 0) return
     void target.provider
@@ -152,9 +191,16 @@ export function startConversionDelivery(db: Db, feed: ChangeFeed, tuning: Conver
       })
       .then((outcome) => {
         record(connectionId, outcome)
-        if (outcome.ok) return countSent(db, connectionId, batch.length)
+        if (outcome.ok) {
+          try {
+            for (const item of batch) markSent(db, connectionId, item.leadId, item.conversion.eventName)
+          } catch (caught: unknown) {
+            console.error('could not record a conversion send', caught)
+          }
+          return countSent(db, connectionId, batch.length)
+        }
         const delay = delays[retry]
-        if (outcome.permanent || delay === undefined) return
+        if (outcome.permanent || delay === undefined) return release(connectionId, batch)
         later(() => send(connectionId, batch, retry + 1), delay)
       })
   }
@@ -163,7 +209,7 @@ export function startConversionDelivery(db: Db, feed: ChangeFeed, tuning: Conver
     const items = queues.get(connectionId) ?? []
     queues.delete(connectionId)
     const target = currentTarget(db, connectionId)
-    if (target === undefined) return
+    if (target === undefined) return release(connectionId, items)
     for (let start = 0; start < items.length; start += target.provider.maxBatch) {
       send(connectionId, items.slice(start, start + target.provider.maxBatch), 0)
     }
@@ -192,8 +238,9 @@ export function startConversionDelivery(db: Db, feed: ChangeFeed, tuning: Conver
     for (const target of targets) {
       const eventName = target.stageEvents.get(lead.stageId)
       if (eventName === undefined) continue
-      const conversion = buildConversion(target, lead, eventName, event, salt)
-      if (conversion === undefined) countSkipped(db, target.id)
+      const conversion = buildConversion(db, target, lead, eventName, event, salt)
+      // Already sent, or on its way, for this connection and event: once is all — ADR-0023.
+      if (conversion === undefined || !claimSend(db, target.id, lead.id, eventName)) countSkipped(db, target.id)
       else enqueue(target.id, { leadId: lead.id, conversion })
     }
   }

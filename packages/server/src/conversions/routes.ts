@@ -15,6 +15,7 @@ import {
   updateConnection,
   type ConversionError,
 } from './service.ts'
+import { addSuppressions, deleteSuppression, listSuppressions, type SuppressionError } from './suppressions.ts'
 
 const CONVERSION_STATUS: Record<ConversionError, ContentfulStatusCode> = {
   funnel_not_found: 404,
@@ -28,6 +29,7 @@ const CONVERSION_STATUS: Record<ConversionError, ContentfulStatusCode> = {
   invalid_consent_key: 400,
   invalid_phone_country_code: 400,
   invalid_flag: 400,
+  invalid_contact_fields: 400,
   // Well-formed, but it cannot be on without credentials and a stage to report.
   incomplete: 422,
 }
@@ -157,5 +159,49 @@ export function createGoogleCallbackRoutes(deps: {
     c.header('Referrer-Policy', 'no-referrer')
     return c.redirect(`${trimTrailingSlashes(deps.appUrl)}/funnel/tracking?google=${result}`, 303)
   })
+  return routes
+}
+
+const SUPPRESSION_STATUS: Record<SuppressionError, ContentfulStatusCode> = {
+  invalid_request: 400,
+  invalid_email: 400,
+  invalid_phone: 400,
+  phone_needs_country_code: 400,
+  invalid_phone_country_code: 400,
+  lead_not_found: 404,
+  nothing_to_suppress: 422,
+  suppression_not_found: 404,
+}
+
+/**
+ * The opt-out list — ADR-0023, under `/conversions/suppressions`. Adding is
+ * open to every user (POST is on USER_API_ROUTES), since an entry only narrows
+ * what leaves. Listing and removing are left to admins.
+ */
+export function createSuppressionRoutes(deps: { db: Db }): Hono<AuthEnv> {
+  const routes = new Hono<AuthEnv>()
+
+  routes.get('/', (c) => c.json({ suppressions: listSuppressions(deps.db) }))
+
+  /** Answers the entries that now cover what was given. */
+  routes.post('/', async (c) => {
+    const body = await readJsonBody(c)
+    if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
+    const result = addSuppressions(deps.db, body, actorOf(c))
+    return result.ok
+      ? c.json({ suppressions: result.value }, 201)
+      : c.json({ error: result.error }, SUPPRESSION_STATUS[result.error])
+  })
+
+  /** Answers with the entries that remain. */
+  routes.delete('/:id', (c) => {
+    const id = parseId(c.req.param('id'))
+    if (id === undefined) return c.json({ error: 'invalid_request' }, 400)
+    const result = deleteSuppression(deps.db, id)
+    return result.ok
+      ? c.json({ suppressions: result.value })
+      : c.json({ error: result.error }, SUPPRESSION_STATUS[result.error])
+  })
+
   return routes
 }

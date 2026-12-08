@@ -17,7 +17,7 @@ import { createEventRoutes } from './events/routes.ts'
 import type { ConversionTuning } from './conversions/dispatch.ts'
 import { createFunnelRoutes } from './funnels/routes.ts'
 import { createEmailPreviewFrameRoutes, EMAIL_PREVIEW_FRAME_PATH } from './email/preview-frame.ts'
-import { createGoogleCallbackRoutes } from './conversions/routes.ts'
+import { createGoogleCallbackRoutes, createSuppressionRoutes } from './conversions/routes.ts'
 import { createIntakeRoutes, type IntakeTuning } from './intake/routes.ts'
 import {
   DEFAULT_ATTACHMENT_QUOTA,
@@ -124,6 +124,7 @@ export const USER_API_ROUTES: readonly RouteKey[] = [
   ['GET', `${API_PREFIX}/funnels/:id/checklist`],
   ['GET', `${API_PREFIX}/funnels/:id/rules`],
   ['GET', `${API_PREFIX}/funnels/:id/conversions`],
+  ['POST', `${API_PREFIX}/conversions/suppressions`],
   ['GET', `${API_PREFIX}/stages`],
   ['GET', `${API_PREFIX}/events`],
   ['GET', `${API_PREFIX}/users`],
@@ -349,6 +350,7 @@ export function createApp(options: AppOptions): Hono<AuthEnv> {
       conversionTuning: options.conversionTuning,
     }),
   )
+  app.route(`${API_PREFIX}/conversions/suppressions`, createSuppressionRoutes({ db: options.db }))
   app.route(`${API_PREFIX}/events`, createEventRoutes({ changes, streams, liveTuning: options.liveTuning }))
   app.route(
     `${API_PREFIX}/webhooks`,

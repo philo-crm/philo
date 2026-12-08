@@ -445,3 +445,27 @@ describe('lead attribution (ADR-0018)', () => {
     expect(() => db.$client.prepare("UPDATE leads SET attribution = 'nope'").run()).toThrow(/CHECK/)
   })
 })
+
+describe('contact fields (ADR-0023)', () => {
+  const migration = journal.entries.find((entry) => entry.tag.endsWith('_conversion_send_once'))!
+
+  it('keeps what each existing connection sent', () => {
+    const dataDir = tempDir('philo-contact-fields-')
+    const sqlite = new Database(join(dataDir, DB_FILENAME))
+    sqlite.pragma('foreign_keys = ON')
+    migrate(drizzle(sqlite), { migrationsFolder: partialMigrationsDir(migration.idx) })
+    const pipelineId = sqlite.prepare("INSERT INTO pipelines (name, created_at) VALUES ('Default', 0)").run().lastInsertRowid
+    const insert = sqlite.prepare(
+      "INSERT INTO conversion_connections (pipeline_id, provider, send_contact, actor, created_at) VALUES (?, ?, ?, 'user:1', 0)",
+    )
+    insert.run(pipelineId, 'meta', 1)
+    insert.run(pipelineId, 'google', 0)
+    sqlite.close()
+
+    const db = openTracked(dataDir)
+    expect(db.$client.prepare('SELECT provider, contact_fields AS fields FROM conversion_connections ORDER BY id').all()).toEqual([
+      { provider: 'meta', fields: '["email","phone"]' },
+      { provider: 'google', fields: '[]' },
+    ])
+  })
+})

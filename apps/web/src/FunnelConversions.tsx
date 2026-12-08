@@ -491,7 +491,8 @@ function ConnectionPanel({
   const [idKeys, setIdKeys] = useState<Record<string, string>>(() =>
     Object.fromEntries(platform.ids.map((id) => [id.type, connection.clickIdKeys[id.type] ?? ''])),
   )
-  const [sendContact, setSendContact] = useState(connection.sendContact)
+  const [sendEmail, setSendEmail] = useState(connection.contactFields.includes('email'))
+  const [sendPhone, setSendPhone] = useState(connection.contactFields.includes('phone'))
   const [requirePlatformId, setRequirePlatformId] = useState(connection.requirePlatformId)
   const [consentKey, setConsentKey] = useState(connection.consentKey)
   const [phoneCountryCode, setPhoneCountryCode] = useState(connection.phoneCountryCode)
@@ -522,7 +523,7 @@ function ConnectionPanel({
           ...connection.clickIdKeys,
           ...Object.fromEntries(Object.entries(idKeys).map(([type, key]) => [type, key.trim()])),
         },
-        sendContact,
+        contactFields: [...(sendEmail ? (['email'] as const) : []), ...(sendPhone ? (['phone'] as const) : [])],
         requirePlatformId,
         consentKey: consentKey.trim(),
         phoneCountryCode: phoneCountryCode.trim(),
@@ -674,9 +675,12 @@ function ConnectionPanel({
           <input type="checkbox" checked={requirePlatformId} onChange={(event) => setRequirePlatformId(event.target.checked)} />{' '}
           {platform.requireLabel}
         </label>
+        <span className="field-label">Send hashed, to improve matching</span>
         <label className="check">
-          <input type="checkbox" checked={sendContact} onChange={(event) => setSendContact(event.target.checked)} /> Send
-          hashed email and phone to improve matching
+          <input type="checkbox" checked={sendEmail} onChange={(event) => setSendEmail(event.target.checked)} /> Email
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={sendPhone} onChange={(event) => setSendPhone(event.target.checked)} /> Phone
         </label>
         <label className="field">
           <span className="field-label">Phone country code</span>
@@ -686,7 +690,7 @@ function ConnectionPanel({
             placeholder="e.g. 1"
             onChange={(event) => setPhoneCountryCode(event.target.value)}
           />
-          <span className="hint">Added to numbers written without +. Leave empty to send only numbers written with +.</span>
+          <span className="hint">Added to numbers written without +. Leave empty to send only numbers written with +. Also used to match the opt-out list.</span>
         </label>
         <label className="field">
           <span className="field-label">Consent form field (optional)</span>

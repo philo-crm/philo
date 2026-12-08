@@ -63,6 +63,8 @@ import {
   type StageRecord,
   type WebhookDelivery,
   type WebhookRecord,
+  type ConversionSuppression,
+  type ConversionSuppressionInput,
 } from '@philo/sdk'
 import { philo } from './client.ts'
 
@@ -86,6 +88,7 @@ export type {
   ConversionConnection,
   ConversionOutcome,
   ConversionProvider,
+  ConversionSuppression,
   NewLead,
   NewWebhookResult,
   WebhookDelivery,
@@ -953,4 +956,35 @@ export function testConversionConnection(funnelId: number, connectionId: number)
 
 export function deleteConversionConnection(funnelId: number, connectionId: number): Promise<ConversionConnection[]> {
   return philo.funnels.conversions.delete(funnelId, connectionId)
+}
+
+const SUPPRESSION_MESSAGES: Record<string, string> = {
+  invalid_email: 'That does not look like an email address.',
+  invalid_phone: 'That does not look like a phone number. Include the country code, such as +1 650 555 1212.',
+  phone_needs_country_code: 'Write the number with its country code, such as +1 650 555 1212.',
+  invalid_phone_country_code: 'The country code is digits only, such as 1 or 44.',
+  nothing_to_suppress: 'Nothing to add: this lead has no email, and no phone with a country code.',
+  lead_not_found: 'That lead no longer exists.',
+  suppression_not_found: 'That entry has already been removed. Reload to see the current list.',
+}
+
+export function suppressionErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const message = SUPPRESSION_MESSAGES[error.code]
+    if (message !== undefined) return message
+  }
+  return apiErrorMessage(error)
+}
+
+/** The ad-platform opt-out list — ADR-0023. Hashes only. */
+export function fetchSuppressions(signal?: AbortSignal): Promise<ConversionSuppression[]> {
+  return philo.conversionSuppressions.list(signal)
+}
+
+export function addSuppression(input: ConversionSuppressionInput): Promise<ConversionSuppression[]> {
+  return philo.conversionSuppressions.add(input)
+}
+
+export function deleteSuppression(id: number): Promise<ConversionSuppression[]> {
+  return philo.conversionSuppressions.delete(id)
 }

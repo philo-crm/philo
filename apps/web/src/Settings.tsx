@@ -8,6 +8,7 @@ import {
   type EmailSettings,
   type EmailSettingsPatch,
 } from './api.ts'
+import { AdOptOuts } from './AdOptOuts.tsx'
 import { ApiKeys } from './ApiKeys.tsx'
 import { FunnelList } from './FunnelSettings.tsx'
 import { isStandalone, isIosSafari } from './install.ts'
@@ -33,6 +34,7 @@ export const SETTINGS_SECTIONS = {
   notifications: 'Notifications',
   'api-keys': 'API keys',
   webhooks: 'Webhooks',
+  'ad-opt-outs': 'Ad opt-outs',
 } as const
 
 export type SettingsSection = keyof typeof SETTINGS_SECTIONS
@@ -73,6 +75,7 @@ export function Settings({ section, isAdmin, currentUserId, onSessionExpired }: 
       {showing === 'notifications' && <PushNotifications onSessionExpired={onSessionExpired} />}
       {showing === 'api-keys' && <ApiKeys onSessionExpired={onSessionExpired} />}
       {allowed && showing === 'webhooks' && <Webhooks onSessionExpired={onSessionExpired} />}
+      {allowed && showing === 'ad-opt-outs' && <AdOptOuts onSessionExpired={onSessionExpired} />}
     </SettingsLayout>
   )
 }

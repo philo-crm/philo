@@ -10,7 +10,7 @@ import type { Result } from '../result.ts'
 
 /** One conversion, as the core hands it to an adapter. Everything personal in it is already hashed. */
 export interface Conversion {
-  /** Unique to the change it reports, so the platform drops a resend: `philo-<lead>-<change>`. */
+  /** Stable per connection, lead and event, so the platform drops a resend — ADR-0023. */
   eventId: string
   eventName: string
   occurredAt: Date

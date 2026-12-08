@@ -67,6 +67,7 @@ const TOOL_NAMES = [
   'create_webhook',
   'delete_checklist_item',
   'delete_conversion_connection',
+  'delete_conversion_suppression',
   'delete_email_template',
   'delete_field',
   'delete_funnel',
@@ -87,6 +88,7 @@ const TOOL_NAMES = [
   'import_email',
   'list_checklist_items',
   'list_conversion_connections',
+  'list_conversion_suppressions',
   'list_email_templates',
   'list_fields',
   'list_funnels',
@@ -104,6 +106,7 @@ const TOOL_NAMES = [
   'reorder_fields',
   'reorder_stages',
   'send_message',
+  'suppress_conversions',
   'test_conversion_connection',
   'test_webhook',
   'update_checklist_item',
@@ -1107,6 +1110,9 @@ describe('roles — ADR-0012', () => {
     update_conversion_connection: { funnelId: 1, connectionId: 1, enabled: false },
     test_conversion_connection: { funnelId: 1, connectionId: 1 },
     delete_conversion_connection: { funnelId: 1, connectionId: 1 },
+    suppress_conversions: { email: 'opt-out@example.com' },
+    list_conversion_suppressions: {},
+    delete_conversion_suppression: { suppressionId: 1 },
   }
 
   it('lists a user only the tools a user can call', async () => {

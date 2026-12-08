@@ -151,6 +151,9 @@ export const MAX_AUTH_HEADER_VALUE_LENGTH = 4_000
 /** packages/server/src/conversions — ad-platform conversion tracking, ADR-0015 and ADR-0021. */
 export const CONVERSION_PROVIDERS = ['meta', 'google'] as const
 export type ConversionProvider = (typeof CONVERSION_PROVIDERS)[number]
+/** The contact identifiers a connection may send, hashed — ADR-0023. */
+export const CONVERSION_CONTACT_FIELDS = ['email', 'phone'] as const
+export type ConversionContactField = (typeof CONVERSION_CONTACT_FIELDS)[number]
 /** The intake keys a connection reads platform ids and consent from. */
 export const MAX_CONVERSION_INTAKE_KEY_LENGTH = 100
 /** packages/server/src/conversions/meta.ts — a Meta event name. */

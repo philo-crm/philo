@@ -3,7 +3,9 @@ import { saveBlob } from './saveBlob.ts'
 import {
   addLeadNote,
   apiErrorMessage,
+  addSuppression,
   deleteLead,
+  suppressionErrorMessage,
   downloadAttachment,
   fetchChecklist,
   fetchFields,
@@ -476,6 +478,8 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
         </ol>
       </div>
 
+      {(record.email !== null || record.phone !== null) && <AdOptOutPanel leadId={leadId} />}
+
       <DeletePanel
         busy={busy}
         onDelete={async () => {
@@ -491,6 +495,56 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
         }}
       />
     </section>
+  )
+}
+
+/**
+ * One action to honor "don't share me with ad platforms" — ADR-0023. It adds
+ * hashes of the lead's email and phone to the opt-out list, which outlives the lead.
+ */
+function AdOptOutPanel({ leadId }: { leadId: number }) {
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const [error, setError] = useState<unknown>(undefined)
+
+  async function optOut() {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await addSuppression({ leadId })
+      setDone(true)
+    } catch (caught) {
+      setError(caught)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="panel">
+      <h2>Ad platforms</h2>
+      {done ? (
+        <p className="notice notice-ok" role="status">
+          This person&rsquo;s email and phone are on the opt-out list. Nothing more about them goes to ad platforms,
+          even if they apply again.
+        </p>
+      ) : (
+        <>
+          <p className="muted">
+            If this person asked not to be shared with ad platforms, put their email and phone on the opt-out list.
+            It stays after the lead is deleted.
+          </p>
+          {error !== undefined && (
+            <p className="notice notice-error" role="alert">
+              {suppressionErrorMessage(error)}
+            </p>
+          )}
+          <button type="button" className="secondary" disabled={busy} onClick={() => void optOut()}>
+            {busy ? 'Adding…' : 'Don’t share with ad platforms'}
+          </button>
+        </>
+      )}
+    </div>
   )
 }
 

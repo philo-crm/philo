@@ -10,7 +10,7 @@
 
 import { createHash, createPrivateKey, sign } from 'node:crypto'
 import { err, ok, type Result } from '../result.ts'
-import { sha256Hex } from './hashing.ts'
+import { gmailRule, sha256Hex } from './hashing.ts'
 import type { Conversion, ConversionProvider, SendContext, SendOutcome } from './provider.ts'
 
 /** The Data Manager API version events go to. Moved forward in an ordinary PR. */
@@ -383,13 +383,7 @@ export const googleProvider: ConversionProvider<GoogleConfig, GoogleSecret> = {
   },
 
   // Google's rule for its own mail domains: no dots, nothing after a `+`.
-  normalizeEmail(email) {
-    const at = email.lastIndexOf('@')
-    const domain = email.slice(at + 1)
-    if (domain !== 'gmail.com' && domain !== 'googlemail.com') return email
-    const local = email.slice(0, at).split('+')[0]!.replace(/\./g, '')
-    return `${local}@${domain}`
-  },
+  normalizeEmail: gmailRule,
 
   // E.164 with its `+`, as Google hashes it.
   normalizePhone: (digits) => `+${digits}`,

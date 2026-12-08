@@ -15,7 +15,7 @@ function metaConnection(overrides: Partial<ConversionConnection> = {}): Conversi
     credentialLabel: null,
     stageEvents: [],
     clickIdKeys: {},
-    sendContact: true,
+    contactFields: ['email', 'phone'],
     requirePlatformId: true,
     consentKey: '',
     phoneCountryCode: '',
@@ -178,6 +178,19 @@ describe('funnel ad tracking settings', () => {
     })
     const patch = api.calls.find((call) => call.method === 'PATCH')!.body as Record<string, unknown>
     expect(patch).not.toHaveProperty('secret')
+  })
+
+  it('chooses which identifiers go, one box each (ADR-0023)', async () => {
+    const api = installFakeApi({ conversions: [metaConnection()] })
+    render(<FunnelSettings section="tracking" onSessionExpired={vi.fn()} />)
+    const form = await screen.findByRole('form', { name: 'Meta settings' })
+    expect((within(form).getByLabelText('Email') as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(within(form).getByLabelText('Phone'))
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeDefined()
+    expect(api.conversions[0]!.contactFields).toEqual(['email'])
+    const patch = api.calls.find((call) => call.method === 'PATCH')!.body as Record<string, unknown>
+    expect(patch).not.toHaveProperty('sendContact')
   })
 
   it('turns on only after saying what will be shared', async () => {

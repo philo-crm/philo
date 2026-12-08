@@ -225,6 +225,13 @@ Full rationale for the generality decision:
   [ADR-0011](adr/0011-webhook-auth-header.md)), `actor`, `created_at`,
   and the last delivery's `last_attempt_at`, `last_status`, `last_error`
   ([ADR-0010](adr/0010-change-feed-and-webhooks.md)).
+- **`conversion_sends`** — `connection_id`, `lead_id` (both cascade),
+  `event_name`, `sent_at` (null: in flight), `created_at`; primary key on the
+  first three. What each ad-platform connection already reported
+  ([ADR-0023](adr/0023-conversions-send-once-opt-outs.md)).
+- **`conversion_suppressions`** — `id`, `kind` (`email` | `phone`), `hash`
+  (SHA-256 hex), `actor`, `created_at`; unique on kind and hash. The ad opt-out
+  list: hashes only, no link to a lead (ADR-0023).
 - **`users`** — `id`, `email`, `password_hash`, `name`, `external_subject`,
   `role` (`user` | `admin`; null is no access), `role_confirmed_at`,
   `disabled_at` ([ADR-0012](adr/0012-several-users-with-roles.md)),
@@ -270,7 +277,9 @@ whatever lead events it was delivered, details included. Deleting sends
 `lead.deleted` so a receiver can drop its own copy, and a delivery still
 waiting to retry is dropped rather than re-sending the deleted lead. The same
 holds for ad platforms (ADR-0015): conversions waiting to send or retry are
-dropped, and what a platform already received, hashed, stays with it.
+dropped, and what a platform already received, hashed, stays with it. The
+lead's send records go with it; an entry it put on the ad opt-out list stays,
+since it holds only hashes and exists to outlive the lead (ADR-0023).
 
 Gone from the tables is not gone from the file. Three things, all of them
 needed (measured: drop any one and the deleted values can still be read out of
@@ -440,20 +449,37 @@ Full rationale: [ADR-0010](adr/0010-change-feed-and-webhooks.md).
 
 ## Conversion tracking
 
-Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
+Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md);
+send-once, the opt-out list and `contactFields` in
+[ADR-0023](adr/0023-conversions-send-once-opt-outs.md).
 
 - **A third consumer of the change feed**, in `packages/server/src/conversions`.
   A funnel's admin adds a connection to an ad platform account
   (`/funnels/{id}/conversions`), lists the stages to report, and turns it on.
   Each lead entering a listed stage, by any actor including a rule, becomes one
   conversion, gathered for 5 seconds per connection and sent in a batch.
+- **Once per lead, connection and event.** `conversion_sends` records
+  `(connection_id, lead_id, event_name)`: claimed when the conversion is
+  queued, stamped `sent_at` when it went, released when it finally fails or is
+  dropped (and at boot, for claims still unsent). A lead re-entering a stage, or
+  a second stage with the same event name, sends nothing. The event id is
+  stable: `philo-<lead id>-<16 hex of sha256("<connection id>:<event name>")>`.
+  Turning a connection on, back on, or adding a stage never backfills.
+- **The opt-out list** (`conversion_suppressions`, instance-wide): SHA-256 of
+  the email (core normalization plus the Gmail rule, always) or of the phone's
+  E.164 digits, with no link to a lead, so an entry outlives it. Checked first
+  for every connection, before consent, and again before each send and retry;
+  a match sends nothing at all. Anyone signed in adds (`POST
+  /conversions/suppressions` with `email`, `phone` + optional `countryCode`, or
+  `leadId`); admins list and remove. A local-format phone is hashed with each
+  `phoneCountryCode` the connections use.
 - **What may be read is fixed in the core** (`dispatch.ts`), not by adapters or
   settings: the platform's own ids from the intake keys the connection names,
   or else built by the adapter from a click id in `attribution` (Meta's `fbc`
   from `fbclid` and the time the lead was filed, ADR-0018),
   SHA-256 hashes of `leads.email` (trimmed, lowercased) and `leads.phone` (E.164
   digits; a number without `+` gets the connection's country code, or is not
-  sent), a hash of a per-instance salt and the lead id as the external id, and
+  sent), each only if the connection's `contactFields` lists it, a hash of a per-instance salt and the lead id as the external id, and
   the consent answer if a consent key is named. Names, `details`, typed field
   values, checklist answers, attachments, IP addresses and user agents are never
   sent. By default a lead without an id the platform issued is skipped.
@@ -508,7 +534,10 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   dataset ID and token, tick the stages to report and name their events, set
   the intake keys for Meta's ids, and turn it on through a confirm that says
   what will be shared. It shows the last outcome and the counts, and a Test
-  button. The token field never shows the saved value.
+  button. The token field never shows the saved value. Email and Phone boxes
+  choose `contactFields`. Server settings, Ad opt-outs lists the opt-out list
+  (admins); a lead's page has a "Don't share with ad platforms" button
+  (everyone).
 - **Erasure** drops what is waiting for a deleted lead. What a platform already
   received stays there; none of these APIs can take an event back.
 
@@ -778,7 +807,9 @@ MVP tool set:
 - **Conversion tracking:** `list_conversion_connections`,
   `create_conversion_connection`, `update_conversion_connection`,
   `test_conversion_connection`, `delete_conversion_connection` (ADR-0015; all
-  but the list admin-only)
+  but the list admin-only); the opt-out list: `suppress_conversions` (anyone),
+  `list_conversion_suppressions`, `delete_conversion_suppression` (admins,
+  ADR-0023)
 - **Stages:** `list_stages`, `create_stage`, `update_stage` (rename,
   terminal flag), `reorder_stages` (whole funnel), `delete_stage` (empty,
   non-last stages only) — scoped by an optional `funnelId`

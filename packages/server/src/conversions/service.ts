@@ -2,7 +2,7 @@
  * Conversion connections — ADR-0015. A funnel's link to one ad platform
  * account, configured by an admin. What a connection may send is decided by
  * the core (dispatch.ts), never by settings: these only choose which stages,
- * which intake keys hold platform ids, and whether contact hashes go along.
+ * which intake keys hold platform ids, and which contact hashes go along.
  */
 
 import { randomBytes } from 'node:crypto'
@@ -21,6 +21,10 @@ export const PROVIDERS: Readonly<Record<string, ConversionProvider>> = {
 }
 export const PROVIDER_IDS = Object.keys(PROVIDERS)
 
+/** The contact identifiers a connection may send, hashed — ADR-0023. */
+export const CONTACT_FIELDS = ['email', 'phone'] as const
+export type ContactField = (typeof CONTACT_FIELDS)[number]
+
 export const MAX_INTAKE_KEY_LENGTH = 100
 export const MAX_COUNTRY_CODE_LENGTH = 4
 /** Stored per attempt; enough to say what went wrong, not a copy of the response. */
@@ -38,6 +42,7 @@ export type ConversionError =
   | 'invalid_consent_key'
   | 'invalid_phone_country_code'
   | 'invalid_flag'
+  | 'invalid_contact_fields'
   | 'incomplete'
 
 export interface StageEvent {
@@ -64,7 +69,7 @@ export interface ConversionConnectionRecord {
   credentialLabel: string | null
   stageEvents: StageEvent[]
   clickIdKeys: Record<string, string>
-  sendContact: boolean
+  contactFields: ContactField[]
   requirePlatformId: boolean
   consentKey: string
   phoneCountryCode: string
@@ -85,7 +90,7 @@ export interface ConversionTarget {
   secret: Record<string, unknown>
   stageEvents: Map<number, string>
   clickIdKeys: Record<string, string>
-  sendContact: boolean
+  contactFields: ContactField[]
   requirePlatformId: boolean
   consentKey: string
   phoneCountryCode: string
@@ -143,6 +148,17 @@ function storedClickIdKeys(row: Row): Record<string, string> {
   return Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
 }
 
+function storedContactFields(row: Row): ContactField[] {
+  return parseContactFields(parseJson<unknown>(row.contactFields, [], Array.isArray)) ?? []
+}
+
+/** A list of known identifiers, each at most once, in a fixed order. */
+function parseContactFields(raw: unknown): ContactField[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  if (!raw.every((entry) => (CONTACT_FIELDS as readonly unknown[]).includes(entry))) return undefined
+  return CONTACT_FIELDS.filter((field) => raw.includes(field))
+}
+
 function credentialLabelOf(row: Row): string | null {
   const provider = PROVIDERS[row.provider]
   if (provider?.credentialLabel === undefined || row.secret === null) return null
@@ -173,7 +189,7 @@ function toRecord(db: Db, row: Row): ConversionConnectionRecord {
     credentialLabel: credentialLabelOf(row),
     stageEvents: storedStageEvents(row),
     clickIdKeys: storedClickIdKeys(row),
-    sendContact: row.sendContact,
+    contactFields: storedContactFields(row),
     requirePlatformId: row.requirePlatformId,
     consentKey: row.consentKey,
     phoneCountryCode: row.phoneCountryCode,
@@ -219,7 +235,7 @@ function toTarget(db: Db, row: Row): ConversionTarget | undefined {
     secret: secret.value as Record<string, unknown>,
     stageEvents,
     clickIdKeys: storedClickIdKeys(row),
-    sendContact: row.sendContact,
+    contactFields: storedContactFields(row),
     requirePlatformId: row.requirePlatformId,
     consentKey: row.consentKey,
     phoneCountryCode: row.phoneCountryCode,
@@ -258,6 +274,8 @@ export interface ConnectionInput {
   secret?: unknown
   stageEvents?: unknown
   clickIdKeys?: unknown
+  contactFields?: unknown
+  /** Before ADR-0023: true is both identifiers, false none. */
   sendContact?: unknown
   requirePlatformId?: unknown
   consentKey?: unknown
@@ -325,7 +343,7 @@ interface Draft {
   secret: string | null
   stageEvents: StageEvent[]
   clickIdKeys: Record<string, string>
-  sendContact: boolean
+  contactFields: ContactField[]
   requirePlatformId: boolean
   consentKey: string
   phoneCountryCode: string
@@ -392,12 +410,18 @@ function applyInput(
     next.phoneCountryCode = code
   }
 
-  const sendContact = parseFlag(input.sendContact, next.sendContact)
+  if (input.contactFields !== undefined) {
+    const parsed = parseContactFields(input.contactFields)
+    if (parsed === undefined) return err('invalid_contact_fields')
+    next.contactFields = parsed
+  } else if (input.sendContact !== undefined) {
+    if (typeof input.sendContact !== 'boolean') return err('invalid_flag')
+    next.contactFields = input.sendContact ? [...CONTACT_FIELDS] : []
+  }
   const requirePlatformId = parseFlag(input.requirePlatformId, next.requirePlatformId)
   // Created off, always: turning a connection on is its own step — ADR-0015.
   const enabled = creating ? false : parseFlag(input.enabled, next.enabled)
-  if (sendContact === undefined || requirePlatformId === undefined || enabled === undefined) return err('invalid_flag')
-  next.sendContact = sendContact
+  if (requirePlatformId === undefined || enabled === undefined) return err('invalid_flag')
   next.requirePlatformId = requirePlatformId
   next.enabled = enabled
 
@@ -413,7 +437,7 @@ function toValues(draft: Draft) {
     secret: draft.secret,
     stageEvents: JSON.stringify(draft.stageEvents),
     clickIdKeys: JSON.stringify(draft.clickIdKeys),
-    sendContact: draft.sendContact,
+    contactFields: JSON.stringify(draft.contactFields),
     requirePlatformId: draft.requirePlatformId,
     consentKey: draft.consentKey,
     phoneCountryCode: draft.phoneCountryCode,
@@ -436,7 +460,7 @@ export function createConnection(
     secret: null,
     stageEvents: [],
     clickIdKeys: {},
-    sendContact: true,
+    contactFields: [...CONTACT_FIELDS],
     requirePlatformId: true,
     consentKey: '',
     phoneCountryCode: '',
@@ -470,7 +494,7 @@ function draftOf(row: Row): Draft {
     secret: row.secret,
     stageEvents: storedStageEvents(row),
     clickIdKeys: storedClickIdKeys(row),
-    sendContact: row.sendContact,
+    contactFields: storedContactFields(row),
     requirePlatformId: row.requirePlatformId,
     consentKey: row.consentKey,
     phoneCountryCode: row.phoneCountryCode,
@@ -527,7 +551,7 @@ export function findTarget(db: Db, funnelId: number, id: number): Result<Convers
       provider,
       stageEvents: new Map(),
       clickIdKeys: storedClickIdKeys(row),
-      sendContact: row.sendContact,
+      contactFields: storedContactFields(row),
       requirePlatformId: row.requirePlatformId,
       consentKey: row.consentKey,
       phoneCountryCode: row.phoneCountryCode,

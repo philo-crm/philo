@@ -148,7 +148,9 @@ email and webhook tools are for admins):
   \`test_webhook\`, \`delete_webhook\`
 - Ad-platform conversion tracking: \`list_conversion_connections\`,
   \`create_conversion_connection\`, \`update_conversion_connection\`,
-  \`test_conversion_connection\`, \`delete_conversion_connection\`
+  \`test_conversion_connection\`, \`delete_conversion_connection\`;
+  the opt-out list: \`suppress_conversions\`,
+  \`list_conversion_suppressions\`, \`delete_conversion_suppression\`
 
 ## The REST surface
 
@@ -334,9 +336,15 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   the \`url\` from POST .../{connectionId}/google/authorize in a browser.
   Created off; PATCH
   \`{"enabled": true}\` turns one on. A lead entering a listed stage is sent
-  as the platform's own ids and SHA-256 hashes of its email and phone, never
-  its name, details or field values, and by default only if it carries an id
-  the platform issued. The secret is never answered back.
+  once per event, as the platform's own ids and SHA-256 hashes of the
+  identifiers in \`contactFields\` (\`["email", "phone"]\` by default; \`[]\`
+  for ids only), never its name, details or field values, and by default only
+  if it carries an id the platform issued. The secret is never answered back.
+- GET /conversions/suppressions, POST, DELETE /conversions/suppressions/{id}
+  — the ad-platform opt-out list, hashes only. POST \`{"email": "..."}\`,
+  \`{"phone": "+1 ...", "countryCode": "1"}\` or \`{"leadId": n}\` (any
+  user); nobody matching it is ever sent, whatever their consent answer, and
+  entries outlive the lead. Listing and removing need an admin.
 
 ## Changes, as they happen
 

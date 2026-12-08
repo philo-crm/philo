@@ -6,6 +6,7 @@ import {
   CHECKLIST_RESULTS,
   CHECKLIST_STATUSES,
   CONTACT_KINDS,
+  CONVERSION_CONTACT_FIELDS,
   CONVERSION_PROVIDERS,
   MAX_CONVERSION_INTAKE_KEY_LENGTH,
   MAX_META_EVENT_NAME_LENGTH,
@@ -1390,6 +1391,8 @@ export const ADMIN_TOOLS: ReadonlySet<string> = new Set([
   'update_conversion_connection',
   'test_conversion_connection',
   'delete_conversion_connection',
+  'list_conversion_suppressions',
+  'delete_conversion_suppression',
 ])
 
 /**
@@ -1620,7 +1623,10 @@ const CONNECTION_SHAPE = {
       'Platform id type to the intake key in `fields` that holds it. Meta: lead_id (Instant Forms leadgen id), fbc. ' +
         'Google: gclid, gbraid, wbraid (also read from the lead\'s captured attribution).',
     ),
-  sendContact: z.boolean().optional().describe('Add SHA-256 hashes of email and phone. Default true.'),
+  contactFields: z
+    .array(z.enum(CONVERSION_CONTACT_FIELDS))
+    .optional()
+    .describe('Which contact identifiers go along, as SHA-256 hashes. Default ["email","phone"]; [] sends platform ids only.'),
   requirePlatformId: z
     .boolean()
     .optional()
@@ -1654,8 +1660,8 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
       title: 'Connect a funnel to an ad platform',
       description:
         'Adds a connection, always off. Once on, each lead entering a listed stage is sent to the platform ' +
-        'as its platform ids and SHA-256 hashes of email and phone; names, details and field values never ' +
-        'are. Hashed contact details are still personal data: confirm with the person before turning it on ' +
+        'once per event, as its platform ids and SHA-256 hashes of the identifiers in contactFields; names, ' +
+        'details and field values never are, and a lead on the opt-out list never is. Hashed contact details are still personal data: confirm with the person before turning it on ' +
         'with update_conversion_connection. Sent events cannot be taken back.',
       inputSchema: { funnelId: FUNNEL_ID, provider: z.enum(CONVERSION_PROVIDERS), ...CONNECTION_SHAPE },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
@@ -1706,5 +1712,53 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     (args) => call('connections', () => philo.funnels.conversions.delete(args.funnelId, args.connectionId)),
+  )
+
+  server.registerTool(
+    'suppress_conversions',
+    {
+      title: 'Never share a person with ad platforms',
+      description:
+        'Puts an email, a phone, or a lead\'s own email and phone on the opt-out list (ADR-0023). No conversion ' +
+        'is sent for anyone matching it, on any connection, whatever their consent answer, and it outlives the ' +
+        'lead. Stored as hashes only. Use when someone asks not to be shared with ad platforms.',
+      inputSchema: {
+        leadId: LEAD_ID.optional().describe('Suppress this lead\'s email and phone. Leave email and phone out.'),
+        email: z.string().max(320).optional(),
+        phone: z.string().max(40).optional(),
+        countryCode: z
+          .string()
+          .max(5)
+          .optional()
+          .describe('Calling code for a phone written without +, when no connection has one, e.g. "1".'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    (args) =>
+      call('suppressions', () =>
+        philo.conversionSuppressions.add(args as Parameters<typeof philo.conversionSuppressions.add>[0]),
+      ),
+  )
+
+  server.registerTool(
+    'list_conversion_suppressions',
+    {
+      title: 'List the ad-platform opt-out list',
+      description: 'The opt-out list: each entry\'s kind (email or phone), hash, who added it and when. Never the address itself.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    () => call('suppressions', () => philo.conversionSuppressions.list()),
+  )
+
+  server.registerTool(
+    'delete_conversion_suppression',
+    {
+      title: 'Remove an entry from the ad-platform opt-out list',
+      description: 'Lets conversions for that email or phone go again, from the next stage change. Answers the remaining entries.',
+      inputSchema: { suppressionId: z.number().int().positive().describe('From list_conversion_suppressions.') },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    (args) => call('suppressions', () => philo.conversionSuppressions.delete(args.suppressionId)),
   )
 }

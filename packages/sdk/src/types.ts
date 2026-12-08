@@ -1,4 +1,4 @@
-import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, ConversionProvider, FieldAnswerOp, FieldType, LeadEventType, LeadSort, NextStepFilter, RuleCondition } from './limits.ts'
+import type { ChangeType, ChecklistResult, ChecklistStatus, ContactKind, ConversionContactField, ConversionProvider, FieldAnswerOp, FieldType, LeadEventType, LeadSort, NextStepFilter, RuleCondition } from './limits.ts'
 
 // The REST shapes are the contract. Each one mirrors a response the server
 // builds; a change on either side lands in the same PR.
@@ -890,7 +890,8 @@ export interface ConversionConnection {
   stageEvents: ConversionStageEvent[]
   /** The adapter's id type to the intake key in `fields` that holds it. Meta: `lead_id`, `fbc`. Google: `gclid`, `gbraid`, `wbraid`. */
   clickIdKeys: Record<string, string>
-  sendContact: boolean
+  /** The contact identifiers sent, hashed — ADR-0023. Empty: platform ids only. */
+  contactFields: ConversionContactField[]
   requirePlatformId: boolean
   /** Empty: not checked. */
   consentKey: string
@@ -921,11 +922,37 @@ export interface ConversionConnectionInput {
   secret?: Record<string, unknown> | null | undefined
   stageEvents?: Array<{ stageId: number; eventName?: string | undefined }> | undefined
   clickIdKeys?: Record<string, string> | undefined
+  contactFields?: ConversionContactField[] | undefined
+  /** Before ADR-0023: true is `["email","phone"]`, false `[]`. Prefer `contactFields`. */
   sendContact?: boolean | undefined
   requirePlatformId?: boolean | undefined
   consentKey?: string | undefined
   phoneCountryCode?: string | undefined
 }
+
+/**
+ * One entry on the opt-out list — ADR-0023. Mirrors
+ * packages/server/src/conversions/suppressions.ts. A hash, never the address
+ * or number itself.
+ */
+export interface ConversionSuppression {
+  id: number
+  kind: 'email' | 'phone'
+  /** SHA-256 hex of the normalized email (Gmail rule applied) or the phone's E.164 digits. */
+  hash: string
+  actor: string
+  createdAt: string
+}
+
+/**
+ * What to put on the opt-out list: an email, a phone, or a lead's own email
+ * and phone. A phone written without `+` needs `countryCode` unless a
+ * connection has a `phoneCountryCode`.
+ */
+export type ConversionSuppressionInput =
+  | { email: string; phone?: string | undefined; countryCode?: string | undefined }
+  | { phone: string; email?: string | undefined; countryCode?: string | undefined }
+  | { leadId: number; countryCode?: string | undefined }
 
 /** Where to send the browser for "Sign in with Google" — ADR-0021. */
 export interface GoogleAuthorization {

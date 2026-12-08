@@ -42,6 +42,8 @@ import type {
   GoogleAuthorization,
   ConversionConnectionInput,
   ConversionOutcome,
+  ConversionSuppression,
+  ConversionSuppressionInput,
   NewConversionConnection,
   NewLead,
   NewWebhook,
@@ -826,6 +828,41 @@ export class PhiloClient {
   }
 
   /** Outbound change notifications — ADR-0010. `funnelId` null or left out: every funnel. */
+  /**
+   * The opt-out list for ad-platform conversions — ADR-0023. Anyone signed in
+   * can add; listing and removing need an admin. Hashes only.
+   */
+  readonly conversionSuppressions = {
+    list: async (signal?: AbortSignal): Promise<ConversionSuppression[]> => {
+      const body = await this.#http.request<{ suppressions: ConversionSuppression[] }>(
+        'GET',
+        `${API}/conversions/suppressions`,
+        undefined,
+        signal,
+      )
+      return body.suppressions
+    },
+
+    /** Answers the entries that now cover what was given. Adding twice is fine. */
+    add: async (input: ConversionSuppressionInput): Promise<ConversionSuppression[]> => {
+      const body = await this.#http.request<{ suppressions: ConversionSuppression[] }>(
+        'POST',
+        `${API}/conversions/suppressions`,
+        input,
+      )
+      return body.suppressions
+    },
+
+    /** Answers with the entries that remain. */
+    delete: async (id: number): Promise<ConversionSuppression[]> => {
+      const body = await this.#http.request<{ suppressions: ConversionSuppression[] }>(
+        'DELETE',
+        `${API}/conversions/suppressions/${id}`,
+      )
+      return body.suppressions
+    },
+  }
+
   readonly webhooks = {
     list: async (signal?: AbortSignal): Promise<WebhookRecord[]> => {
       const body = await this.#http.request<{ webhooks: WebhookRecord[] }>('GET', `${API}/webhooks`, undefined, signal)

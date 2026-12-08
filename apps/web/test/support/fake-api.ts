@@ -9,6 +9,7 @@ import type {
   ChecklistResult,
   ChecklistStatus,
   ConversionConnection,
+  ConversionSuppression,
   ConversionOutcome,
   StageRule,
   EmailSettings,
@@ -122,6 +123,8 @@ export interface FakeApi {
   liveNotifications: LiveNotification[]
   /** Rows in `webhooks`, as the server lists them — no secret among them. */
   webhooks: WebhookRecord[]
+  /** The ad-platform opt-out list — ADR-0023. Each added value is kept beside its stand-in hash, for asserting. */
+  suppressions: Array<ConversionSuppression & { source: string }>
   /** What a test delivery reports, for every webhook. */
   webhookTestResult: WebhookDelivery
   /** Open `GET /api/v1/events` streams, each with the funnel it asked for. */
@@ -672,7 +675,7 @@ function handleConversions(api: FakeApi, method: string, path: string, body: unk
       credentialLabel,
       stageEvents: payload['stageEvents'] === undefined ? [] : stageEvents(payload['stageEvents']),
       clickIdKeys: {},
-      sendContact: true,
+      contactFields: ['email', 'phone'],
       requirePlatformId: true,
       consentKey: '',
       phoneCountryCode: '',
@@ -717,7 +720,7 @@ function handleConversions(api: FakeApi, method: string, path: string, body: unk
   if (secret === null) next.hasSecret = false
   else if (secret !== undefined) next.hasSecret = true
   if (payload['stageEvents'] !== undefined) next.stageEvents = stageEvents(payload['stageEvents'])
-  for (const key of ['clickIdKeys', 'sendContact', 'requirePlatformId', 'consentKey', 'phoneCountryCode', 'enabled'] as const) {
+  for (const key of ['clickIdKeys', 'contactFields', 'requirePlatformId', 'consentKey', 'phoneCountryCode', 'enabled'] as const) {
     if (payload[key] !== undefined) (next as unknown as Record<string, unknown>)[key] = payload[key]
   }
   if (next.enabled && (!next.hasSecret || next.stageEvents.length === 0)) return jsonResponse(422, { error: 'incomplete' })
@@ -1207,6 +1210,40 @@ function liveResponse(api: FakeApi, signal: AbortSignal | undefined): Response {
 
 let nextWebhookId = 1
 
+function handleSuppressions(api: FakeApi, method: string, path: string, body: unknown): Response | undefined {
+  const listed = () => api.suppressions.map(({ source: _source, ...entry }) => entry)
+  if (path === '/api/v1/conversions/suppressions' && method === 'GET') return jsonResponse(200, { suppressions: listed() })
+  if (path === '/api/v1/conversions/suppressions' && method === 'POST') {
+    const input = (body ?? {}) as { email?: string; phone?: string; leadId?: number }
+    const sources: Array<[ConversionSuppression['kind'], string]> = []
+    if (input.leadId !== undefined) sources.push(['email', `lead:${input.leadId}`])
+    if (input.email !== undefined) {
+      if (!input.email.includes('@') || input.email.trim().includes(' ')) return jsonResponse(400, { error: 'invalid_email' })
+      sources.push(['email', input.email.trim().toLowerCase()])
+    }
+    if (input.phone !== undefined) {
+      if (!input.phone.trim().startsWith('+')) return jsonResponse(400, { error: 'phone_needs_country_code' })
+      sources.push(['phone', input.phone.replace(/\D/g, '')])
+    }
+    const added = sources.map(([kind, source], index) => ({
+      id: api.suppressions.length + index + 1,
+      kind,
+      hash: `${'ab'.repeat(30)}${String(api.suppressions.length + index).padStart(4, '0')}`,
+      actor: 'user:1',
+      createdAt: '2026-07-01T12:00:00.000Z',
+      source,
+    }))
+    api.suppressions.unshift(...added)
+    return jsonResponse(201, { suppressions: added.map(({ source: _source, ...entry }) => entry) })
+  }
+  const match = /^\/api\/v1\/conversions\/suppressions\/(\d+)$/.exec(path)
+  if (match === null || method !== 'DELETE') return undefined
+  const before = api.suppressions.length
+  api.suppressions = api.suppressions.filter((entry) => entry.id !== Number(match[1]))
+  if (api.suppressions.length === before) return jsonResponse(404, { error: 'suppression_not_found' })
+  return jsonResponse(200, { suppressions: listed() })
+}
+
 function handleWebhooks(api: FakeApi, method: string, path: string, body: unknown): Response | undefined {
   if (path === '/api/v1/webhooks' && method === 'GET') return jsonResponse(200, { webhooks: api.webhooks })
   if (path === '/api/v1/webhooks' && method === 'POST') {
@@ -1597,6 +1634,8 @@ function handle(
   if (peopleAnswer !== undefined) return peopleAnswer
   const webhookAnswer = handleWebhooks(api, method, path, body)
   if (webhookAnswer !== undefined) return webhookAnswer
+  const suppressionAnswer = handleSuppressions(api, method, path, body)
+  if (suppressionAnswer !== undefined) return suppressionAnswer
   const pushAnswer = handlePush(api, method, path, body, signal)
   if (pushAnswer !== undefined) return pushAnswer
   const keyAnswer = handleApiKeys(api, method, path, body)
@@ -2017,6 +2056,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     liveNotifications: [],
     changeStreams: [],
     webhooks: [],
+    suppressions: [],
     webhookTestResult: { at: '2026-07-01T12:00:00.000Z', status: 200, ok: true, error: null },
     people: TEST_PEOPLE,
     builtInIdp: true,
