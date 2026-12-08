@@ -3,6 +3,7 @@ import {
   apiErrorMessage,
   fetchChecklist,
   fetchFields,
+  fetchViews,
   fetchLeads,
   fetchStages,
   promoteLead,
@@ -18,6 +19,8 @@ import { Link } from './router.tsx'
 import { useResource, useSessionGuard } from './useResource.ts'
 import { funnelInView, removeToken, resolveSearch, tokenize, type SearchContext } from './leadSearch.ts'
 import { LeadSearchBox } from './LeadSearchBox.tsx'
+import { LeadViews, type CurrentSearch } from './LeadViews.tsx'
+import type { SavedView } from './api.ts'
 
 export interface LeadListProps {
   /** The spam view is the same list over the quarantine — see DESIGN.md (Intake endpoint). */
@@ -45,6 +48,15 @@ const SORTS: Record<string, { label: string; query: Pick<LeadQuery, 'sort' | 'or
   recentReply: { label: 'Recently replied', query: { sort: 'lastReply', order: 'desc' } },
 }
 
+/** The Sort entry a saved view's order means — ADR-0024. An order the dropdown lacks reads as the default. */
+function sortKeyFor(view: Pick<SavedView, 'sort' | 'order'>): string {
+  if (view.sort === null) return 'newest'
+  const match = Object.entries(SORTS).find(
+    ([, entry]) => entry.query.sort === view.sort && (view.order === null || entry.query.order === view.order),
+  )
+  return match?.[0] ?? 'newest'
+}
+
 /** The box's text as the URL carries it, so a filtered list can be bookmarked and gone back to — ADR-0022. */
 function initialSearch(fallback: string): string {
   const params = new URLSearchParams(window.location.search)
@@ -70,6 +82,15 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
   const [sortKey, setSortKey] = useState(followUps ? 'nextStep' : 'newest')
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [promotingId, setPromotingId] = useState<number | undefined>(undefined)
+  const [openedViewId, setOpenedViewId] = useState<number | undefined>(undefined)
+  // Saved views belong to the lead list itself — ADR-0024: the spam view takes
+  // words and dates, and the follow-up view is a fixed view of its own.
+  const showViews = !isSpam && !followUps
+  const loadViews = useCallback(
+    (signal: AbortSignal) => (showViews ? fetchViews(signal) : Promise.resolve<SavedView[]>([])),
+    [showViews],
+  )
+  const views = useResource(loadViews)
 
   /**
    * The search that is actually applied. Compared against before scheduling
@@ -203,7 +224,7 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
   // One error for the screen. A failed funnel load counts: it leaves the stage
   // filter with nothing in it, and a filter that silently cannot filter is
   // worse than one that says why.
-  const error = firstFailure(page.error, funnels.error, stages.error, actionError)
+  const error = firstFailure(page.error, funnels.error, stages.error, views.error, actionError)
   useSessionGuard(error, onSessionExpired)
 
   // Promoting the last lead on a page leaves the caller looking at nothing;
@@ -216,6 +237,20 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
       setOffset(Math.max(0, pageData.offset - PAGE_SIZE))
     }
   }, [pageData, setOffset])
+
+  const sortQuery = SORTS[sortKey]?.query ?? {}
+  const currentSearch: CurrentSearch = { query: search, sort: sortQuery.sort ?? null, order: sortQuery.order ?? null }
+
+  /** Opens a view, or the whole list: the box and the sort take its search at once, without the debounce. */
+  function openView(view: SavedView | undefined) {
+    const query = view?.query ?? ''
+    setSearchInput(query)
+    applied.current = query
+    setSearch(query)
+    writeSearchToUrl(query, fallbackSearch)
+    setSortKey(view === undefined ? 'newest' : sortKeyFor(view))
+    setOpenedViewId(view?.id)
+  }
 
   async function handlePromote(id: number) {
     setPromotingId(id)
@@ -255,6 +290,20 @@ export function LeadList({ isSpam, followUps = false, onSessionExpired }: LeadLi
           </p>
         </div>
       </header>
+
+      {showViews && (
+        <LeadViews
+          views={views.data}
+          current={currentSearch}
+          openedId={openedViewId}
+          savable={ready && !settled.pending && settled.errors.length === 0 && searchInput.trim() === search}
+          onOpen={openView}
+          onChanged={(id) => {
+            setOpenedViewId(id)
+            views.reload()
+          }}
+        />
+      )}
 
       <div className="toolbar lead-toolbar">
         <LeadSearchBox

@@ -10,6 +10,9 @@ import {
   MAX_STAGE_NAME_LENGTH,
   MAX_TEMPLATE_BODY_LENGTH,
   MAX_TEMPLATE_SUBJECT_LENGTH,
+  MAX_VIEW_NAME_LENGTH,
+  MAX_VIEW_QUERY_LENGTH,
+  MAX_VIEWS,
   MIN_PASSWORD_LENGTH,
   type Account,
   type AccountPatch,
@@ -65,6 +68,8 @@ import {
   type WebhookRecord,
   type ConversionSuppression,
   type ConversionSuppressionInput,
+  type SavedView,
+  type SavedViewInput,
 } from '@philo/sdk'
 import { philo } from './client.ts'
 
@@ -89,6 +94,7 @@ export type {
   ConversionOutcome,
   ConversionProvider,
   ConversionSuppression,
+  SavedView,
   NewLead,
   NewWebhookResult,
   WebhookDelivery,
@@ -186,6 +192,7 @@ export {
   MAX_TEMPLATE_SUBJECT_LENGTH,
   MAX_MESSAGE_BODY_LENGTH,
   MAX_MESSAGE_SUBJECT_LENGTH,
+  MAX_VIEW_NAME_LENGTH,
   MIN_PASSWORD_LENGTH,
 } from '@philo/sdk'
 
@@ -988,4 +995,37 @@ export function addSuppression(input: ConversionSuppressionInput): Promise<Conve
 
 export function deleteSuppression(id: number): Promise<ConversionSuppression[]> {
   return philo.conversionSuppressions.delete(id)
+}
+
+const VIEW_MESSAGES: Record<string, string> = {
+  invalid_name: `Give the view a name of up to ${MAX_VIEW_NAME_LENGTH} characters.`,
+  invalid_query: `A saved search can be up to ${MAX_VIEW_QUERY_LENGTH} characters.`,
+  too_many_views: `That is the limit of ${MAX_VIEWS} views. Delete one first.`,
+  view_not_found: 'That view has been deleted. Reload to see the current list.',
+  view_forbidden: 'Only the person who saved this view, or an admin, can change it.',
+}
+
+export function viewErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const message = VIEW_MESSAGES[error.code]
+    if (message !== undefined) return message
+  }
+  return apiErrorMessage(error)
+}
+
+/** Saved views on the lead list — ADR-0024: shared first, then the user's own. */
+export function fetchViews(signal?: AbortSignal): Promise<SavedView[]> {
+  return philo.views.list(signal)
+}
+
+export function createView(input: SavedViewInput): Promise<SavedView> {
+  return philo.views.create(input)
+}
+
+export function updateView(id: number, input: Partial<SavedViewInput>): Promise<SavedView> {
+  return philo.views.update(id, input)
+}
+
+export function deleteView(id: number): Promise<void> {
+  return philo.views.delete(id)
 }

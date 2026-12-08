@@ -960,6 +960,39 @@ export type ConversionSuppressionInput =
   | { phone: string; email?: string | undefined; countryCode?: string | undefined }
   | { leadId: number; countryCode?: string | undefined }
 
+/**
+ * A saved view on the lead list — ADR-0024. Mirrors
+ * packages/server/src/views/service.ts. `query` is the PWA's search box text
+ * (ADR-0022); the server stores it and does not parse it.
+ */
+export interface SavedView {
+  id: number
+  name: string
+  query: string
+  sort: LeadSort | null
+  order: 'asc' | 'desc' | null
+  /** Shown to everyone; otherwise only to the user who saved it. */
+  shared: boolean
+  /** Who saved it; null once that user is gone. */
+  createdBy: number | null
+  /** Whether the caller may change or delete it: its owner, or for a shared view its creator or an admin. */
+  canEdit: boolean
+  /** Whether the caller saved it, and so may move it between personal and shared. */
+  mine: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SavedViewInput {
+  name: string
+  query?: string | undefined
+  /** null: the list's default order. */
+  sort?: LeadSort | null | undefined
+  /** Needs a `sort`; null takes the sort's own default. */
+  order?: 'asc' | 'desc' | null | undefined
+  shared?: boolean | undefined
+}
+
 /** Where to send the browser for "Sign in with Google" — ADR-0021. */
 export interface GoogleAuthorization {
   url: string

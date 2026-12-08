@@ -44,3 +44,4 @@ named `NNNN-short-kebab-title.md`.
 - [0021 — Google Ads conversions: the Data Manager API, and how Philo gets Google credentials](0021-google-ads-conversions.md) (amends 0015's adapter interface)
 - [0022 — One search box for the lead list, with operators, parsed in the PWA](0022-lead-search-operators.md)
 - [0023 — Conversions: send each lead once, an opt-out list, and which identifiers go](0023-conversions-send-once-opt-outs.md) (amends 0015)
+- [0024 — Saved views on the lead list, and asking for a field on entering a stage](0024-saved-views-and-close-reason.md)

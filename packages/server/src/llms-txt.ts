@@ -346,6 +346,12 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   \`{"phone": "+1 ...", "countryCode": "1"}\` or \`{"leadId": n}\` (any
   user); nobody matching it is ever sent, whatever their consent answer, and
   entries outlive the lead. Listing and removing need an admin.
+- GET /views, POST, PATCH /views/{id}, DELETE /views/{id} — saved views on
+  the lead list (any user): \`{"name": "...", "query": "<search box text>",
+  "sort": "nextStep", "order": "asc", "shared": false}\`. GET answers the
+  shared views and the caller's own. The query is the PWA's search syntax,
+  stored and never run by the server. A shared view changes only by the user
+  who saved it or an admin.
 
 ## Changes, as they happen
 

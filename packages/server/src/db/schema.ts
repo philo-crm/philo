@@ -743,3 +743,27 @@ export const conversionSuppressions = sqliteTable(
   },
   (table) => [uniqueIndex('conversion_suppressions_kind_hash_idx').on(table.kind, table.hash)],
 )
+
+/**
+ * A saved view on the lead list — ADR-0024: a name, a search string in the
+ * ADR-0022 syntax and an optional sort. The server stores the string and never
+ * parses it. `ownerId` null means shared; `createdBy` is who may change it
+ * besides an admin, and outlives a deleted user as null.
+ */
+export const savedViews = sqliteTable(
+  'saved_views',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    query: text('query').notNull(),
+    /** A `GET /leads` sort key, or null for the list's default order. */
+    sort: text('sort'),
+    /** `asc` or `desc`; null takes the sort's own default. */
+    sortOrder: text('sort_order'),
+    ownerId: integer('owner_id').references(() => users.id, { onDelete: 'cascade' }),
+    createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [index('saved_views_owner_idx').on(table.ownerId)],
+)

@@ -10,6 +10,7 @@ import type {
   ChecklistStatus,
   ConversionConnection,
   ConversionSuppression,
+  SavedView,
   ConversionOutcome,
   StageRule,
   EmailSettings,
@@ -125,6 +126,8 @@ export interface FakeApi {
   webhooks: WebhookRecord[]
   /** The ad-platform opt-out list — ADR-0023. Each added value is kept beside its stand-in hash, for asserting. */
   suppressions: Array<ConversionSuppression & { source: string }>
+  /** Saved views — ADR-0024, as the signed-in user sees them. */
+  views: SavedView[]
   /** What a test delivery reports, for every webhook. */
   webhookTestResult: WebhookDelivery
   /** Open `GET /api/v1/events` streams, each with the funnel it asked for. */
@@ -1250,6 +1253,49 @@ function handleSuppressions(api: FakeApi, method: string, path: string, body: un
   return jsonResponse(200, { suppressions: listed() })
 }
 
+/** Saved views — ADR-0024. Every view here is one the test user may edit. */
+function handleViews(api: FakeApi, method: string, path: string, body: unknown): Response | undefined {
+  if (path === '/api/v1/views' && method === 'GET') return jsonResponse(200, { views: api.views })
+  if (path === '/api/v1/views' && method === 'POST') {
+    const input = body as { name?: string; query?: string; sort?: SavedView['sort']; order?: SavedView['order']; shared?: boolean }
+    const name = input.name?.trim() ?? ''
+    if (name === '') return jsonResponse(400, { error: 'invalid_name' })
+    const at = '2026-07-01T12:00:00.000Z'
+    const view: SavedView = {
+      id: Math.max(0, ...api.views.map((v) => v.id)) + 1,
+      name,
+      query: input.query ?? '',
+      sort: input.sort ?? null,
+      order: input.order ?? null,
+      shared: input.shared === true,
+      createdBy: 1,
+      canEdit: true,
+      mine: true,
+      createdAt: at,
+      updatedAt: at,
+    }
+    api.views = [...api.views, view].toSorted((a, b) => Number(b.shared) - Number(a.shared) || a.id - b.id)
+    return jsonResponse(201, { view })
+  }
+  const match = /^\/api\/v1\/views\/(\d+)$/.exec(path)
+  if (match === null) return undefined
+  const id = Number(match[1])
+  const existing = api.views.find((view) => view.id === id)
+  if (existing === undefined) return jsonResponse(404, { error: 'view_not_found' })
+  if (method === 'PATCH') {
+    const patch = body as Partial<SavedView>
+    const updated = { ...existing, ...patch }
+    if ('sort' in patch && !('order' in patch)) updated.order = null
+    api.views = api.views.map((view) => (view.id === id ? updated : view))
+    return jsonResponse(200, { view: updated })
+  }
+  if (method === 'DELETE') {
+    api.views = api.views.filter((view) => view.id !== id)
+    return new Response(null, { status: 204 })
+  }
+  return undefined
+}
+
 function handleWebhooks(api: FakeApi, method: string, path: string, body: unknown): Response | undefined {
   if (path === '/api/v1/webhooks' && method === 'GET') return jsonResponse(200, { webhooks: api.webhooks })
   if (path === '/api/v1/webhooks' && method === 'POST') {
@@ -1640,6 +1686,8 @@ function handle(
   if (peopleAnswer !== undefined) return peopleAnswer
   const webhookAnswer = handleWebhooks(api, method, path, body)
   if (webhookAnswer !== undefined) return webhookAnswer
+  const viewAnswer = handleViews(api, method, path, body)
+  if (viewAnswer !== undefined) return viewAnswer
   const suppressionAnswer = handleSuppressions(api, method, path, body)
   if (suppressionAnswer !== undefined) return suppressionAnswer
   const pushAnswer = handlePush(api, method, path, body, signal)
@@ -2063,6 +2111,7 @@ export function installFakeApi(overrides: Partial<FakeApi> & { signedIn?: boolea
     changeStreams: [],
     webhooks: [],
     suppressions: [],
+    views: [],
     webhookTestResult: { at: '2026-07-01T12:00:00.000Z', status: 200, ok: true, error: null },
     people: TEST_PEOPLE,
     builtInIdp: true,

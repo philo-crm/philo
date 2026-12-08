@@ -44,6 +44,8 @@ import type {
   ConversionOutcome,
   ConversionSuppression,
   ConversionSuppressionInput,
+  SavedView,
+  SavedViewInput,
   NewConversionConnection,
   NewLead,
   NewWebhook,
@@ -860,6 +862,32 @@ export class PhiloClient {
         `${API}/conversions/suppressions/${id}`,
       )
       return body.suppressions
+    },
+  }
+
+  /**
+   * Saved views on the lead list — ADR-0024: the caller's own and the shared
+   * ones, shared first. Any user may save either.
+   */
+  readonly views = {
+    list: async (signal?: AbortSignal): Promise<SavedView[]> => {
+      const body = await this.#http.request<{ views: SavedView[] }>('GET', `${API}/views`, undefined, signal)
+      return body.views
+    },
+
+    create: async (input: SavedViewInput): Promise<SavedView> => {
+      const body = await this.#http.request<{ view: SavedView }>('POST', `${API}/views`, input)
+      return body.view
+    },
+
+    /** Changes what is given. Only the user who saved a view moves it between personal and shared. */
+    update: async (id: number, input: Omit<SavedViewInput, 'name'> & { name?: string | undefined }): Promise<SavedView> => {
+      const body = await this.#http.request<{ view: SavedView }>('PATCH', `${API}/views/${id}`, input)
+      return body.view
+    },
+
+    delete: async (id: number): Promise<void> => {
+      await this.#http.request<void>('DELETE', `${API}/views/${id}`)
     },
   }
 

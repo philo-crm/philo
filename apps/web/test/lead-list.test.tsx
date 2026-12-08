@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { LeadList } from '../src/LeadList.tsx'
+import type { SavedView } from '../src/api.ts'
 import { installFakeApi, makeLead } from './support/fake-api.ts'
 
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
@@ -17,6 +18,23 @@ function leads() {
     makeLead({ id: 2, name: 'Sam Reyes', stageId: 2, stageName: 'Contacted' }),
   ]
 }
+
+function view(overrides: Partial<SavedView> & { id: number; name: string }): SavedView {
+  return {
+    query: '',
+    sort: null,
+    order: null,
+    shared: false,
+    createdBy: 7,
+    canEdit: true,
+    mine: true,
+    createdAt: '2026-07-01T12:00:00.000Z',
+    updatedAt: '2026-07-01T12:00:00.000Z',
+    ...overrides,
+  }
+}
+const tabs = () => within(screen.getByRole('navigation', { name: 'Saved views' }))
+const sortBox = () => screen.getByRole('combobox', { name: 'Sort' }) as HTMLSelectElement
 
 describe('LeadList', () => {
   it('lists leads with their contact details and stage', async () => {
@@ -333,5 +351,131 @@ describe('LeadList', () => {
     typeSearch('after:2026-01-01')
     await waitFor(() => expect(api.calls.some((call) => call.query.has('createdAfter'))).toBe(true))
     expect(api.calls.some((call) => call.path === '/api/v1/stages')).toBe(false)
+  })
+
+  describe('saved views — ADR-0024', () => {
+    it('opens a view as one click: its search and sort, applied at once', async () => {
+      const api = installFakeApi({
+        leads: leads(),
+        views: [view({ id: 1, name: 'Contacted', query: 'stage:contacted', sort: 'lastContact', order: 'desc', shared: true })],
+      })
+      window.history.replaceState(null, '', '/')
+      render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+      await screen.findByText('Dana Okafor')
+      expect(tabs().getByRole('button', { name: 'All leads' }).getAttribute('aria-pressed')).toBe('true')
+
+      fireEvent.click(await tabs().findByRole('button', { name: 'Contacted Shared' }))
+
+      expect((searchBox() as HTMLInputElement).value).toBe('stage:contacted')
+      expect(sortBox().value).toBe('recentContact')
+      await waitForElementToBeRemoved(() => screen.queryByText('Dana Okafor'))
+      const last = api.calls.findLast((call) => call.path === '/api/v1/leads')
+      expect(last?.query.get('stage')).toBe('2')
+      expect(last?.query.get('sort')).toBe('lastContact')
+      expect(tabs().getByRole('button', { name: 'Contacted Shared' }).getAttribute('aria-pressed')).toBe('true')
+      expect(window.location.search).toBe('?q=stage%3Acontacted')
+
+      fireEvent.click(tabs().getByRole('button', { name: 'All leads' }))
+      expect((searchBox() as HTMLInputElement).value).toBe('')
+      expect(sortBox().value).toBe('newest')
+      expect(await screen.findByText('Dana Okafor')).toBeDefined()
+    })
+
+    it('saves the search in the box as a view, shared if asked', async () => {
+      const api = installFakeApi({ leads: leads() })
+      render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+      await screen.findByText('Dana Okafor')
+      expect(tabs().queryByRole('button', { name: 'Save view' })).toBeNull()
+
+      typeSearch('hazmat no-contact:2d')
+      fireEvent.change(sortBox(), { target: { value: 'nextStep' } })
+      fireEvent.click(await tabs().findByRole('button', { name: 'Save view' }, { timeout: SETTLE_MS * 3 }))
+      fireEvent.change(screen.getByRole('textbox', { name: 'View name' }), { target: { value: 'Hazmat, quiet' } })
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Share with everyone' }))
+      fireEvent.click(within(screen.getByRole('form', { name: 'Save view' })).getByRole('button', { name: 'Save view' }))
+
+      const saved = await tabs().findByRole('button', { name: 'Hazmat, quiet Shared' })
+      await waitFor(() => expect(saved.getAttribute('aria-pressed')).toBe('true'))
+      const post = api.calls.find((call) => call.method === 'POST' && call.path === '/api/v1/views')
+      expect(post?.body).toEqual({
+        name: 'Hazmat, quiet',
+        query: 'hazmat no-contact:2d',
+        sort: 'nextStep',
+        order: 'asc',
+        shared: true,
+      })
+      expect(within(saved).getByText('Shared')).toBeDefined()
+      expect(tabs().queryByRole('button', { name: 'Save view' })).toBeNull()
+    })
+
+    it('offers to save a changed search back to the view it came from', async () => {
+      const api = installFakeApi({ leads: leads(), views: [view({ id: 4, name: 'Hazmat', query: 'hazmat' })] })
+      render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+      await screen.findByText('Dana Okafor')
+      fireEvent.click(await tabs().findByRole('button', { name: 'Hazmat' }))
+
+      typeSearch('hazmat stage:new')
+      fireEvent.click(await tabs().findByRole('button', { name: 'Save to “Hazmat”' }, { timeout: SETTLE_MS * 3 }))
+
+      await waitFor(() => expect(tabs().getByRole('button', { name: 'Hazmat' }).getAttribute('aria-pressed')).toBe('true'))
+      const patch = api.calls.find((call) => call.method === 'PATCH' && call.path === '/api/v1/views/4')
+      expect(patch?.body).toEqual({ query: 'hazmat stage:new', sort: null, order: null })
+    })
+
+    it('shows the mistake for a view naming a stage that is gone, and does not run it', async () => {
+      const api = installFakeApi({ leads: leads(), views: [view({ id: 2, name: 'Old stage', query: 'stage:"Phone screen"' })] })
+      render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+      await screen.findByText('Sam Reyes')
+      const before = api.calls.filter((call) => call.path === '/api/v1/leads').length
+
+      fireEvent.click(await tabs().findByRole('button', { name: 'Old stage' }))
+
+      expect(await screen.findByText(/has no stage named “Phone screen”/)).toBeDefined()
+      expect(api.calls.filter((call) => call.path === '/api/v1/leads')).toHaveLength(before)
+      // A search that does not run is not offered for saving.
+      expect(tabs().queryByRole('button', { name: /^Save/ })).toBeNull()
+    })
+
+    it('renames and deletes the open view from its menu', async () => {
+      const api = installFakeApi({ leads: leads(), views: [view({ id: 3, name: 'Mine', query: 'hazmat' })] })
+      render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+      await screen.findByText('Dana Okafor')
+      fireEvent.click(await tabs().findByRole('button', { name: 'Mine' }))
+
+      fireEvent.click(tabs().getByRole('button', { name: 'Mine options' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Rename…' }))
+      fireEvent.change(screen.getByRole('textbox', { name: 'View name' }), { target: { value: 'Hazmat drivers' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(await tabs().findByRole('button', { name: 'Hazmat drivers' })).toBeDefined()
+      expect(api.calls.find((call) => call.method === 'PATCH')?.body).toEqual({ name: 'Hazmat drivers' })
+
+      fireEvent.click(tabs().getByRole('button', { name: 'Hazmat drivers options' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete view' }))
+      await waitFor(() => expect(tabs().queryByRole('button', { name: 'Hazmat drivers' })).toBeNull())
+      expect(api.views).toEqual([])
+    })
+
+    it('leaves a shared view it may not change without a menu', async () => {
+      installFakeApi({
+        leads: leads(),
+        views: [view({ id: 5, name: 'Team', query: 'hazmat', shared: true, canEdit: false, mine: false, createdBy: 2 })],
+      })
+      render(<LeadList isSpam={false} onSessionExpired={vi.fn()} />)
+      fireEvent.click(await tabs().findByRole('button', { name: 'Team Shared' }))
+      await waitFor(() => expect(tabs().getByRole('button', { name: 'Team Shared' }).getAttribute('aria-pressed')).toBe('true'))
+      expect(tabs().queryByRole('button', { name: 'Team options' })).toBeNull()
+    })
+
+    it('has no tabs in the spam or follow-up views', async () => {
+      const api = installFakeApi({ leads: leads() })
+      const { unmount } = render(<LeadList isSpam onSessionExpired={vi.fn()} />)
+      await waitFor(() => expect(api.calls.some((call) => call.path === '/api/v1/leads')).toBe(true))
+      expect(screen.queryByRole('navigation', { name: 'Saved views' })).toBeNull()
+      unmount()
+      render(<LeadList isSpam={false} followUps onSessionExpired={vi.fn()} />)
+      await waitFor(() => expect(api.calls.filter((call) => call.path === '/api/v1/leads').length).toBeGreaterThan(1))
+      expect(screen.queryByRole('navigation', { name: 'Saved views' })).toBeNull()
+      expect(api.calls.some((call) => call.path === '/api/v1/views')).toBe(false)
+    })
   })
 })

@@ -222,15 +222,15 @@ Slices are ordered so that each one is useful alone. D1 and D2 were decided on
 
 Depends on phase 1, which provides the filters.
 
-- [ ] 6.0 Short ADR. It should decide:
+- [x] 6.0 Short ADR. It should decide: ([ADR-0024](adr/0024-saved-views-and-close-reason.md))
   - a saved view: a name, a stored lead-list query, and whether it is
     personal or shared
   - what happens when a view names a field or stage that no longer exists
   - the MCP tools for views
   - the close-reason pattern: an operator-defined select field that the PWA
     asks for when a lead enters a terminal stage. Philo ships no reason list.
-- [ ] 6.1 Views in the service, REST, SDK and MCP
-- [ ] 6.2 Views in the PWA lead list
+- [x] 6.1 Views in the service, REST, SDK and MCP
+- [x] 6.2 Views in the PWA lead list
 - [ ] 6.3 Ask for a chosen field when a lead enters a stage, configured per
       stage
 

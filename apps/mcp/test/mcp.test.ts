@@ -64,6 +64,7 @@ const TOOL_NAMES = [
   'create_lead',
   'create_stage',
   'create_stage_rule',
+  'create_view',
   'create_webhook',
   'delete_checklist_item',
   'delete_conversion_connection',
@@ -74,6 +75,7 @@ const TOOL_NAMES = [
   'delete_lead',
   'delete_stage',
   'delete_stage_rule',
+  'delete_view',
   'delete_webhook',
   'discard_draft',
   'discard_message',
@@ -96,6 +98,7 @@ const TOOL_NAMES = [
   'list_stage_rules',
   'list_stages',
   'list_unmatched_messages',
+  'list_views',
   'list_webhooks',
   'move_lead_stage',
   'preview_email_template',
@@ -118,6 +121,7 @@ const TOOL_NAMES = [
   'update_lead',
   'update_stage',
   'update_stage_rule',
+  'update_view',
   'update_webhook',
 ]
 
@@ -964,6 +968,28 @@ describe('mcp webhook tools', () => {
   })
 })
 
+describe('mcp saved view tools — ADR-0024', () => {
+  it('saves, changes, lists and deletes a view as the key’s user', async () => {
+    const testApp = createTestApp()
+    const { key } = agentKey(testApp)
+
+    await withMcpClient(testApp, key, async (call) => {
+      const created = await call('create_view', { name: 'Overdue', query: 'next:overdue', sort: 'nextStep', order: 'asc' })
+      expect(created.isError).toBe(false)
+      const view = created.data['view'] as { id: number; shared: boolean; canEdit: boolean }
+      expect(view).toMatchObject({ shared: false, canEdit: true })
+
+      const updated = await call('update_view', { viewId: view.id, query: 'next:due', shared: true })
+      expect(updated.data['view']).toMatchObject({ name: 'Overdue', query: 'next:due', shared: true })
+      expect((await call('list_views')).data['views']).toEqual([expect.objectContaining({ id: view.id })])
+
+      expect((await call('create_view', { name: 'Bad', order: 'asc' })).data['error']).toBe('invalid_sort')
+      expect((await call('delete_view', { viewId: view.id })).isError).toBe(false)
+      expect((await call('delete_view', { viewId: view.id })).data['error']).toBe('view_not_found')
+    })
+  })
+})
+
 describe('mcp email template tools', () => {
   it('edits a template and previews it without saving', async () => {
     const testApp = createTestApp()
@@ -1113,6 +1139,10 @@ describe('roles — ADR-0012', () => {
     suppress_conversions: { email: 'opt-out@example.com' },
     list_conversion_suppressions: {},
     delete_conversion_suppression: { suppressionId: 1 },
+    list_views: {},
+    create_view: { name: 'Mine' },
+    update_view: { viewId: 1, name: 'Renamed' },
+    delete_view: { viewId: 1 },
   }
 
   it('lists a user only the tools a user can call', async () => {

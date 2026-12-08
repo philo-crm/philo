@@ -49,6 +49,8 @@ import {
   MAX_TIMER_HOURS,
   MAX_UTM_LENGTH,
   MAX_WEBHOOK_URL_LENGTH,
+  MAX_VIEW_NAME_LENGTH,
+  MAX_VIEW_QUERY_LENGTH,
   TEMPLATE_TRIGGERS,
   type FieldFilter,
   type PhiloClient,
@@ -1768,5 +1770,75 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     (args) => call('suppressions', () => philo.conversionSuppressions.delete(args.suppressionId)),
+  )
+
+  // Saved views — ADR-0024. The query is the PWA's search syntax (ADR-0022),
+  // which only the PWA reads; these tools keep its user's tabs tidy.
+  const VIEW_FIELDS = {
+    name: z.string().min(1).max(MAX_VIEW_NAME_LENGTH).describe('The tab label.'),
+    query: z
+      .string()
+      .max(MAX_VIEW_QUERY_LENGTH)
+      .optional()
+      .describe(
+        'The lead list search box text, e.g. `stage:"Phone screen" no-contact:2d` or `next:overdue`. Empty is the ' +
+          'whole list. Without `funnel:` the view follows the funnel in view.',
+      ),
+    sort: z.enum(LEAD_SORTS).nullable().optional().describe('null or left out: newest first.'),
+    order: z.enum(['asc', 'desc']).nullable().optional().describe('Needs sort; null takes the sort\'s default.'),
+    shared: z.boolean().optional().describe('Shown to everyone; otherwise only to your user. Default false.'),
+  }
+  const VIEW_ID = z.number().int().positive().describe('From list_views.')
+
+  server.registerTool(
+    'list_views',
+    {
+      title: 'List saved views',
+      description:
+        'The saved views on the lead list your user sees: shared ones first, then their own. Each has a name, the ' +
+        'search box text (PWA syntax, not run here; use list_leads with the matching filters to read the leads), ' +
+        'an optional sort, and canEdit.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    () => call('views', () => philo.views.list()),
+  )
+
+  server.registerTool(
+    'create_view',
+    {
+      title: 'Save a view on the lead list',
+      description: 'Adds a one-click tab above the lead list. Personal unless shared is true.',
+      inputSchema: VIEW_FIELDS,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    (args) => call('view', () => philo.views.create(args)),
+  )
+
+  server.registerTool(
+    'update_view',
+    {
+      title: 'Change a saved view',
+      description:
+        'Changes what is given and keeps the rest. A shared view can be changed by the user who saved it or an ' +
+        'admin; only the user who saved it moves it between personal and shared.',
+      inputSchema: { viewId: VIEW_ID, ...VIEW_FIELDS, name: VIEW_FIELDS.name.optional() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    ({ viewId, ...input }) => call('view', () => philo.views.update(viewId, input)),
+  )
+
+  server.registerTool(
+    'delete_view',
+    {
+      title: 'Delete a saved view',
+      description: 'Removes the tab, for everyone if it is shared.',
+      inputSchema: { viewId: VIEW_ID },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    (args) => call(null, async () => {
+      await philo.views.delete(args.viewId)
+      return { deleted: true }
+    }),
   )
 }

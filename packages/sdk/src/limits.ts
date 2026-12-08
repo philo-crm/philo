@@ -159,6 +159,12 @@ export const MAX_CONVERSION_INTAKE_KEY_LENGTH = 100
 /** packages/server/src/conversions/meta.ts — a Meta event name. */
 export const MAX_META_EVENT_NAME_LENGTH = 100
 
+/** packages/server/src/views/service.ts — saved views, ADR-0024. */
+export const MAX_VIEW_NAME_LENGTH = 60
+export const MAX_VIEW_QUERY_LENGTH = 1_000
+/** Personal views per user, and shared views per instance. */
+export const MAX_VIEWS = 50
+
 /** packages/server/src/events/feed.ts */
 export const CHANGE_TYPES = [
   'lead.created',

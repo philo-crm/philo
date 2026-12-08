@@ -232,6 +232,10 @@ Full rationale for the generality decision:
 - **`conversion_suppressions`** — `id`, `kind` (`email` | `phone`), `hash`
   (SHA-256 hex), `actor`, `created_at`; unique on kind and hash. The ad opt-out
   list: hashes only, no link to a lead (ADR-0023).
+- **`saved_views`** — `id`, `name`, `query` (the lead list's search box
+  text, never parsed by the server), `sort`, `sort_order`, `owner_id` (null:
+  shared; cascades), `created_by` (set null), `created_at`, `updated_at`
+  ([ADR-0024](adr/0024-saved-views-and-close-reason.md)).
 - **`users`** — `id`, `email`, `password_hash`, `name`, `external_subject`,
   `role` (`user` | `admin`; null is no access), `role_confirmed_at`,
   `disabled_at` ([ADR-0012](adr/0012-several-users-with-roles.md)),
@@ -336,7 +340,9 @@ DEPLOYMENT.md (Backup).
   `utmSource`, `utmMedium` and `utmCampaign`, exact and ignoring case.
   The PWA offers these and every other lead-list filter as operators in one
   search box, parsed into the same query parameters
-  ([ADR-0022](adr/0022-lead-search-operators.md)).
+  ([ADR-0022](adr/0022-lead-search-operators.md)), and keeps searches as
+  saved views, personal or shared, shown as tabs above the list
+  ([ADR-0024](adr/0024-saved-views-and-close-reason.md)).
   Philo cannot see the landing page, so the website captures these.
 - **Spam:** hidden honeypot field (`_hp`) + per-caller rate limit (in-process;
   single instance) + request size cap. Honeypot hits are **accepted with
@@ -819,6 +825,9 @@ MVP tool set:
   but the list admin-only); the opt-out list: `suppress_conversions` (anyone),
   `list_conversion_suppressions`, `delete_conversion_suppression` (admins,
   ADR-0023)
+- **Saved views:** `list_views`, `create_view`, `update_view`, `delete_view`
+  (anyone; a shared view changes only by its creator or an admin, ADR-0024).
+  The query is the PWA's search text, which MCP does not run.
 - **Stages:** `list_stages`, `create_stage`, `update_stage` (rename,
   terminal flag), `reorder_stages` (whole funnel), `delete_stage` (empty,
   non-last stages only) — scoped by an optional `funnelId`
