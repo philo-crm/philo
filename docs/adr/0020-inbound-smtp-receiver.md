@@ -94,14 +94,27 @@ needs no SPF or DKIM of its own.
 - **Size.** `SIZE` is advertised at 25 MB and larger messages are refused.
   Attachments then meet ADR-0008's per-file and quota limits as ADR-0019
   says.
-- **Load.** At most 10 connections at once and 30 messages per sending
-  address per hour; past either, a 421 or 451 asks the sender to retry later.
-  Tunable by environment variable.
+- **Load.** At most 10 connections at once, no more than half of them from
+  one connecting address, and 30 messages per connecting address per hour;
+  past either, a 421 or 451 asks the sender to retry later. Tunable by
+  environment variable. *Amended (#154):* "address" is the connecting IP
+  (an IPv6 caller by its /64), never `MAIL FROM` or the `From` header, which
+  the sender writes and can change per message. The review queue holds at
+  most 40 unmatched messages; past that, `inbox@` mail gets a 452 until
+  someone files or discards some. Mail to a lead's token is never queued, so
+  it is never refused by this.
 - **Authentication results.** SPF, DKIM and DMARC are checked with
   [mailauth](https://github.com/postalsys/mailauth) (MIT). A message that
   fails DMARC is still filed, with an `unverified` flag the PWA shows: a lead
   on a badly configured domain is still a lead, and refusing would bounce
-  real replies. The flag joins ADR-0019's `flags` list.
+  real replies. The flag joins ADR-0019's `flags` list. *Amended (#153):*
+  only a DMARC **pass** lets mail speak for the business. A message whose
+  From is one of the business's addresses and that does not pass (no
+  policy, a lookup error, or no answer within 15 seconds) is filed as an
+  ordinary reply with the `unverified` flag: never split as a staff forward,
+  never attributed to a staff account, and it moves no contact clock. A
+  business whose domain publishes no DMARC policy loses forward-to-file
+  until it publishes one; uploading the `.eml` still works.
 - **Matching** is ADR-0019's order with the first step now exact: the token
   is the recipient; then `In-Reply-To` / `References` for mail that reached
   `inbox@`; then the queue.

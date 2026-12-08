@@ -9,6 +9,7 @@ import {
   type Account as AccountRecord,
   type AccountPatch,
 } from './api.ts'
+import { syncPushSubscription } from './push.ts'
 import { SettingsCard } from './SettingsLayout.tsx'
 import { useResource, useSessionGuard } from './useResource.ts'
 
@@ -243,6 +244,8 @@ function PasswordForm({ onSessionExpired }: { onSessionExpired: () => void }) {
     setBusy(true)
     changePassword(current, next).then(
       () => {
+        // The change deleted every device of the account, this one included.
+        void syncPushSubscription()
         setBusy(false)
         setDone(true)
         setCurrent('')

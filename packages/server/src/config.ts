@@ -59,7 +59,7 @@ export interface SmtpReceiverConfig {
   tlsKey: string | undefined
   /** `PHILO_SMTP_MAX_CLIENTS`, default 10. */
   maxClients: number | undefined
-  /** `PHILO_SMTP_SENDER_HOURLY`: messages per sending address per hour, default 30. */
+  /** `PHILO_SMTP_SENDER_HOURLY`: messages per connecting address (IPv6 /64) per hour, default 30. */
   senderHourly: number | undefined
 }
 

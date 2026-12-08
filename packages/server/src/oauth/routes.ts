@@ -17,7 +17,7 @@ import { hashPassword } from '../auth/password.ts'
 import type { AuthGuards } from '../auth/routes.ts'
 import { waitOut } from '../auth/rate-limit.ts'
 import type { SessionUser } from '../auth/session.ts'
-import { addressBlock, clientKey } from '../client-key.ts'
+import { clientKey } from '../client-key.ts'
 import type { Db } from '../db/index.ts'
 import {
   canonicalRedirectUri,
@@ -267,7 +267,7 @@ export function createOAuthRoutes(deps: OAuthDeps): Hono {
     // Spent before the first await, so every request in a concurrent burst
     // sees the ones ahead of it, and a refusal records nothing.
     const { registrations } = deps.guards
-    const key = addressBlock(clientKey(c, deps.trustProxy))
+    const key = clientKey(c, deps.trustProxy)
     if (!registrations.take(key)) {
       c.header('Retry-After', String(registrations.retryAfterSeconds(key)))
       return oauthError(c, 429, 'temporarily_unavailable', 'Too many registrations from this address. Try again later.')

@@ -367,6 +367,11 @@ Full rationale: [ADR-0004](adr/0004-push-best-effort-email-guaranteed.md).
   Add to Home Screen, request permission from a tap).
 - Subscriptions stored in `push_subscriptions`; pruned on 404/410. A new lead
   goes to every subscription of an account that has access (ADR-0012).
+  A password change, a used reset link and deactivation delete every
+  subscription the account holds, in the write that revokes its grants: a
+  device needs no credential to keep receiving leads, so one registered with
+  a stolen token would otherwise outlive it. The person's own browsers
+  register again on their next signed-in load.
   Each row is an outbound request to a URL a signed-in user chose, so rows
   are capped per account and per instance, at most a few sends are open at
   once across all leads, and each send has a hard deadline.
@@ -528,13 +533,16 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   business address as before. The receiver (smtp-server, mailparser,
   mailauth; in process, off by default) accepts only `inbox@` and token
   addresses that name a lead, refusing the rest with 550 at RCPT; caps
-  connections (10), messages per sender per hour (30) and size (25 MB);
+  connections (10, half per connecting address), messages per connecting
+  address per hour (30, IPv6 by /64), unmatched queue (40) and size (25 MB);
   answers 250 only after the message is committed, 451 on a write failure.
   Matching: the token, then `In-Reply-To`/`References` against stored
   Message-IDs, else the review queue. A matched message writes
   `message_received` and moves `last_reply_at` (not for auto-replies);
   attachments become lead attachments under ADR-0008's limits. DMARC
-  failures are filed with an `unverified` flag. The review queue
+  failures are filed with an `unverified` flag, as is mail from a business
+  address that does not pass DMARC, which is never imported as a staff
+  forward (only a pass is trusted). The review queue
   (`GET /messages/unmatched`, `POST /messages/{id}/assign`,
   `DELETE /messages/{id}`, any user) keeps mail 30 days, with its
   attachments in `held_attachments` until it is assigned

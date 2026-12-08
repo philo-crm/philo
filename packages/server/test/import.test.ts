@@ -49,7 +49,7 @@ async function setup(options: { dmarcFails?: boolean } = {}) {
     host: '127.0.0.1',
     port: 0,
     quota: { leadBytes: 1024 * 1024, totalBytes: 2 * 1024 * 1024 },
-    checkDmarc: async () => options.dmarcFails === true,
+    checkDmarc: async () => (options.dmarcFails === true ? 'fail' : 'pass'),
   })
   const res = await testApp.app.request(
     '/api/v1/leads',

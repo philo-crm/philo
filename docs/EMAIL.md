@@ -219,8 +219,11 @@ two ways:
   (agents: `import_email`). It keeps its own date and direction the same way,
   and its attachments become the lead's.
 
-A forward that fails DMARC is treated as an ordinary reply, so nobody can
-pass mail off as the business's by faking a From address. A message forwarded
+A forward is only split when DMARC **passes** for the business's domain.
+One that fails, or whose domain publishes no DMARC policy, is filed as an
+ordinary reply with a warning, so nobody can pass mail off as the business's
+by faking a From address. If your domain has no DMARC record, publish one
+(even `p=none`) for forwarding to work, or upload the .eml instead. A message forwarded
 as an attachment is read as part of the forward's text.
 
 The lead list shows each lead's **Last reply**, can sort by it, and can filter

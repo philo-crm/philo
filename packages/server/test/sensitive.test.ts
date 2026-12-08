@@ -68,7 +68,7 @@ describe('flagging inbound mail', () => {
       host: '127.0.0.1',
       port: 0,
       quota: { leadBytes: 1024 * 1024, totalBytes: 2 * 1024 * 1024 },
-      checkDmarc: async () => false,
+      checkDmarc: async () => 'pass' as const,
     })
     await createTransport({ host: '127.0.0.1', port: receiver.port, secure: false, ignoreTLS: true, logger: false }).sendMail({
       from: 'dana@example.com',

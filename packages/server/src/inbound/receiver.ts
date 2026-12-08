@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser'
 import { SMTPServer, type SMTPServerAddress, type SMTPServerDataStream, type SMTPServerSession } from 'smtp-server'
+import { count, eq } from 'drizzle-orm'
+import { addressBlock, resolveClientAddress } from '../client-key.ts'
 import type { Db } from '../db/index.ts'
+import { leadMessages } from '../db/schema.ts'
 import { readEmailSettings } from '../email/settings.ts'
 import type { ChangeFeed } from '../events/feed.ts'
 import type { AttachmentQuota } from '../leads/attachments.ts'
@@ -23,16 +26,29 @@ import { INBOX_LOCAL_PART, isReplyToken, leadIdForToken } from './tokens.ts'
 export const MAX_INBOUND_BYTES = 25 * 1024 * 1024
 export const DEFAULT_MAX_CLIENTS = 10
 export const DEFAULT_SENDER_HOURLY = 30
+/**
+ * Most unmatched messages the review queue holds. Above the default hourly
+ * allowance, so one connecting address's hour fits; past it, `inbox@` mail is
+ * refused with a 4xx until someone assigns or discards some. Mail to a lead's
+ * token is never queued, so it is never refused by this.
+ */
+export const MAX_UNMATCHED_MESSAGES = DEFAULT_SENDER_HOURLY + 10
 /** Recipients one message may name; ours are one or two. */
 const MAX_RECIPIENTS = 10
 const HOUR_MS = 60 * 60 * 1000
 const AUTH_TIMEOUT_MS = 15_000
 
-/** Whether the message failed DMARC. Anything inconclusive is not a failure. */
+/**
+ * The DMARC verdict on a message. `none` is anything inconclusive: no policy,
+ * a lookup error, or no answer in time. It is not a failure, so the message is
+ * still filed unlabelled, but only `pass` lets it speak for the business.
+ */
+export type DmarcResult = 'pass' | 'fail' | 'none'
+
 export type DmarcCheck = (
   message: Buffer,
   session: { ip: string; helo: string; sender: string | undefined },
-) => Promise<boolean>
+) => Promise<DmarcResult>
 
 export interface ReceiverOptions {
   db: Db
@@ -42,9 +58,11 @@ export interface ReceiverOptions {
   /** PEM files; without them smtp-server's own self-signed pair is offered. */
   tlsCert?: string | undefined
   tlsKey?: string | undefined
+  /** Connection slots in all; one connecting address may hold at most half of them. */
   maxClients?: number | undefined
   /** SIZE, in bytes; tests shrink it. */
   maxBytes?: number | undefined
+  /** Messages per connecting address (an IPv6 /64) per hour. */
   senderHourly?: number | undefined
   /** Replaced in tests, which have no DNS. */
   checkDmarc?: DmarcCheck | undefined
@@ -84,9 +102,14 @@ const mailauthDmarc: DmarcCheck = async (message, session) => {
     mta: hostname(),
     disableArc: true,
     disableBimi: true,
-  }).then((result) => result.dmarc !== false && result.dmarc.status.result === 'fail')
-  const timeout = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), AUTH_TIMEOUT_MS).unref())
-  return Promise.race([check, timeout]).catch(() => false)
+  }).then((result): DmarcResult => {
+    if (result.dmarc === false) return 'none'
+    const verdict = result.dmarc.status.result
+    return verdict === 'pass' || verdict === 'fail' ? verdict : 'none'
+  })
+  // A late answer is dropped: the race settles once, at the bound.
+  const timeout = new Promise<DmarcResult>((resolve) => setTimeout(() => resolve('none'), AUTH_TIMEOUT_MS).unref())
+  return Promise.race([check, timeout]).catch((): DmarcResult => 'none')
 }
 
 function firstAddress(value: AddressObject | AddressObject[] | undefined): string | undefined {
@@ -139,6 +162,7 @@ export function toInboundMail(parsed: ParsedMail, recipients: string[], replyDom
     date: parsed.date,
     auto: isAutomatic(parsed, from),
     unverified: false,
+    authenticated: false,
     attachments: parsed.attachments.map((file) => ({
       filename: file.filename,
       contentType: file.contentType,
@@ -176,35 +200,61 @@ async function readAll(stream: SMTPServerDataStream): Promise<Buffer> {
   return stream.sizeExceeded ? Buffer.alloc(0) : Buffer.concat(chunks)
 }
 
+/**
+ * Who is charged for a session: the connecting address, an IPv6 caller by
+ * its /64. Never MAIL FROM or the From header, which the sender writes.
+ */
+function senderKey(remoteAddress: string): string {
+  return addressBlock(resolveClientAddress(remoteAddress, undefined, false))
+}
+
 export async function startReceiver(options: ReceiverOptions): Promise<RunningReceiver> {
   const { db } = options
   const checkDmarc = options.checkDmarc ?? mailauthDmarc
   const senderHourly = options.senderHourly ?? DEFAULT_SENDER_HOURLY
+  const maxClients = options.maxClients ?? DEFAULT_MAX_CLIENTS
+  // One address may hold half the slots, so another can still connect.
+  const perAddressClients = Math.max(1, Math.floor(maxClients / 2))
   const sent = new Map<string, number[]>()
+  /** Open sessions per connecting address: session id -> address key. */
+  const open = new Map<string, string>()
 
-  /** Sliding hour per sending address; the map forgets quiet senders. */
-  function allowSender(address: string, now = Date.now()): boolean {
-    const recent = (sent.get(address) ?? []).filter((at) => now - at < HOUR_MS)
+  /**
+   * Sliding hour per connecting address; the map forgets quiet senders. Spent
+   * synchronously at MAIL FROM, so two messages in flight from one address
+   * cannot both see room that only one has.
+   */
+  function allowSender(key: string, now = Date.now()): boolean {
+    const recent = (sent.get(key) ?? []).filter((at) => now - at < HOUR_MS)
     if (recent.length >= senderHourly) {
-      sent.set(address, recent)
+      sent.set(key, recent)
       return false
     }
     recent.push(now)
-    sent.set(address, recent)
+    sent.set(key, recent)
     if (sent.size > 10_000) {
-      for (const [key, times] of sent) if (times.every((at) => now - at >= HOUR_MS)) sent.delete(key)
+      for (const [address, times] of sent) if (times.every((at) => now - at >= HOUR_MS)) sent.delete(address)
     }
     return true
   }
 
-  function acceptsRecipient(address: string): boolean {
+  function queueFull(): boolean {
+    const [row] = db
+      .select({ n: count() })
+      .from(leadMessages)
+      .where(eq(leadMessages.status, 'unmatched'))
+      .all()
+    return (row?.n ?? 0) >= MAX_UNMATCHED_MESSAGES
+  }
+
+  function acceptsRecipient(address: string): 'inbox' | 'lead' | false {
     const domain = readEmailSettings(db).replyDomain
     if (domain === '') return false
     const at = address.lastIndexOf('@')
     if (at < 1 || address.slice(at + 1) !== domain) return false
     const local = address.slice(0, at)
-    if (local === INBOX_LOCAL_PART) return true
-    return isReplyToken(local) && leadIdForToken(db, local) !== undefined
+    if (local === INBOX_LOCAL_PART) return 'inbox'
+    return isReplyToken(local) && leadIdForToken(db, local) !== undefined ? 'lead' : false
   }
 
   const tls =
@@ -220,15 +270,28 @@ export async function startReceiver(options: ReceiverOptions): Promise<RunningRe
     authOptional: true,
     disabledCommands: ['AUTH'],
     size: options.maxBytes ?? MAX_INBOUND_BYTES,
-    maxClients: options.maxClients ?? DEFAULT_MAX_CLIENTS,
+    maxClients,
     logger: false,
     // The client's host name is not used for anything, so no DNS round trip per connection.
     disableReverseLookup: true,
     socketTimeout: 60_000,
     closeTimeout: 5_000,
-    onMailFrom(address: SMTPServerAddress, _session: SMTPServerSession, callback) {
-      const sender = address.address.toLowerCase()
-      if (!allowSender(sender === '' ? '<>' : sender)) {
+    onConnect(session: SMTPServerSession, callback) {
+      const key = senderKey(session.remoteAddress)
+      let held = 0
+      for (const other of open.values()) if (other === key) held += 1
+      if (held >= perAddressClients) {
+        callback(smtpError(421, '4.7.0 Too many connections from this address, try again later'))
+        return
+      }
+      open.set(session.id, key)
+      callback()
+    },
+    onClose(session: SMTPServerSession) {
+      open.delete(session.id)
+    },
+    onMailFrom(_address: SMTPServerAddress, session: SMTPServerSession, callback) {
+      if (!allowSender(senderKey(session.remoteAddress))) {
         callback(smtpError(451, '4.7.1 Too much mail from this sender, try again later'))
         return
       }
@@ -240,8 +303,13 @@ export async function startReceiver(options: ReceiverOptions): Promise<RunningRe
           callback(smtpError(452, '4.5.3 Too many recipients'))
           return
         }
-        if (!acceptsRecipient(address.address.toLowerCase())) {
+        const accepted = acceptsRecipient(address.address.toLowerCase())
+        if (accepted === false) {
           callback(smtpError(550, '5.1.1 No such user here'))
+          return
+        }
+        if (accepted === 'inbox' && queueFull()) {
+          callback(smtpError(452, '4.2.2 Review queue is full, try again later'))
           return
         }
         callback()
@@ -263,11 +331,13 @@ export async function startReceiver(options: ReceiverOptions): Promise<RunningRe
         } catch {
           throw smtpError(550, '5.6.0 Message could not be read')
         }
-        mail.unverified = await checkDmarc(message, {
+        const dmarc = await checkDmarc(message, {
           ip: session.remoteAddress,
           helo: session.hostNameAppearsAs,
           sender: envelopeFrom,
-        }).catch(() => false)
+        }).catch((): DmarcResult => 'none')
+        mail.unverified = dmarc === 'fail'
+        mail.authenticated = dmarc === 'pass'
         let outcome: FileOutcome
         try {
           outcome = fileInbound(db, mail, options.quota)

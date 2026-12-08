@@ -103,7 +103,8 @@ export function planImport(
   via: 'forward' | 'upload',
   insiders: Set<string>,
 ): ImportPlan {
-  const insider = insiders.has(mail.from) && !mail.unverified
+  // A signed-in person uploaded it, or DMARC vouched for the forwarder.
+  const insider = insiders.has(mail.from) && !mail.unverified && (via === 'upload' || mail.authenticated)
   const split = insider ? splitForward(mail.text) : undefined
   const fallbackSubject = stripForwardPrefix(mail.subject)
   const messages: ImportMessage[] = (split?.parts ?? []).map((part) => ({

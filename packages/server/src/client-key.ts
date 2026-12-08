@@ -12,10 +12,13 @@ export const UNKNOWN_ADDRESS = 'unknown'
  * shares one bucket and one attacker can spend the whole deployment's budget.
  * `PHILO_TRUSTED_PROXY` is how an operator says a proxy is there.
  *
+ * An IPv6 caller is keyed by its /64 (`addressBlock`), never its full address,
+ * so no limiter can be handed one budget per host id in a subscriber's block.
+ *
  * See `resolveClientAddress` for the rule, which is the security-relevant part.
  */
 export function clientKey(c: Context, trustProxy = false): string {
-  return resolveClientAddress(peerAddress(c), c.req.header('x-forwarded-for'), trustProxy)
+  return addressBlock(resolveClientAddress(peerAddress(c), c.req.header('x-forwarded-for'), trustProxy))
 }
 
 /**

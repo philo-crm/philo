@@ -11,7 +11,7 @@ import type { Db } from '../db/index.ts'
 import { accountLinks, users } from '../db/schema.ts'
 import { findUsableLink, voidLinks } from '../users/links.ts'
 import { MAX_NAME_LENGTH } from '../users/routes.ts'
-import { revokeGrants } from '../users/service.ts'
+import { forgetDevices, revokeGrants } from '../users/service.ts'
 import { renderLinkGone, renderLinkPage } from './consent.ts'
 import { refuseFraming } from './framing.ts'
 
@@ -105,7 +105,10 @@ export function createAccountLinkRoutes(deps: AccountLinkDeps): Hono {
           .where(eq(users.id, claimed.userId))
           .run()
         // Whoever held the old password may hold its sessions too.
-        if (link.purpose === 'reset') revokeGrants(tx, claimed.userId)
+        if (link.purpose === 'reset') {
+          revokeGrants(tx, claimed.userId)
+          forgetDevices(tx, claimed.userId)
+        }
         return true
       }),
     )

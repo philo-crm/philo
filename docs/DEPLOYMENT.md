@@ -102,8 +102,8 @@ stages, email templates) lives in the database and is edited in the app.
 
 | `PHILO_SMTP_LISTEN` | unset | Runs Philo's own receiver for replies on `host:port`, such as `0.0.0.0:2525` ([ADR-0020](adr/0020-inbound-smtp-receiver.md)). Unset, Philo sends but does not receive. See [Receiving replies](#receiving-replies). |
 | `PHILO_SMTP_TLS_CERT` / `PHILO_SMTP_TLS_KEY` | unset | PEM files for the receiver's STARTTLS, set together. Unset, a built-in self-signed pair is offered; senders rarely check an MX's certificate. |
-| `PHILO_SMTP_MAX_CLIENTS` | `10` | Connections the receiver takes at once. |
-| `PHILO_SMTP_SENDER_HOURLY` | `30` | Messages one sending address may deliver per hour before being asked to retry later. |
+| `PHILO_SMTP_MAX_CLIENTS` | `10` | Connections the receiver takes at once. One connecting address may hold at most half of them. |
+| `PHILO_SMTP_SENDER_HOURLY` | `30` | Messages one connecting address (an IPv6 /64) may deliver per hour before being asked to retry later. |
 
 ### Receiving replies
 
