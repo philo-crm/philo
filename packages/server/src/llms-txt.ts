@@ -207,6 +207,10 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   one names (409 \`checklist_item_in_use\`).
 - GET /leads — \`?funnel=&stage=&form=&spam=&search=&createdAfter=&createdBefore=&inStageOver=&noContactOver=&noReplyOver=&utmSource=&utmMedium=&utmCampaign=&sort=&order=&limit=&offset=\`.
   \`utmSource\`, \`utmMedium\` and \`utmCampaign\` match \`attribution\` exactly, ignoring case.
+  \`createdAfter\` and \`createdBefore\` are inclusive. Each takes a full ISO
+  timestamp, or \`YYYY-MM-DD\` for a whole day on the business's clock (its
+  time zone setting): the day's start for \`createdAfter\`, its end for
+  \`createdBefore\`, so the same day in both is that day.
   Newest first, with a total. \`limit\` defaults to 50, maximum 200. \`spam\`
   defaults to false, so the quarantine is opt-in. \`inStageOver\`,
   \`noContactOver\` and \`noReplyOver\` are whole hours (1 to 8760); a lead

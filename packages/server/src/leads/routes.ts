@@ -57,6 +57,7 @@ import {
 } from '../checklist/service.ts'
 import { resolveFunnelId } from '../funnels/service.ts'
 import { NEXT_STEP_FILTERS, type NextStepFilter } from './next-step.ts'
+import { localDayBounds, readTimezone } from '../settings/zone.ts'
 
 export interface LeadRoutesDeps {
   db: Db
@@ -164,8 +165,19 @@ function parseBoolean(raw: string | undefined): boolean | undefined | 'invalid' 
   return 'invalid'
 }
 
-function parseDate(raw: string | undefined): Date | undefined | 'invalid' {
+/**
+ * A `createdAfter` / `createdBefore` bound. A bare `YYYY-MM-DD` is a whole day
+ * on the business's clock (its time zone setting), so both bounds stay
+ * inclusive: `createdAfter` takes the day's first instant and `createdBefore`
+ * its last, and Dec 1 to Dec 1 is all of Dec 1. Anything else — a full
+ * timestamp — is read by `new Date` as before.
+ */
+function parseDate(raw: string | undefined, edge: 'start' | 'end', timezone: () => string): Date | undefined | 'invalid' {
   if (raw === undefined) return undefined
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const day = localDayBounds(raw, timezone())
+    return day === undefined ? 'invalid' : day[edge]
+  }
   const date = new Date(raw)
   return Number.isNaN(date.getTime()) ? 'invalid' : date
 }
@@ -313,8 +325,10 @@ function parseListQuery(c: Context, db: Db): Result<ListLeadsFilters, ListQueryE
   const stageId = parsePositiveInt(query['stage'])
   const formId = parsePositiveInt(query['form'])
   const isSpam = parseBoolean(query['spam'])
-  const createdAfter = parseDate(query['createdAfter'])
-  const createdBefore = parseDate(query['createdBefore'])
+  let zone: string | undefined
+  const timezone = () => (zone ??= readTimezone(db))
+  const createdAfter = parseDate(query['createdAfter'], 'start', timezone)
+  const createdBefore = parseDate(query['createdBefore'], 'end', timezone)
   const inStageOver = query['inStageOver'] === undefined ? undefined : parseBoundedInt(query['inStageOver'], 0, 1, MAX_TIMER_HOURS)
   const noContactOver =
     query['noContactOver'] === undefined ? undefined : parseBoundedInt(query['noContactOver'], 0, 1, MAX_TIMER_HOURS)

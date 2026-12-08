@@ -132,16 +132,25 @@ async function call(key: string | null, request: () => Promise<unknown>): Promis
 }
 
 /**
- * Parsed the way the REST surface parses the same filter — `new Date(raw)`, so
- * `2026-01-01` and a full timestamp both work. Undefined means "no bound";
- * INVALID is a value that named a date and did not parse, which is refused
- * rather than dropped: a filter that quietly widens itself is how a quarantined
- * lead ends up in the funnel view.
+ * Parsed the way the REST surface parses the same filter. A bare `YYYY-MM-DD`
+ * goes through as written, so the API reads it as that whole day on the
+ * business's clock — inclusive at both ends, in its time zone. A full
+ * timestamp is read by `new Date(raw)`. Undefined means "no bound"; INVALID is
+ * a value that named a date and did not parse, which is refused rather than
+ * dropped: a filter that quietly widens itself is how a quarantined lead ends
+ * up in the funnel view.
  */
 const INVALID_DATE = Symbol('invalid_date')
 
-function parseDate(raw: string | undefined): Date | undefined | typeof INVALID_DATE {
+function parseDate(raw: string | undefined): string | Date | undefined | typeof INVALID_DATE {
   if (raw === undefined) return undefined
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+  if (day !== null) {
+    const [year, month, date] = [Number(day[1]), Number(day[2]) - 1, Number(day[3])]
+    const check = new Date(Date.UTC(year, month, date))
+    const real = check.getUTCFullYear() === year && check.getUTCMonth() === month && check.getUTCDate() === date
+    return real ? raw : INVALID_DATE
+  }
   const date = new Date(raw)
   return Number.isNaN(date.getTime()) ? INVALID_DATE : date
 }
@@ -276,8 +285,20 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .optional()
           .describe('Return the spam quarantine instead of the funnel. Defaults to false.'),
         search: z.string().max(MAX_SEARCH_LENGTH).optional().describe('Words to search for.'),
-        createdAfter: z.string().optional().describe('ISO date or timestamp, inclusive lower bound.'),
-        createdBefore: z.string().optional().describe('ISO date or timestamp, inclusive upper bound.'),
+        createdAfter: z
+          .string()
+          .optional()
+          .describe(
+            'Inclusive lower bound: YYYY-MM-DD for the start of that day on the business\'s clock ' +
+              '(its time zone setting), or a full ISO timestamp.',
+          ),
+        createdBefore: z
+          .string()
+          .optional()
+          .describe(
+            'Inclusive upper bound: YYYY-MM-DD for the end of that day on the business\'s clock ' +
+              '(its time zone setting), so the same day in both bounds is that whole day; or a full ISO timestamp.',
+          ),
         inStageOver: z
           .number()
           .int()

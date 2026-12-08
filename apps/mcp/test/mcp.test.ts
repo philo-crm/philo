@@ -14,6 +14,7 @@ import { sweepUnsentEmails } from '../../../packages/server/src/email/service.ts
 import { getEmailTemplate } from '../../../packages/server/src/email/templates.ts'
 import { HONEYPOT_FIELD, MAX_FIELD_DEPTH } from '../../../packages/server/src/intake/payload.ts'
 import type { CreatedLead } from '../../../packages/server/src/notify.ts'
+import { writeTimezone } from '../../../packages/server/src/settings/zone.ts'
 import {
   cleanupTestApps,
   configureEmail,
@@ -570,6 +571,29 @@ describe('mcp lead tools', () => {
       const refused = await call('list_leads', { createdAfter: 'last tuesday' })
       expect(refused.isError).toBe(true)
       expect(refused.data['error']).toBe('invalid_date')
+    })
+  })
+
+  it('reads a date-only createdBefore as the end of that day in the business time zone', async () => {
+    const testApp = createTestApp()
+    const { key } = agentKey(testApp)
+    await submit(testApp, { name: 'Dana Reed', email: 'dana@example.com' })
+    testApp.db.update(leads).set({ createdAt: new Date('2026-12-02T03:00:00.000Z') }).run()
+
+    await withMcpClient(testApp, key, async (call) => {
+      // UTC: the lead came in on Dec 2.
+      const utc = await call('list_leads', { createdAfter: '2026-12-01', createdBefore: '2026-12-01' })
+      expect(utc.data['total']).toBe(0)
+      expect((await call('list_leads', { createdAfter: '2026-12-02', createdBefore: '2026-12-02' })).data['total']).toBe(1)
+
+      // New York: 03:00Z on Dec 2 is still the evening of Dec 1.
+      writeTimezone(testApp.db, 'America/New_York')
+      const local = await call('list_leads', { createdAfter: '2026-12-01', createdBefore: '2026-12-01' })
+      expect(local.data['total']).toBe(1)
+
+      const notADay = await call('list_leads', { createdBefore: '2026-02-30' })
+      expect(notADay.isError).toBe(true)
+      expect(notADay.data['error']).toBe('invalid_date')
     })
   })
 
