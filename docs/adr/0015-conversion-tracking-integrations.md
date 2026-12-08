@@ -1,6 +1,6 @@
 # 0015 — Conversion tracking: funnel events to ad platforms, Meta first
 
-- **Status:** Accepted (readable ids amended by [0018](0018-lead-attribution.md); adapter interface and the hosted OAuth bound amended by [0021](0021-google-ads-conversions.md))
+- **Status:** Accepted (readable ids amended by [0018](0018-lead-attribution.md); adapter interface and the hosted OAuth bound amended by [0021](0021-google-ads-conversions.md); send-once, the opt-out list and `contactFields` amended by [0023](0023-conversions-send-once-opt-outs.md))
 - **Date:** 2026-12-06
 
 ## Context
