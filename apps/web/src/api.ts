@@ -625,6 +625,7 @@ const FUNNEL_MESSAGES: Record<string, string> = {
   not_found: 'That funnel no longer exists. Reload to see the current list.',
   invalid_name: `A funnel needs a name of ${MAX_FUNNEL_NAME_LENGTH} characters or fewer.`,
   invalid_from_name: `A sender name has to fit within ${MAX_SETTINGS_NAME_LENGTH} characters.`,
+  invalid_from_address: 'The From address has to be a valid email address.',
   invalid_reply_to: 'The reply-to address has to be a valid email address.',
   invalid_notify_recipients: `List up to ${MAX_NOTIFY_RECIPIENTS} valid email addresses, one per line.`,
   too_many_funnels: 'That is as many funnels as one instance can hold.',

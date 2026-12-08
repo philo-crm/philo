@@ -179,7 +179,7 @@ Full rationale for the generality decision:
   ([ADR-0009](adr/0009-multiple-funnels.md)). Seeded with one Default row;
   more are created in settings, each born with the default stages, both
   templates and an intake form. Carries the funnel-scoped sender overrides
-  `from_name`, `reply_to` and `notify_recipients` (empty inherits the
+  `from_name`, `from_address`, `reply_to` and `notify_recipients` (empty inherits the
   instance's), and `approval` (`off` | `agents` | `everyone`, ADR-0019). The lowest-numbered funnel is the default, which every call
   that names no funnel acts on.
 - **`funnel_fields`** — a funnel's typed field definitions (ADR-0014): `id`,
@@ -562,10 +562,11 @@ Full rationale: [ADR-0015](adr/0015-conversion-tracking-integrations.md).
   `{{lead.fields.*}}`, `{{business.name}}`, `{{funnel.name}}`,
   `{{lead_url}}`. Each funnel has its own notify + ack pair, seeded with it.
 - **Instance-wide vs funnel-scoped** ([ADR-0009](adr/0009-multiple-funnels.md)).
-  The SMTP server and credentials, the From address and the business name are
-  the instance's. A funnel may override the From display name, the reply-to,
-  and who receives the new-lead notification (default: every active admin,
-  ADR-0012).
+  The SMTP server and credentials and the business name are the instance's.
+  A funnel may override the From display name, the From address (#157; the
+  provider must allow sending as it), the reply-to, and who receives the
+  new-lead notification (default: every active admin, ADR-0012). The
+  instance From address is still what makes email "configured".
 - **Triggers: lead creation** (notify owner + acknowledge submitter), and
   **stage emails a person sends** ([ADR-0019](adr/0019-two-way-email.md)).
   A funnel may keep one template per stage (`stage_changed:<stage id>`, none

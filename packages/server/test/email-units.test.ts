@@ -11,6 +11,7 @@ import {
   normalizeEmailAddress,
   readEmailSettings,
   validateEmailSettings,
+  withFunnelOverrides,
   writeEmailSettings,
   type EmailSettings,
 } from '../src/email/settings.ts'
@@ -246,5 +247,31 @@ describe('readEmailSettings / writeEmailSettings', () => {
     // Writing through drizzle cannot produce this; a person with sqlite3 can.
     testApp.db.$client.prepare("UPDATE settings SET value = 'nonsense' WHERE key = 'email.smtp_port'").run()
     expect(readEmailSettings(testApp.db).smtpPort).toBe(DEFAULT_SMTP_PORT)
+  })
+})
+
+describe('withFunnelOverrides', () => {
+  const none = { fromName: '', fromAddress: '', replyTo: '' }
+
+  it('inherits every empty override and applies every set one', () => {
+    expect(withFunnelOverrides(TEST_EMAIL_SETTINGS, none)).toEqual(TEST_EMAIL_SETTINGS)
+    expect(
+      withFunnelOverrides(TEST_EMAIL_SETTINGS, {
+        fromName: 'Recruiting',
+        fromAddress: 'recruiting@example.test',
+        replyTo: 'jobs@example.test',
+      }),
+    ).toEqual({
+      ...TEST_EMAIL_SETTINGS,
+      fromName: 'Recruiting',
+      fromAddress: 'recruiting@example.test',
+      replyTo: 'jobs@example.test',
+    })
+  })
+
+  it('leaves an instance with no From address unconfigured', () => {
+    const unconfigured = { ...TEST_EMAIL_SETTINGS, fromAddress: '' }
+    const merged = withFunnelOverrides(unconfigured, { ...none, fromAddress: 'recruiting@example.test' })
+    expect(isEmailConfigured(merged)).toBe(false)
   })
 })

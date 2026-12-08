@@ -157,7 +157,8 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 
 - GET /funnels, POST /funnels, GET /funnels/{id}, PATCH /funnels/{id},
   DELETE /funnels/{id} — intake flows, each with its forms' intake URLs and its
-  \`fromName\`, \`replyTo\` and \`notifyRecipients\` overrides (empty inherits),
+  \`fromName\`, \`fromAddress\`, \`replyTo\` and \`notifyRecipients\` overrides
+  (empty inherits; the mail provider has to allow sending as \`fromAddress\`),
   and \`approval\` (\`off\`, \`agents\` or \`everyone\`): email held for a
   person to approve. Only a person signed in to Philo changes \`approval\`.
   A funnel holding leads will not delete, and neither will the last one left.

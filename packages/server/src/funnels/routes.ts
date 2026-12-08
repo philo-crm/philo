@@ -35,6 +35,7 @@ const FUNNEL_STATUS: Record<FunnelError, ContentfulStatusCode> = {
   not_found: 404,
   invalid_name: 400,
   invalid_from_name: 400,
+  invalid_from_address: 400,
   invalid_reply_to: 400,
   invalid_approval: 400,
   invalid_notify_recipients: 400,

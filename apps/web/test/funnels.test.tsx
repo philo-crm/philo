@@ -155,6 +155,9 @@ describe('funnel settings', () => {
     const form = await screen.findByRole('form', { name: 'Owner-operators funnel' })
 
     fireEvent.change(within(form).getByLabelText('From name for this funnel'), { target: { value: 'Owner Team' } })
+    fireEvent.change(within(form).getByLabelText('From address for this funnel'), {
+      target: { value: 'Owners@Example.com' },
+    })
     fireEvent.change(within(form).getByLabelText('Reply-to for this funnel'), { target: { value: 'owners@example.com' } })
     fireEvent.change(within(form).getByLabelText('Notify about new leads'), {
       target: { value: 'a@example.com\nb@example.com' },
@@ -165,6 +168,7 @@ describe('funnel settings', () => {
     await screen.findByText('Funnel saved.')
     expect(api.funnels[1]).toMatchObject({
       fromName: 'Owner Team',
+      fromAddress: 'owners@example.com',
       replyTo: 'owners@example.com',
       notifyRecipients: ['a@example.com', 'b@example.com'],
       approval: 'agents',

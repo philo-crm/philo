@@ -1,0 +1,1 @@
+ALTER TABLE `pipelines` ADD `from_address` text DEFAULT '' NOT NULL;

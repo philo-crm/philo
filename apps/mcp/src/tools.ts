@@ -1412,6 +1412,14 @@ const FUNNEL_SETTINGS = {
     .max(MAX_SETTINGS_NAME_LENGTH)
     .optional()
     .describe("Sender display name for this funnel's email. Empty inherits the instance's."),
+  fromAddress: z
+    .string()
+    .max(MAX_EMAIL_LENGTH)
+    .optional()
+    .describe(
+      "From address for this funnel's email. Empty inherits the instance's. The mail provider has to " +
+        'allow sending as it (a verified domain or an allowed send-as address).',
+    ),
   replyTo: z
     .string()
     .max(MAX_EMAIL_LENGTH)
@@ -1432,8 +1440,8 @@ function registerFunnelTools(server: McpServer, philo: PhiloClient): void {
       title: 'List funnels',
       description:
         "Every funnel: its name, whether it is the default, its sender settings, how many leads it " +
-        "holds, and its intake forms with the URL a website posts to. The mail server, From address " +
-        'and business name are instance-wide; a funnel overrides only what it names.',
+        "holds, and its intake forms with the URL a website posts to. The mail server and business " +
+        'name are instance-wide; a funnel overrides only the sender settings it names.',
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },

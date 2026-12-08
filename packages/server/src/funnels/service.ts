@@ -15,6 +15,7 @@ export type FunnelError =
   | 'not_found'
   | 'invalid_name'
   | 'invalid_from_name'
+  | 'invalid_from_address'
   | 'invalid_reply_to'
   | 'invalid_notify_recipients'
   | 'invalid_approval'
@@ -38,6 +39,8 @@ export interface FunnelRecord {
   /** The lowest-numbered funnel: what every route that names none acts on. */
   isDefault: boolean
   fromName: string
+  /** Empty inherits `email.from_address`. */
+  fromAddress: string
   replyTo: string
   notifyRecipients: string[]
   /** Approve before send — ADR-0019. */
@@ -56,6 +59,8 @@ export interface FunnelEmailSettings {
   id: number
   name: string
   fromName: string
+  /** Empty inherits `email.from_address`. */
+  fromAddress: string
   replyTo: string
   notifyRecipients: string[]
   approval: FunnelApproval
@@ -101,6 +106,7 @@ const FUNNEL_COLUMNS = {
   id: pipelines.id,
   name: pipelines.name,
   fromName: pipelines.fromName,
+  fromAddress: pipelines.fromAddress,
   replyTo: pipelines.replyTo,
   notifyRecipients: pipelines.notifyRecipients,
   approval: pipelines.approval,
@@ -114,6 +120,7 @@ export function readFunnelEmailSettings(db: Db, id: number): FunnelEmailSettings
     id: row.id,
     name: row.name,
     fromName: row.fromName,
+    fromAddress: row.fromAddress,
     replyTo: row.replyTo,
     notifyRecipients: parseRecipients(row.notifyRecipients),
     approval: row.approval,
@@ -160,6 +167,7 @@ export function listFunnels(db: Db): FunnelRecord[] {
     name: row.name,
     isDefault: row.id === defaultId,
     fromName: row.fromName,
+    fromAddress: row.fromAddress,
     replyTo: row.replyTo,
     notifyRecipients: parseRecipients(row.notifyRecipients),
     approval: row.approval,
@@ -218,6 +226,12 @@ function optionalText(raw: unknown, max: number): string | undefined {
   return value.length > max ? undefined : value
 }
 
+/** Empty clears the override; anything else has to look like an address. */
+function optionalAddress(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  return raw.trim() === '' ? '' : normalizeEmailAddress(raw)
+}
+
 function recipients(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw) || raw.length > MAX_NOTIFY_RECIPIENTS) return undefined
   const addresses: string[] = []
@@ -248,10 +262,13 @@ export function updateFunnel(
     if (fromName === undefined) return err('invalid_from_name')
     set.fromName = fromName
   }
+  if ('fromAddress' in patch) {
+    const fromAddress = optionalAddress(patch['fromAddress'])
+    if (fromAddress === undefined) return err('invalid_from_address')
+    set.fromAddress = fromAddress
+  }
   if ('replyTo' in patch) {
-    const raw = patch['replyTo']
-    if (typeof raw !== 'string') return err('invalid_reply_to')
-    const replyTo = raw.trim() === '' ? '' : normalizeEmailAddress(raw)
+    const replyTo = optionalAddress(patch['replyTo'])
     if (replyTo === undefined) return err('invalid_reply_to')
     set.replyTo = replyTo
   }

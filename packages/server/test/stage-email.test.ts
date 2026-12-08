@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asc, eq } from 'drizzle-orm'
-import { emailTemplates, leadEvents, leadMessages, leads, stageRules, stages } from '../src/db/schema.ts'
+import { emailTemplates, leadEvents, leadMessages, leads, pipelines, stageRules, stages } from '../src/db/schema.ts'
 import { sweepMessages } from '../src/messages/service.ts'
 import { createRule, sweepRules } from '../src/rules/service.ts'
 import {
@@ -213,6 +213,15 @@ describe('POST /api/v1/leads/:id/stage with sendEmail', () => {
     })
     const [row] = testApp.db.select({ lastContactAt: leads.lastContactAt }).from(leads).where(eq(leads.id, leadId)).all()
     expect(row?.lastContactAt).not.toBeNull()
+  })
+
+  it('records the funnel’s From address on a stage email', async () => {
+    const { testApp, user, stage, leadId } = await setup()
+    testApp.db.update(pipelines).set({ fromAddress: 'recruiting@example.test' }).run()
+    await testApp.app.request(`/api/v1/leads/${leadId}/stage`, request('POST', { stageId: stage, sendEmail: true }, user))
+    await settle()
+    const [message] = testApp.db.select().from(leadMessages).all()
+    expect(message).toMatchObject({ status: 'sent', fromAddr: 'recruiting@example.test' })
   })
 
   it('does not send when the lead was already in the stage', async () => {

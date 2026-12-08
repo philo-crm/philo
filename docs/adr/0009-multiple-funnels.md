@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-25
+- **Amended:** 2026-12-08 (#157): a funnel may override the From address too.
 
 ## Context
 
@@ -66,7 +67,8 @@ A funnel owns:
 
 Instance-wide, and staying in `settings`: the SMTP server and its credentials,
 the From **address** (a provider verifies the sending domain, so it is a fact
-about the mail server, not the flow), and the business name.
+about the mail server, not the flow), and the business name. Amended below:
+the From address became a funnel override too.
 
 A lead belongs to the funnel its current stage belongs to; there is no
 `leads.pipeline_id` to drift out of agreement with it. Moving a lead to a stage
@@ -95,9 +97,32 @@ Templates gain `{{funnel.name}}`.
   who can sign in — so an operator with one funnel never sees the difference.
 - The PWA carries a funnel selector on the board, the lead list and the
   template editor. A lead's own screen offers the stages of its own funnel.
-- Still no per-funnel SMTP server, From address or business name. If a
-  business ever needs a flow sent from a different domain, that is a new
-  decision, not an override added here.
+- Still no per-funnel SMTP server or business name. The From address became
+  an override in the amendment below.
 - Still no forms-management UI beyond what a funnel shows: each funnel lists
   its forms' intake URLs; rotating a key or editing allowed origins remains a
   later change.
+
+## Amendment 2026-12-08: a funnel's From address (#157)
+
+Operators running several funnels wanted each to send as its own mailbox
+(recruiting from one address, general inquiries from another). Setting only
+the From name and Reply-to produced `Recruiting <no-reply@…>`, which read as
+the funnel's address being ignored. ADR-0019 had already planned a funnel
+address for two-way email; this is that override, without the polling
+mailbox ADR-0020 replaced.
+
+- `pipelines.from_address`, empty by default, inherits `email.from_address`.
+  Validated like it (`invalid_from_address`); an empty value clears it.
+- It applies to everything the funnel sends, through the same merge as the
+  other overrides: arrival emails, stage emails, composed and approved
+  messages, template tests. A Message-ID takes the effective From's domain.
+- The instance From address stays required for email to count as configured.
+  A funnel override never stands in for a missing one.
+- The SMTP server stays instance-wide, so the provider must allow sending as
+  each funnel's address (a verified domain or an allowed send-as). Philo does
+  not check; the docs say so, and a template test sent for the funnel shows it.
+- Reply tokens and inbound matching are unchanged. A funnel's From address
+  joins the business's own addresses for staff-forward detection, as its
+  Reply-to already had.
+

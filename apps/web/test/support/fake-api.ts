@@ -237,6 +237,7 @@ export const TEST_FUNNELS: FunnelRecord[] = [
     name: 'Default',
     isDefault: true,
     fromName: '',
+    fromAddress: '',
     replyTo: '',
     notifyRecipients: [],
     approval: 'off',
@@ -847,6 +848,11 @@ function handleFunnels(api: FakeApi, method: string, path: string, body: unknown
       funnel.name = name
     }
     if (typeof payload['fromName'] === 'string') funnel.fromName = payload['fromName'].trim()
+    if (typeof payload['fromAddress'] === 'string') {
+      const fromAddress = payload['fromAddress'].trim().toLowerCase()
+      if (fromAddress !== '' && !ADDRESS.test(fromAddress)) return jsonResponse(400, { error: 'invalid_from_address' })
+      funnel.fromAddress = fromAddress
+    }
     if (typeof payload['replyTo'] === 'string') {
       const replyTo = payload['replyTo'].trim().toLowerCase()
       if (replyTo !== '' && !ADDRESS.test(replyTo)) return jsonResponse(400, { error: 'invalid_reply_to' })
