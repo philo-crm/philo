@@ -219,6 +219,46 @@ function parseDay(value: string, end: boolean): Date | undefined {
   return date.getFullYear() === year && date.getMonth() === month && date.getDate() === day ? date : undefined
 }
 
+/** What a field of each type takes, finishing a sentence that starts with its label. */
+const TYPE_NEEDS: Record<FieldDefinition['type'], string> = {
+  text: 'takes text.',
+  select: 'takes one of its choices.',
+  multi_select: 'takes one of its choices.',
+  number: 'is a number field, so it takes a number such as 3 or 2.5.',
+  date: 'is a date field, so it takes a date as YYYY-MM-DD.',
+  boolean: 'is a yes/no field, so it takes true or false.',
+}
+
+/**
+ * A field value as the server reads it for the field's type
+ * (packages/server/src/leads/routes.ts, fieldOperand); undefined when the
+ * server would refuse it. Checked here so the box names the mistake instead
+ * of the list showing a 400 — ADR-0022.
+ */
+function valueOfType(type: FieldDefinition['type'], value: string): string | undefined {
+  switch (type) {
+    case 'number':
+      return /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value) ? value : undefined
+    case 'boolean': {
+      const lower = value.toLowerCase()
+      return lower === 'true' || lower === 'false' ? lower : undefined
+    }
+    case 'date':
+      return parseDay(value, false) === undefined ? undefined : value
+    default:
+      return value
+  }
+}
+
+/** Why a `>=`/`<=` bound does not suit the field, or undefined when it does. */
+function boundMistake(definition: FieldDefinition | null, label: string, bound: string): string | undefined {
+  if (definition === null) return undefined
+  if (definition.type !== 'number' && definition.type !== 'date') {
+    return `${label} is not a number or date field, so it takes no >= or <=.`
+  }
+  return valueOfType(definition.type, bound) === undefined ? `${label} ${TYPE_NEEDS[definition.type]}` : undefined
+}
+
 function sameName(a: string, b: string): boolean {
   return a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0
 }
@@ -350,6 +390,11 @@ export function resolveSearch(text: string, context: SearchContext): ResolvedSea
           chip(token, display, `${display} needs a value.`)
           continue
         }
+        const wrong = boundMistake(definition, label, bound)
+        if (wrong !== undefined) {
+          chip(token, display, wrong)
+          continue
+        }
         filter = cmp === '>=' ? { key, gte: bound } : { key, lte: bound }
         slot = `${key}${cmp}`
         described = `${label} ${cmp === '>=' ? '≥' : '≤'} ${bound}`
@@ -358,10 +403,19 @@ export function resolveSearch(text: string, context: SearchContext): ResolvedSea
           .split(',')
           .map((option) => option.trim())
           .filter((option) => option !== '')
+        if (definition !== null && definition.type !== 'select' && definition.type !== 'multi_select') {
+          chip(token, display, `${label} takes one value. To match a comma, put the value in quotes.`)
+          continue
+        }
         filter = { key, in: options }
         described = `${label} is ${options.join(' or ')}`
       } else {
-        filter = { key, equals: value }
+        const typed = definition === null ? value : valueOfType(definition.type, value)
+        if (typed === undefined) {
+          chip(token, display, `${label} ${TYPE_NEEDS[definition!.type]}`)
+          continue
+        }
+        filter = { key, equals: typed }
         described = `${label}: ${value}`
       }
       if (fieldSlots.has(slot)) {

@@ -2,6 +2,7 @@ import { asc, eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { leadEvents, leads, stages } from '../src/db/schema.ts'
 import { HONEYPOT_FIELD } from '../src/intake/payload.ts'
+import { writeTimezone } from '../src/settings/zone.ts'
 import { MAX_NOTE_LENGTH, MAX_PAGE_SIZE, MAX_SEARCH_LENGTH, NOT_SPAM_NOTE } from '../src/leads/service.ts'
 import type { CreatedLead } from '../src/notify.ts'
 import {
@@ -164,6 +165,58 @@ describe('GET /api/v1/leads', () => {
     expect((await list(testApp, authorization, `?createdAfter=${old.toISOString()}&createdBefore=${recent.toISOString()}`)).total).toBe(2)
   })
 
+  it('reads a date-only bound as that whole day on the business clock', async () => {
+    const testApp = createTestApp()
+    const authorization = await setupAdmin(testApp)
+    const [stage] = stageIds(testApp)
+    const at = (name: string, iso: string) => ({
+      name,
+      email: `${name.toLowerCase()}@example.com`,
+      currentStageId: stage ?? 0,
+      createdAt: new Date(iso),
+    })
+    testApp.db
+      .insert(leads)
+      .values([
+        at('Before', '2026-11-30T23:59:59.000Z'),
+        at('Morning', '2026-12-01T00:00:00.000Z'),
+        at('Night', '2026-12-01T23:59:59.999Z'),
+        at('After', '2026-12-02T00:00:00.000Z'),
+      ])
+      .run()
+    const names = async (query: string) => (await list(testApp, authorization, query)).leads.map((l) => l.name).toSorted()
+
+    // UTC by default: Dec 1 to Dec 1 is all of Dec 1, not nothing.
+    expect(await names('?createdAfter=2026-12-01&createdBefore=2026-12-01')).toEqual(['Morning', 'Night'])
+    expect(await names('?createdBefore=2026-12-01')).toEqual(['Before', 'Morning', 'Night'])
+    expect(await names('?createdAfter=2026-12-02')).toEqual(['After'])
+    // A full timestamp is still the instant it names.
+    expect(await names('?createdBefore=2026-12-01T00:00:00.000Z')).toEqual(['Before', 'Morning'])
+
+    // In New York (UTC-5 in December) Dec 1 runs 05:00Z Dec 1 to 04:59:59.999Z Dec 2.
+    writeTimezone(testApp.db, 'America/New_York')
+    expect(await names('?createdAfter=2026-12-01&createdBefore=2026-12-01')).toEqual(['After', 'Night'])
+    expect(await names('?createdAfter=2026-11-30&createdBefore=2026-11-30')).toEqual(['Before', 'Morning'])
+  })
+
+  it('finds a whole local day across a daylight-saving change', async () => {
+    const testApp = createTestApp()
+    const authorization = await setupAdmin(testApp)
+    const [stage] = stageIds(testApp)
+    writeTimezone(testApp.db, 'America/New_York')
+    // 2026-03-08 is 23 hours long there: 05:00Z to 03:59:59.999Z next day.
+    testApp.db
+      .insert(leads)
+      .values([
+        { name: 'Early', email: 'early@example.com', currentStageId: stage ?? 0, createdAt: new Date('2026-03-08T05:00:00.000Z') },
+        { name: 'Late', email: 'late@example.com', currentStageId: stage ?? 0, createdAt: new Date('2026-03-09T03:59:59.000Z') },
+        { name: 'Next', email: 'next@example.com', currentStageId: stage ?? 0, createdAt: new Date('2026-03-09T04:00:00.000Z') },
+      ])
+      .run()
+    const page = await list(testApp, authorization, '?createdAfter=2026-03-08&createdBefore=2026-03-08')
+    expect(page.leads.map((l) => l.name).toSorted()).toEqual(['Early', 'Late'])
+  })
+
   it('paginates with a stable total', async () => {
     const testApp = createTestApp()
     const authorization = await setupAdmin(testApp)
@@ -184,6 +237,7 @@ describe('GET /api/v1/leads', () => {
     ['a non-numeric stage', '?stage=new'],
     ['a bad boolean', '?spam=maybe'],
     ['an unparseable date', '?createdAfter=yesterday'],
+    ['a date-only bound that is not a real day', '?createdBefore=2026-02-30'],
     ['a zero limit', '?limit=0'],
     ['a limit past the ceiling', `?limit=${MAX_PAGE_SIZE + 1}`],
     ['a negative offset', '?offset=-1'],

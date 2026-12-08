@@ -109,3 +109,46 @@ export function localClock(timezone: string, at: Date = new Date()): LocalClock 
   const hour = part('hour')
   return { today, now: `${today}T${hour}:${part('minute')}`, hour: Number(hour) }
 }
+
+/** How far `timezone`'s wall clock is ahead of UTC at `at`, in milliseconds. */
+function zoneOffset(timezone: string, at: number): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(at))
+  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value ?? 0)
+  const wall = Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'), part('second'))
+  return wall - Math.floor(at / 1000) * 1000
+}
+
+/** The instant the business's wall clock first reads `year-month-day 00:00`. */
+function localMidnight(timezone: string, year: number, month: number, day: number): number {
+  const wall = Date.UTC(year, month, day)
+  // Twice, so a midnight on the far side of a DST change lands on its own offset.
+  let at = wall - zoneOffset(timezone, wall)
+  at = wall - zoneOffset(timezone, at)
+  return at
+}
+
+/**
+ * A `YYYY-MM-DD` day on the business's clock as the instants it spans: its
+ * first millisecond and its last. A date-only bound means the whole day, there
+ * — the way the lead list's search box reads `after:` and `before:`. Undefined
+ * for text that is not a real calendar day.
+ */
+export function localDayBounds(day: string, timezone: string): { start: Date; end: Date } | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (match === null) return undefined
+  const [year, month, date] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])]
+  const check = new Date(Date.UTC(year, month, date))
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== date) return undefined
+  const start = localMidnight(timezone, year, month, date)
+  const next = localMidnight(timezone, year, month, date + 1)
+  return { start: new Date(start), end: new Date(next - 1) }
+}
