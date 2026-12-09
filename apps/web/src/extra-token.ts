@@ -268,7 +268,8 @@ let frameQueue: Promise<unknown> = Promise.resolve()
  */
 function queuedFrame(url: string, signal: AbortSignal): Promise<string | undefined> {
   const turn = frameQueue.then(() => (signal.aborted ? undefined : callbackInFrame(url, signal)))
-  frameQueue = turn
+  // A frame that threw must not stop the ones behind it.
+  frameQueue = turn.catch(() => undefined)
   return turn
 }
 
