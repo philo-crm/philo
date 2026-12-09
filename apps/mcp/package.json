@@ -18,12 +18,13 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.0.12",
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@philo/sdk": "*",
     "hono": "^4.13.23",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0",
     "@types/node": "^24.13.3",
     "jose": "^6.2.9",
     "typescript": "^7.0.2",

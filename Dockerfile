@@ -37,6 +37,8 @@ COPY --from=build /app/packages/server/dist ./packages/server/dist
 COPY --from=build /app/packages/server/drizzle ./packages/server/drizzle
 COPY --from=build /app/apps/mcp/package.json ./apps/mcp/package.json
 COPY --from=build /app/apps/mcp/dist ./apps/mcp/dist
+# The skills the MCP server serves are read from disk at startup (ADR-0025).
+COPY --from=build /app/apps/mcp/skills ./apps/mcp/skills
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 COPY --from=build /app/apps/standalone/package.json ./apps/standalone/package.json
 COPY --from=build /app/apps/standalone/dist ./apps/standalone/dist

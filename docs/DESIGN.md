@@ -34,7 +34,7 @@ Full rationale: [ADR-0001](adr/0001-typescript-node-over-rust.md),
 | SDK | `@philo/sdk`: typed API client plus OIDC/PKCE helpers, no runtime dependencies |
 | Email | Nodemailer over SMTP (provider-agnostic; Resend via SMTP in docs) |
 | Push | Web Push (VAPID) with Declarative Web Push payloads |
-| MCP | `@modelcontextprotocol/sdk`, streamable HTTP; a client of the API through `@philo/sdk` |
+| MCP | `@modelcontextprotocol/server` (SDK v2), streamable HTTP, revisions 2026-07-28 and 2025-11-25; a client of the API through `@philo/sdk` |
 | Identity | Built-in OIDC IdP (authorization code + PKCE), replaceable by an external OIDC provider |
 | Container | Single Docker image, `ghcr.io/philo-crm/philo` |
 
@@ -837,6 +837,13 @@ MVP tool set:
   sample or real lead) — so an agent can design the emails
 - Read-write from day one; a recruiting agent that can pre-screen and
   advance a lead is the point of the requirement.
+
+**Skills** ([ADR-0025](adr/0025-mcp-skills.md)): the server also serves the
+MCP Skills extension, `skill://philo/<name>/SKILL.md` from `apps/mcp/skills/`
+— `find-leads`, `follow-up`, `screen-lead`, `email-leads` and, for admins,
+`set-up-funnel`. Hand-written workflow guides that span tools; the same for
+every caller, and never where a rule is enforced. A change to a tool's
+behaviour updates the skills that use it in the same PR.
 
 Alongside MCP, the server serves a public, hand-written `GET /llms.txt` —
 an agent-oriented tour of every surface (a convention carried from Ollie).

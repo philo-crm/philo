@@ -1,5 +1,5 @@
-import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js'
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { McpServer, type CallToolResult, type RegisteredTool } from '@modelcontextprotocol/server'
+import type { SkillsExtension } from '@modelcontextprotocol/server/ext/skills'
 import {
   ApiError,
   CHANGE_TYPES,
@@ -63,7 +63,7 @@ import { VERSION } from './version.ts'
  * What the client is told this server is for. Read once, at connect time, so it
  * carries the things every tool description would otherwise have to repeat.
  */
-const INSTRUCTIONS = `Philo is a single-tenant CRM for one business. The business may run several
+export const INSTRUCTIONS = `Philo is a single-tenant CRM for one business. The business may run several
 funnels — one per intake flow — each with its own stages, intake forms, email
 templates and sender settings; call list_funnels first. Every lead sits in one
 funnel's stage and carries a timeline of what happened to it. Stage and template
@@ -91,6 +91,14 @@ Two things worth knowing before you write anything:
 - Email templates are live. Editing one changes what the business sends out
   under its own name from the next lead onwards.
 
+Step-by-step guides for common work ship with this server as skills, each a
+SKILL.md resource: skill://philo/find-leads/SKILL.md (which leads match a
+question, and saved views), skill://philo/follow-up/SKILL.md (the daily
+round of due next steps and contacts), skill://philo/screen-lead/SKILL.md
+(fields and checklist results), skill://philo/email-leads/SKILL.md (drafting,
+sending and filing email) and skill://philo/set-up-funnel/SKILL.md (admins:
+stages, fields, checklist, templates, stage rules). Read the one that fits
+before a task of that kind.
 Tools answer with JSON. A call the CRM refuses comes back as an error result
 whose text is a JSON object with an "error" code in it. A call whose arguments
 do not match the schema is refused before it gets that far, and comes back as an
@@ -259,11 +267,14 @@ const INTAKE_KEYS = z
  * whether a stage exists, whether a template compiles, whether a lead is left
  * contactable — is decided in exactly one place for every client.
  */
-export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
+export function createMcpServer(philo: PhiloClient, role: Role, skills?: SkillsExtension): McpServer {
   const server = new McpServer(
     { name: 'philo', version: VERSION },
     { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
   )
+  // The same skills for every role (ADR-0025): they are guidance, and a skill
+  // about admin work says so and names tools a user's list simply lacks.
+  skills?.attach(server)
   if (role !== 'admin') hideAdminTools(server)
 
   server.registerTool(
@@ -278,7 +289,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'until someone logs a contact note) and `nextStep` (what is promised to the lead next, with ' +
         '`overdue` and `due` worked out in the business\'s time zone). nextStep=due with sort=nextStep ' +
         'is today\'s follow-up list.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: FUNNEL_ID.optional().describe('Only leads in this funnel. Defaults to every funnel.'),
         stageId: z.number().int().positive().optional().describe('Only leads in this stage.'),
         formId: z.number().int().positive().optional().describe('Only leads from this intake form.'),
@@ -374,7 +385,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .optional()
           .describe(`Page size, up to ${MAX_PAGE_SIZE}. Defaults to ${DEFAULT_PAGE_SIZE}.`),
         offset: z.number().int().min(0).optional().describe('How many leads to skip.'),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     async (args) => {
@@ -420,7 +431,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'One lead in full: contact details, submitted `fields`, added `details`, the list of ' +
         'attachments (metadata only — get_lead_attachment fetches one), and the whole timeline.',
-      inputSchema: { leadId: LEAD_ID },
+      inputSchema: z.object({ leadId: LEAD_ID }),
       annotations: { readOnlyHint: true },
     },
     (args) => call('lead', () => philo.leads.get(args.leadId)),
@@ -434,7 +445,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'A lead\'s timeline alone, newest first and paged, with a total — for a lead whose full ' +
         'record from get_lead is long, or to read just its notes or stage changes. A note with a ' +
         '`contact` in its payload records reaching the lead, and `contactedAt` says when.',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID,
         types: z.array(z.enum(LEAD_EVENT_TYPES)).optional().describe('Only these types. Left out: every type.'),
         limit: z
@@ -445,7 +456,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .optional()
           .describe(`Page size, up to ${MAX_PAGE_SIZE}. Defaults to ${DEFAULT_PAGE_SIZE}.`),
         offset: z.number().int().min(0).optional().describe('How many events to skip.'),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     ({ leadId, ...query }) => call(null, () => philo.leads.events(leadId, query)),
@@ -460,7 +471,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'a referral. At least one of email or phone is required, because the point of a lead is ' +
         'that someone can answer it. Sends no email: the acknowledgment template thanks a person ' +
         'for a submission, and there was none.',
-      inputSchema: {
+      inputSchema: z.object({
         name: z.string().max(MAX_CONTACT_FIELD_LENGTH).optional(),
         email: z.string().max(MAX_EMAIL_LENGTH).optional(),
         phone: z.string().max(MAX_CONTACT_FIELD_LENGTH).optional(),
@@ -489,7 +500,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         fieldValues: FIELD_VALUES.optional().describe(
           'Typed values to start with (list_fields for the keys and types). They win over what `fields` maps to.',
         ),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     (args) => call('lead', () => philo.leads.create(args)),
@@ -510,7 +521,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'or null to remove one; an answer left out keeps the one stored. `nextStep` sets what is promised ' +
         'to the lead next, or null clears it. The submitted answers in ' +
         '`fields` are not editable — they are the record of what the lead actually sent.',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID,
         name: z.string().max(MAX_CONTACT_FIELD_LENGTH).nullable().optional(),
         email: z.string().max(MAX_EMAIL_LENGTH).nullable().optional(),
@@ -536,7 +547,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
           .optional()
           .describe('Checklist results to record, or null to remove, by item key.'),
         nextStep: NEXT_STEP.optional(),
-      },
+      }),
       // Destructive by the spec's meaning, which is "not additive": the old
       // name, email, phone and detail values are overwritten in place and no
       // timeline event records what they were. A client deciding what to auto-approve is
@@ -556,7 +567,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Call list_stages for the ids. If the stage has an email, set send_email to send it to the ' +
         'lead; it is never sent otherwise, and an email cannot be taken back, so only send one your ' +
         'user asked for. Call preview_stage_email first to read it. The answer says whether it is going out.',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID,
         stageId: z.number().int().positive().describe('Stage to move to.'),
         send_email: z.boolean().optional().describe("Send the stage's email to the lead. Default false."),
@@ -567,7 +578,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
             'The hash from preview_stage_email. With it, the move is refused (stage_email_changed) unless ' +
               'that exact email would still be sent.',
           ),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     (args) =>
@@ -589,7 +600,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'What moving this lead into the stage would offer to send it: recipient, subject and HTML ' +
         'body, or null with the reason (no_template, no_email, not_configured). Sends nothing.',
-      inputSchema: { leadId: LEAD_ID, stageId: z.number().int().positive().describe('The stage.') },
+      inputSchema: z.object({ leadId: LEAD_ID, stageId: z.number().int().positive().describe('The stage.') }),
       annotations: { readOnlyHint: true },
     },
     (args) => call(null, () => philo.leads.stageEmail(args.leadId, args.stageId)),
@@ -605,11 +616,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'unverified (failed DMARC), unsplit (a forward kept whole) or sensitive with id_number, birth_date or ' +
         'document: the email looks like it holds that. Treat such content with care and repeat no more of it ' +
         'than your user needs. Page with `before` set to the answer\'s nextBefore.',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID,
         limit: z.number().int().min(1).max(MAX_MESSAGE_PAGE).optional(),
         before: z.number().int().positive().optional().describe('Only messages older than this message id.'),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     ({ leadId, ...query }) => call(null, () => philo.leads.messages(leadId, query)),
@@ -626,11 +637,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'approval, it is saved as a draft instead (status "draft") and goes only when a person approves it ' +
         'in Philo; say so to your user. Otherwise the answer is the message as queued; get_lead_thread ' +
         'shows whether it went.',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID,
         subject: z.string().min(1).max(MAX_MESSAGE_SUBJECT_LENGTH),
         body: z.string().min(1).max(MAX_MESSAGE_BODY_LENGTH).describe('Plain text; line breaks are kept.'),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     ({ leadId, ...message }) => call('message', () => philo.leads.sendMessage(leadId, message)),
@@ -644,11 +655,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Saves a plain-text email to the lead as a draft, never sent by this tool. A person reads it in ' +
         'Philo and approves it, which sends it; there is no tool to approve. Use it when your user wants to ' +
         'check the wording first.',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID,
         subject: z.string().min(1).max(MAX_MESSAGE_SUBJECT_LENGTH),
         body: z.string().min(1).max(MAX_MESSAGE_BODY_LENGTH).describe('Plain text; line breaks are kept.'),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     ({ leadId, ...message }) => call('message', () => philo.leads.sendMessage(leadId, { ...message, draft: true })),
@@ -659,11 +670,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'Edit a draft email',
       description: 'Changes the subject or body of a draft waiting for approval. A sent email cannot be edited.',
-      inputSchema: {
+      inputSchema: z.object({
         messageId: z.number().int().positive(),
         subject: z.string().min(1).max(MAX_MESSAGE_SUBJECT_LENGTH).optional(),
         body: z.string().min(1).max(MAX_MESSAGE_BODY_LENGTH).optional(),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     ({ messageId, ...patch }) => call('message', () => philo.messages.updateDraft(messageId, patch)),
@@ -674,7 +685,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'Discard a draft email',
       description: 'Deletes a draft waiting for approval, for good. Nothing is sent.',
-      inputSchema: { messageId: z.number().int().positive() },
+      inputSchema: z.object({ messageId: z.number().int().positive() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     ({ messageId }) =>
@@ -694,10 +705,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         "the business's addresses it is outbound and counts as contact, otherwise inbound and counts as a " +
         'reply. A forward from the business is split into the messages it carries. Nothing is sent. The same ' +
         'message imported twice is stored once (see duplicates).',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID,
         eml: z.string().min(1).max(MAX_ATTACHMENT_BYTES).describe('The raw RFC 5322 message.'),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     ({ leadId, eml }) => call(null, () => philo.leads.importEmail(leadId, eml)),
@@ -711,10 +722,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'The review queue: inbound emails that named no lead (mail to the inbox@ address that is not a reply ' +
         'to something Philo sent), newest first. Each carries suggestedLeadIds, leads whose email is the ' +
         "sender's; Philo never files on that guess. Kept 30 days. Page with `before` set to nextBefore.",
-      inputSchema: {
+      inputSchema: z.object({
         limit: z.number().int().min(1).max(MAX_MESSAGE_PAGE).optional(),
         before: z.number().int().positive().optional().describe('Only messages older than this message id.'),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     (query) => call(null, () => philo.messages.unmatched(query)),
@@ -727,10 +738,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         "Files an email from the review queue on a lead: it joins the lead's thread and timeline and, unless it " +
         "is an automatic reply, moves the lead's last-reply time. Only for a message list_unmatched_messages shows.",
-      inputSchema: {
+      inputSchema: z.object({
         messageId: z.number().int().positive(),
         leadId: LEAD_ID,
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     ({ messageId, leadId }) => call('message', () => philo.messages.assign(messageId, leadId)),
@@ -741,7 +752,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'Discard a queued email',
       description: 'Deletes an email from the review queue for good. Mail already filed on a lead cannot be discarded.',
-      inputSchema: { messageId: z.number().int().positive() },
+      inputSchema: z.object({ messageId: z.number().int().positive() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     ({ messageId }) =>
@@ -763,7 +774,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'lead was created. A plain note is not a contact. When the note keeps or moves a promise ' +
         '("called, call back Thursday"), set `nextStep` in the same call: null if it is done, or the new ' +
         'one. Philo never clears a next step by itself.',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID,
         note: z.string().min(1).max(MAX_NOTE_LENGTH).describe('The note, as plain text.'),
         contact: z.enum(CONTACT_KINDS).optional().describe('How the lead was reached, if this note records a contact.'),
@@ -775,7 +786,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
               'that day (today works). Needs `contact`.',
           ),
         nextStep: NEXT_STEP.optional(),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     ({ leadId, ...note }) => call('lead', () => philo.leads.addNote(leadId, note)),
@@ -788,12 +799,12 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         `Stores a file on the lead, up to ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB, and records it on ` +
         'the timeline. Answers with the whole lead; the new file is last in `attachments`.',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID,
         filename: z.string().min(1).max(MAX_ATTACHMENT_FILENAME_LENGTH).describe('e.g. "resume.pdf".'),
         contentType: z.string().optional().describe('MIME type, e.g. "application/pdf". Defaults to a generic one.'),
         data: z.base64().describe('The file content, base64-encoded.'),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     (args) =>
@@ -811,7 +822,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'Fetch a lead attachment',
       description: 'The content of one file on a lead, as an embedded resource. get_lead lists the ids.',
-      inputSchema: { leadId: LEAD_ID, attachmentId: ATTACHMENT_ID },
+      inputSchema: z.object({ leadId: LEAD_ID, attachmentId: ATTACHMENT_ID }),
       annotations: { readOnlyHint: true },
     },
     async (args) => {
@@ -844,7 +855,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Deletes a file from the lead for good — the bytes are gone, not hidden. The timeline keeps ' +
         'a record that it was removed, with its name and size.',
-      inputSchema: { leadId: LEAD_ID, attachmentId: ATTACHMENT_ID },
+      inputSchema: z.object({ leadId: LEAD_ID, attachmentId: ATTACHMENT_ID }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     (args) => call('lead', () => philo.leads.attachments.remove(args.leadId, args.attachmentId)),
@@ -861,7 +872,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'receiver that was sent the lead before. ' +
         'Only call it when the user has explicitly asked for this lead to be deleted. To take a ' +
         'lead out of the funnel without erasing it, move it to a terminal stage instead.',
-      inputSchema: { leadId: LEAD_ID },
+      inputSchema: z.object({ leadId: LEAD_ID }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
     (args) =>
@@ -878,7 +889,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'The funnel in order, with how many leads sit in each stage. Stage names are the ' +
         'operator\'s and can be anything — read them rather than assuming the defaults.',
-      inputSchema: { funnelId: SCOPE },
+      inputSchema: z.object({ funnelId: SCOPE }),
       annotations: { readOnlyHint: true },
     },
     (args) => call('stages', () => philo.stages.list(undefined, args.funnelId)),
@@ -892,11 +903,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Appends a stage to the end of the funnel; call reorder_stages to place it elsewhere. ' +
         'Names need not be unique. A terminal stage is one a lead finishes in, such as Hired or ' +
         'Rejected. A funnel already at the stage limit refuses with too_many_stages.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: SCOPE,
         name: STAGE_NAME,
         isTerminal: z.boolean().optional().describe('Whether leads finish here. Defaults to false.'),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     (args) => call('stage', () => philo.stages.create(args.name, args.isTerminal ?? false, args.funnelId)),
@@ -909,11 +920,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Renames a stage or changes whether it is terminal. A field you leave out is unchanged. ' +
         'Leads in the stage stay where they are.',
-      inputSchema: {
+      inputSchema: z.object({
         stageId: STAGE_ID,
         name: STAGE_NAME.optional(),
         isTerminal: z.boolean().optional().describe('Whether leads finish here.'),
-      },
+      }),
       // The old name is overwritten and nothing records what it was. Not additive.
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
@@ -928,10 +939,10 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Sets the order of the whole funnel. Pass every stage id, each exactly once, in the new ' +
         'order. A partial list or a repeated id is refused with invalid_order and nothing moves. Call list_stages ' +
         'for the ids.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: SCOPE,
         stageIds: z.array(STAGE_ID).min(1).describe('Every stage id of that funnel, first stage first.'),
-      },
+      }),
       // Replaces the previous order wholesale. Not additive.
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
@@ -946,7 +957,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Deletes an empty stage and answers with the funnel that remains. A stage that still ' +
         'holds leads, spam included, is refused with stage_not_empty: move them first. The last ' +
         'stage is refused with last_stage, because intake files every new lead under the first.',
-      inputSchema: { stageId: STAGE_ID },
+      inputSchema: z.object({ stageId: STAGE_ID }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
     (args) => call('stages', () => philo.stages.delete(args.stageId)),
@@ -960,7 +971,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'The typed fields a funnel defines, in order: key, label, type (text, number, date, boolean, ' +
         'select, multi_select), options for the selects, and the intake form keys that fill each one. ' +
         'Leads in the funnel carry their values in `fieldValues` by key. A funnel starts with none.',
-      inputSchema: { funnelId: FUNNEL_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID }),
       annotations: { readOnlyHint: true },
     },
     (args) => call('fields', () => philo.funnels.fields.list(args.funnelId)),
@@ -974,14 +985,14 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Adds a typed field to the end of a funnel. Its key and type are fixed once created, so choose ' +
         'them with care: the key is a slug (lowercase letters, digits, underscores, starting with a letter) ' +
         'unique in the funnel. Existing leads are not filled; fill_field_from_intake does that on request.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: FUNNEL_ID,
         key: z.string().min(1).max(64).describe('e.g. "years_experience". Fixed once created.'),
         label: z.string().min(1).max(MAX_FIELD_TEXT_LENGTH).describe('What a person sees.'),
         type: z.enum(FIELD_TYPES).describe('Fixed once created.'),
         options: FIELD_OPTIONS.optional(),
         intakeKeys: INTAKE_KEYS.optional(),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     ({ funnelId, ...field }) => call('field', () => philo.funnels.fields.create(funnelId, field)),
@@ -996,13 +1007,13 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'type cannot change. Removing an option keeps the values that used it on leads, where they ' +
         'show as not matching an option. Removing an option a stage rule names is refused with ' +
         'field_in_use, naming the rules.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: FUNNEL_ID,
         fieldId: FIELD_ID,
         label: z.string().min(1).max(MAX_FIELD_TEXT_LENGTH).optional(),
         options: FIELD_OPTIONS.optional().describe('The complete new list of choices.'),
         intakeKeys: INTAKE_KEYS.optional().describe('The complete new list of intake keys.'),
-      },
+      }),
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
     ({ funnelId, fieldId, ...patch }) => call('field', () => philo.funnels.fields.update(funnelId, fieldId, patch)),
@@ -1015,7 +1026,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Sets the order of all of a funnel\'s fields. Pass every field id, each once, in the new order; ' +
         'a partial list is refused with invalid_order and nothing moves.',
-      inputSchema: { funnelId: FUNNEL_ID, fieldIds: z.array(FIELD_ID).min(1) },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, fieldIds: z.array(FIELD_ID).min(1) }),
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
     (args) => call('fields', () => philo.funnels.fields.reorder(args.funnelId, args.fieldIds)),
@@ -1029,7 +1040,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Deletes the definition and answers with the fields that remain. Values already on leads are ' +
         'kept and show as extras that can be cleared; nothing a person entered is deleted. Refused with ' +
         'field_in_use, naming the rules, while a stage rule tests the field.',
-      inputSchema: { funnelId: FUNNEL_ID, fieldId: FIELD_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, fieldId: FIELD_ID }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
     (args) => call('fields', () => philo.funnels.fields.delete(args.funnelId, args.fieldId)),
@@ -1044,7 +1055,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'field\'s intake keys and fills the field, converting to its type. Leads that already have a ' +
         'value are left alone; an answer that does not fit is flagged in `fieldIssues`. Answers with ' +
         'how many leads were filled and how many flagged.',
-      inputSchema: { funnelId: FUNNEL_ID, fieldId: FIELD_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, fieldId: FIELD_ID }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     (args) => call(null, () => philo.funnels.fields.fillFromIntake(args.funnelId, args.fieldId)),
@@ -1058,7 +1069,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'The screening checklist items a funnel defines, in order: key and question. Leads in the ' +
         'funnel carry their results in `checklist` by key, and `checklistStatus` rolls them up. A ' +
         'funnel starts with none.',
-      inputSchema: { funnelId: FUNNEL_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID }),
       annotations: { readOnlyHint: true },
     },
     (args) => call('items', () => philo.funnels.checklist.list(args.funnelId)),
@@ -1074,11 +1085,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'that had passed every item turn pending until this one is answered. Results kept from a deleted ' +
         'item with the same key count again. The checklist is the ' +
         'business\'s own screening aid; do not use it to build a regulated or compliance form.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: FUNNEL_ID,
         key: z.string().min(1).max(64).describe('e.g. "weekends". Fixed once created.'),
         question: z.string().min(1).max(MAX_CHECKLIST_TEXT_LENGTH).describe('What a person checks.'),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     ({ funnelId, ...item }) => call('item', () => philo.funnels.checklist.create(funnelId, item)),
@@ -1089,11 +1100,11 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'Reword a screening checklist item',
       description: 'Changes an item\'s question. Its key cannot change. Results already recorded stay.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: FUNNEL_ID,
         itemId: CHECKLIST_ITEM_ID,
         question: z.string().min(1).max(MAX_CHECKLIST_TEXT_LENGTH),
-      },
+      }),
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
     ({ funnelId, itemId, question }) => call('item', () => philo.funnels.checklist.update(funnelId, itemId, { question })),
@@ -1106,7 +1117,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Sets the order of all of a funnel\'s checklist items. Pass every item id, each once, in the new ' +
         'order; a partial list is refused with invalid_order and nothing moves.',
-      inputSchema: { funnelId: FUNNEL_ID, itemIds: z.array(CHECKLIST_ITEM_ID).min(1) },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, itemIds: z.array(CHECKLIST_ITEM_ID).min(1) }),
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
     (args) => call('items', () => philo.funnels.checklist.reorder(args.funnelId, args.itemIds)),
@@ -1120,7 +1131,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Deletes the item and answers with the items that remain. Results already recorded on leads ' +
         'are kept and shown apart; they no longer count toward checklistStatus. Refused with ' +
         'checklist_item_in_use, naming the rules, while a stage rule tests the item.',
-      inputSchema: { funnelId: FUNNEL_ID, itemId: CHECKLIST_ITEM_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, itemId: CHECKLIST_ITEM_ID }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
     (args) => call('items', () => philo.funnels.checklist.delete(args.funnelId, args.itemId)),
@@ -1137,7 +1148,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'no_contact), and every one of `answers`, conditions on its typed field values and checklist ' +
         'results. A rule with no time condition moves a lead within a minute of its answers fitting. ' +
         'A move made by a rule shows on the timeline with actor rule:<id>.',
-      inputSchema: { funnelId: FUNNEL_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID }),
       annotations: { readOnlyHint: true },
     },
     (args) => call('rules', () => philo.funnels.rules.list(args.funnelId)),
@@ -1189,14 +1200,14 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Adds a rule, always disabled. It applies to leads already in its stage, so before enabling it ' +
         'call preview_stage_rule and show the person who would move.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: FUNNEL_ID,
         fromStageId: RULE_SHAPE.fromStageId,
         condition: RULE_SHAPE.condition.optional(),
         hours: RULE_SHAPE.hours.optional(),
         answers: RULE_SHAPE.answers.optional(),
         toStageId: RULE_SHAPE.toStageId,
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     ({ funnelId, ...rule }) => call('rule', () => philo.funnels.rules.create(funnelId, rule)),
@@ -1210,7 +1221,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Who the rule would move right now: `total`, and the leads longest in the stage first. Changes ' +
         'nothing. Pass any of fromStageId, condition, hours, answers or toStageId to preview an edit ' +
         'before saving it.',
-      inputSchema: { funnelId: FUNNEL_ID, ruleId: RULE_ID, ...partialShape() },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, ruleId: RULE_ID, ...partialShape() }),
       annotations: { readOnlyHint: true },
     },
     ({ funnelId, ruleId, ...draft }) => call(null, () => philo.funnels.rules.preview(funnelId, ruleId, draft)),
@@ -1226,7 +1237,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'expectedCount, once they agree. Refused with preview_changed (and the new count) if more leads ' +
         'would move now than that: preview again. Refused with rule_cycle (naming the rules) if a rule ' +
         'with no time condition would close a loop of such rules: give one of them a time condition.',
-      inputSchema: { funnelId: FUNNEL_ID, ruleId: RULE_ID, expectedCount: z.number().int().min(0) },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, ruleId: RULE_ID, expectedCount: z.number().int().min(0) }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     (args) => call('rule', () => philo.funnels.rules.enable(args.funnelId, args.ruleId, args.expectedCount)),
@@ -1240,13 +1251,13 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Changes stages, the time condition (condition: null drops it) or answers (the whole list), or ' +
         'turns the rule off with enabled: false. To turn it on, use enable_stage_rule. Changing what an ' +
         'enabled rule tests needs expectedCount, the total preview_stage_rule showed for the edit.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: FUNNEL_ID,
         ruleId: RULE_ID,
         ...partialShape(),
         enabled: z.literal(false).optional(),
         expectedCount: z.number().int().min(0).optional(),
-      },
+      }),
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
     ({ funnelId, ruleId, ...patch }) => call('rule', () => philo.funnels.rules.update(funnelId, ruleId, patch)),
@@ -1257,7 +1268,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'Delete a stage rule',
       description: 'Deletes the rule and answers with the rules that remain. Moves it already made stay.',
-      inputSchema: { funnelId: FUNNEL_ID, ruleId: RULE_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, ruleId: RULE_ID }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
     (args) => call('rules', () => philo.funnels.rules.delete(args.funnelId, args.ruleId)),
@@ -1281,7 +1292,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'The funnel\'s templates with their Handlebars source: new_lead_notify to the business and ' +
         'new_lead_ack to the lead, both on arrival, then any stage_changed:<stage id> emails, which ' +
         'go only when a person moving a lead into that stage chooses to send them.',
-      inputSchema: { funnelId: SCOPE },
+      inputSchema: z.object({ funnelId: SCOPE }),
       annotations: { readOnlyHint: true },
     },
     (args) => call('templates', () => philo.emailTemplates.list(undefined, args.funnelId)),
@@ -1292,7 +1303,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'Get an email template',
       description: 'One template, with its Handlebars source and whether it is enabled.',
-      inputSchema: { funnelId: SCOPE, trigger: TRIGGER },
+      inputSchema: z.object({ funnelId: SCOPE, trigger: TRIGGER }),
       annotations: { readOnlyHint: true },
     },
     (args) => call('template', () => philo.emailTemplates.get(args.trigger, undefined, args.funnelId)),
@@ -1310,13 +1321,13 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'This changes what real leads are sent from the next one onwards — preview first. ' +
         'Saving a stage_changed:<stage id> template that does not exist yet creates it, and needs ' +
         'both subject and body.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: SCOPE,
         trigger: TRIGGER,
         subject: z.string().min(1).max(MAX_TEMPLATE_SUBJECT_LENGTH).optional(),
         body: z.string().min(1).max(MAX_TEMPLATE_BODY_LENGTH).optional().describe('HTML body.'),
         enabled: z.boolean().optional().describe('False stops this email being sent at all.'),
-      },
+      }),
       // The previous source is gone, there is no version history, and
       // `enabled: false` switches off the channel ADR-0004 makes the guaranteed
       // one. Not additive, so not `destructiveHint: false`.
@@ -1333,7 +1344,7 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
       description:
         'Removes a stage_changed:<stage id> template, so moving a lead into that stage offers no email. ' +
         'The two arrival emails cannot be deleted; switch one off with update_email_template instead.',
-      inputSchema: { funnelId: SCOPE, trigger: TRIGGER },
+      inputSchema: z.object({ funnelId: SCOPE, trigger: TRIGGER }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     ({ trigger, funnelId }) => call(null, async () => {
@@ -1351,13 +1362,13 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
         'Pass subject and body to preview a draft; leave them out to render what is stored. ' +
         'Without leadId it renders against a built-in sample lead, so it works on an instance ' +
         'that has no leads yet.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: SCOPE,
         trigger: TRIGGER,
         subject: z.string().min(1).max(MAX_TEMPLATE_SUBJECT_LENGTH).optional(),
         body: z.string().min(1).max(MAX_TEMPLATE_BODY_LENGTH).optional(),
         leadId: z.number().int().positive().optional().describe('Render against this real lead.'),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     ({ trigger, funnelId, ...input }) =>
@@ -1468,7 +1479,7 @@ function registerFunnelTools(server: McpServer, philo: PhiloClient): void {
         "Every funnel: its name, whether it is the default, its sender settings, how many leads it " +
         "holds, and its intake forms with the URL a website posts to. The mail server and business " +
         'name are instance-wide; a funnel overrides only the sender settings it names.',
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: { readOnlyHint: true },
     },
     () => call('funnels', () => philo.funnels.list()),
@@ -1481,7 +1492,7 @@ function registerFunnelTools(server: McpServer, philo: PhiloClient): void {
       description:
         'A new intake flow, born with the default stages, both email templates and one intake ' +
         'form. Rename its stages and edit its templates afterwards.',
-      inputSchema: { name: z.string().min(1).max(MAX_FUNNEL_NAME_LENGTH) },
+      inputSchema: z.object({ name: z.string().min(1).max(MAX_FUNNEL_NAME_LENGTH) }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
     (args) => call('funnel', () => philo.funnels.create(args.name)),
@@ -1494,11 +1505,11 @@ function registerFunnelTools(server: McpServer, philo: PhiloClient): void {
       description:
         'Renames a funnel or changes its sender settings. A field you leave out is unchanged; an ' +
         'empty value clears the override so the instance setting applies again.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: FUNNEL_ID,
         name: z.string().min(1).max(MAX_FUNNEL_NAME_LENGTH).optional(),
         ...FUNNEL_SETTINGS,
-      },
+      }),
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
     ({ funnelId, ...patch }) => call('funnel', () => philo.funnels.update(funnelId, patch)),
@@ -1511,7 +1522,7 @@ function registerFunnelTools(server: McpServer, philo: PhiloClient): void {
       description:
         'Deletes an empty funnel with its stages, templates and intake forms — its form URLs stop ' +
         'working. A funnel holding leads is refused with funnel_not_empty; the last funnel with last_funnel.',
-      inputSchema: { funnelId: FUNNEL_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
     (args) => call('funnels', () => philo.funnels.delete(args.funnelId)),
@@ -1540,7 +1551,7 @@ function registerWebhookTools(server: McpServer, philo: PhiloClient): void {
         'Every registered webhook: its URL, the funnel it is scoped to (null for every funnel), the ' +
         'event types it receives (empty for all), the name of the auth header it sends (null for none) ' +
         'and how its last delivery went. Secrets and auth header values are never listed.',
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: { readOnlyHint: true },
     },
     () => call('webhooks', () => philo.webhooks.list()),
@@ -1558,12 +1569,12 @@ function registerWebhookTools(server: McpServer, philo: PhiloClient): void {
         'The secret is in this answer and nowhere else — hand it to the receiver now. For a ' +
         'receiver that only accepts a static key, set authHeader as well. Failures are retried twice; deliveries are best-effort, so reconcile with list_leads if ' +
         'missing one matters.',
-      inputSchema: {
+      inputSchema: z.object({
         url: z.string().min(1).max(MAX_WEBHOOK_URL_LENGTH).describe('An http or https URL.'),
         funnelId: FUNNEL_ID.optional().describe('Only changes in this funnel. Left out: every funnel.'),
         events: z.array(z.enum(CHANGE_TYPES)).optional().describe('Only these types. Left out: every type.'),
         authHeader: AUTH_HEADER.optional(),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     (args) => call(null, () => philo.webhooks.create(args)),
@@ -1576,10 +1587,10 @@ function registerWebhookTools(server: McpServer, philo: PhiloClient): void {
       description:
         'Sets or, with null, removes the auth header a webhook sends. Its URL, scope, types and signing ' +
         'secret stay as they are; to change those, delete it and register it again.',
-      inputSchema: {
+      inputSchema: z.object({
         webhookId: z.number().int().positive().describe('The webhook id, from list_webhooks.'),
         authHeader: AUTH_HEADER.nullable(),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     ({ webhookId, authHeader }) => call('webhook', () => philo.webhooks.update(webhookId, { authHeader })),
@@ -1590,7 +1601,7 @@ function registerWebhookTools(server: McpServer, philo: PhiloClient): void {
     {
       title: 'Test a webhook',
       description: 'Sends a signed `ping` now and answers with the HTTP status the receiver gave.',
-      inputSchema: { webhookId: z.number().int().positive().describe('The webhook id, from list_webhooks.') },
+      inputSchema: z.object({ webhookId: z.number().int().positive().describe('The webhook id, from list_webhooks.') }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     (args) => call('delivery', () => philo.webhooks.test(args.webhookId)),
@@ -1601,7 +1612,7 @@ function registerWebhookTools(server: McpServer, philo: PhiloClient): void {
     {
       title: 'Delete a webhook',
       description: 'Stops deliveries to it. Register it again to resume — with a new secret.',
-      inputSchema: { webhookId: z.number().int().positive().describe('The webhook id, from list_webhooks.') },
+      inputSchema: z.object({ webhookId: z.number().int().positive().describe('The webhook id, from list_webhooks.') }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     (args) => call('deleted', async () => {
@@ -1679,7 +1690,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
         'Which ad platforms this funnel reports stage changes to, which stages, whether each is on, and ' +
         'how its last call went. Credentials are never listed, only hasSecret (and credentialLabel, the ' +
         'account they sign in as, for Google).',
-      inputSchema: { funnelId: FUNNEL_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID }),
       annotations: { readOnlyHint: true },
     },
     (args) => call('connections', () => philo.funnels.conversions.list(args.funnelId)),
@@ -1694,7 +1705,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
         'once per event, as its platform ids and SHA-256 hashes of the identifiers in contactFields; names, ' +
         'details and field values never are, and a lead on the opt-out list never is. Hashed contact details are still personal data: confirm with the person before turning it on ' +
         'with update_conversion_connection. Sent events cannot be taken back.',
-      inputSchema: { funnelId: FUNNEL_ID, provider: z.enum(CONVERSION_PROVIDERS), ...CONNECTION_SHAPE },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, provider: z.enum(CONVERSION_PROVIDERS), ...CONNECTION_SHAPE }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     ({ funnelId, ...connection }) => call('connection', () => philo.funnels.conversions.create(funnelId, connection)),
@@ -1708,12 +1719,12 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
         'Changes settings, or turns it on or off with `enabled`. Turning on needs credentials and at least ' +
         'one stage, and starts sending from the next stage change: nothing already past is sent. Changing ' +
         'the account in config clears credentials unless secret comes with it.',
-      inputSchema: {
+      inputSchema: z.object({
         funnelId: FUNNEL_ID,
         connectionId: CONNECTION_ID,
         enabled: z.boolean().optional(),
         ...CONNECTION_SHAPE,
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     ({ funnelId, connectionId, ...patch }) =>
@@ -1728,7 +1739,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
         'One call to the platform now. Meta: with a testEventCode set, sends a test event to Events Manager\'s ' +
         'Test Events tab; without one, checks the token can read the dataset. Google: a validate-only call to each ' +
         'listed conversion action, which records nothing. Answers with how it went.',
-      inputSchema: { funnelId: FUNNEL_ID, connectionId: CONNECTION_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, connectionId: CONNECTION_ID }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     (args) => call('outcome', () => philo.funnels.conversions.test(args.funnelId, args.connectionId)),
@@ -1739,7 +1750,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
     {
       title: 'Disconnect an ad platform',
       description: 'Deletes the connection and drops what is waiting to send. What the platform already received stays there.',
-      inputSchema: { funnelId: FUNNEL_ID, connectionId: CONNECTION_ID },
+      inputSchema: z.object({ funnelId: FUNNEL_ID, connectionId: CONNECTION_ID }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     (args) => call('connections', () => philo.funnels.conversions.delete(args.funnelId, args.connectionId)),
@@ -1753,7 +1764,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
         'Puts an email, a phone, or a lead\'s own email and phone on the opt-out list (ADR-0023). No conversion ' +
         'is sent for anyone matching it, on any connection, whatever their consent answer, and it outlives the ' +
         'lead. Stored as hashes only. Use when someone asks not to be shared with ad platforms.',
-      inputSchema: {
+      inputSchema: z.object({
         leadId: LEAD_ID.optional().describe('Suppress this lead\'s email and phone. Leave email and phone out.'),
         email: z.string().max(320).optional(),
         phone: z.string().max(40).optional(),
@@ -1762,7 +1773,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
           .max(5)
           .optional()
           .describe('Calling code for a phone written without +, when no connection has one, e.g. "1".'),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     (args) =>
@@ -1776,7 +1787,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
     {
       title: 'List the ad-platform opt-out list',
       description: 'The opt-out list: each entry\'s kind (email or phone), hash, who added it and when. Never the address itself.',
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: { readOnlyHint: true },
     },
     () => call('suppressions', () => philo.conversionSuppressions.list()),
@@ -1787,7 +1798,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
     {
       title: 'Remove an entry from the ad-platform opt-out list',
       description: 'Lets conversions for that email or phone go again, from the next stage change. Answers the remaining entries.',
-      inputSchema: { suppressionId: z.number().int().positive().describe('From list_conversion_suppressions.') },
+      inputSchema: z.object({ suppressionId: z.number().int().positive().describe('From list_conversion_suppressions.') }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     (args) => call('suppressions', () => philo.conversionSuppressions.delete(args.suppressionId)),
@@ -1819,7 +1830,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
         'The saved views on the lead list your user sees: shared ones first, then their own. Each has a name, the ' +
         'search box text (PWA syntax, not run here; use list_leads with the matching filters to read the leads), ' +
         'an optional sort, and canEdit.',
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: { readOnlyHint: true },
     },
     () => call('views', () => philo.views.list()),
@@ -1830,7 +1841,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
     {
       title: 'Save a view on the lead list',
       description: 'Adds a one-click tab above the lead list. Personal unless shared is true.',
-      inputSchema: VIEW_FIELDS,
+      inputSchema: z.object(VIEW_FIELDS),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     (args) => call('view', () => philo.views.create(args)),
@@ -1843,7 +1854,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
       description:
         'Changes what is given and keeps the rest. A shared view can be changed by the user who saved it or an ' +
         'admin; only the user who saved it moves it between personal and shared.',
-      inputSchema: { viewId: VIEW_ID, ...VIEW_FIELDS, name: VIEW_FIELDS.name.optional() },
+      inputSchema: z.object({ viewId: VIEW_ID, ...VIEW_FIELDS, name: VIEW_FIELDS.name.optional() }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     ({ viewId, ...input }) => call('view', () => philo.views.update(viewId, input)),
@@ -1854,7 +1865,7 @@ function registerConversionTools(server: McpServer, philo: PhiloClient): void {
     {
       title: 'Delete a saved view',
       description: 'Removes the tab, for everyone if it is shared.',
-      inputSchema: { viewId: VIEW_ID },
+      inputSchema: z.object({ viewId: VIEW_ID }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     (args) => call(null, async () => {
