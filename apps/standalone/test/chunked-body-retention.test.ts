@@ -1,5 +1,5 @@
 import { serve, type ServerType } from '@hono/node-server'
-import { createMcpApp } from '@philo/mcp'
+import { createMcpApp, shippedSkills } from '@philo/mcp'
 import { count } from 'drizzle-orm'
 import { once } from 'node:events'
 import { connect, type Socket } from 'node:net'
@@ -164,6 +164,8 @@ async function listeningApp(): Promise<{ server: TestApp; userAuth: string; fetc
     fetch: (input, init) => server.app.request(input, init),
   })
   const app = createStandaloneApp({ server: server.app, mcp })
+  // Read once per process at startup; not what a request leaves behind.
+  await shippedSkills()
   return { server, userAuth, fetch: (request) => app.fetch(request) }
 }
 

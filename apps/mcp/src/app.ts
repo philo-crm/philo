@@ -1,4 +1,10 @@
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
+import {
+  createMcpHandler,
+  isLegacyRequest,
+  WebStandardStreamableHTTPServerTransport,
+  type AuthInfo,
+} from '@modelcontextprotocol/server'
+import type { SkillsExtension } from '@modelcontextprotocol/server/ext/skills'
 import {
   ApiError,
   createPhiloClient,
@@ -10,7 +16,10 @@ import {
 } from '@philo/sdk'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { cors } from 'hono/cors'
+import { shippedSkills, skillsFailed } from './skills.ts'
 import { createMcpServer } from './tools.ts'
+
+export { shippedSkills } from './skills.ts'
 
 /**
  * Ceiling on a request body: one attachment at the API's own limit, base64'd
@@ -58,6 +67,11 @@ export interface McpAppOptions {
    * through exactly the HTTP handling a remote one would.
    */
   fetch?: FetchLike | undefined
+  /**
+   * The skills to serve (ADR-0025). Unset means the ones in `skills/`,
+   * read once; null serves none.
+   */
+  skills?: SkillsExtension | Promise<SkillsExtension> | null | undefined
 }
 
 function bearerToken(header: string | undefined): string | undefined {
@@ -163,10 +177,11 @@ function tooLarge(c: Context) {
  * request's bearer token is forwarded to the API through the SDK, so the API
  * decides what the caller may do and records the caller on the timeline.
  *
- * Stateless: a server and a transport are built per request and closed with
- * it, which is what the MCP SDK requires of a transport with no session id.
- * JSON responses rather than SSE, and `GET` refused, because nothing here
- * streams.
+ * Stateless: a server is built per request and closed with it. Both protocol
+ * revisions are served — 2026-07-28 through the SDK's handler, 2025-11-25
+ * through a transport with no session id — from the one factory, so the two
+ * cannot drift apart. JSON responses rather than SSE, and `GET` refused,
+ * because nothing here streams.
  */
 export function createMcpApp(options: McpAppOptions): Hono<McpEnv> {
   const app = new Hono<McpEnv>()
@@ -245,6 +260,40 @@ export function createMcpApp(options: McpAppOptions): Hono<McpEnv> {
     return next()
   }
 
+  const skills: Promise<SkillsExtension | undefined> =
+    options.skills === undefined ? shippedSkills() : Promise.resolve(options.skills ?? undefined).catch(skillsFailed)
+
+  /** One server per request, bound to the caller's token and the role the API reported for it. */
+  const serverFor = async (auth: AuthInfo | undefined) => {
+    const role = auth?.extra?.['role'] as Role | undefined
+    if (auth === undefined || role === undefined) throw new Error('an MCP server needs an authenticated caller')
+    return createMcpServer(client(auth.token), role, await skills)
+  }
+
+  // 2026-07-28 traffic. Nothing here streams, so every answer is one JSON body.
+  // Its own body limit is ours: the body has been read and bounded by then.
+  const modern = createMcpHandler(({ authInfo }) => serverFor(authInfo), {
+    legacy: 'reject',
+    responseMode: 'json',
+    maxRequestBodySize: MAX_MCP_BODY_BYTES,
+  })
+
+  /**
+   * 2025-era traffic, served as before the SDK knew the later revision: a
+   * server and a transport per request, closed with it. No
+   * `sessionIdGenerator`, which is what puts the transport in stateless mode.
+   */
+  const legacy = async (request: Request, auth: AuthInfo, parsedBody: unknown) => {
+    const server = await serverFor(auth)
+    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
+    await server.connect(transport)
+    try {
+      return await transport.handleRequest(request, parsedBody === undefined ? {} : { parsedBody })
+    } finally {
+      await server.close()
+    }
+  }
+
   app.post(MCP_PATH, authenticate, async (c) => {
     const declared = declaredLength(c)
     if (declared !== undefined && declared > MAX_MCP_BODY_BYTES) return tooLarge(c)
@@ -259,17 +308,27 @@ export function createMcpApp(options: McpAppOptions): Hono<McpEnv> {
       if (body === 'too_large') return c.json({ error: 'payload_too_large' }, 413)
       if (body === 'busy') return c.json({ error: 'attachment_upload_busy' }, 429)
       const request = new Request(c.req.raw, { body, duplex: 'half' } as RequestInit)
-      const philo = client(bearerToken(c.req.header('authorization')))
-      // The role the API reported for this token: what tools/list shows.
-      const server = createMcpServer(philo, c.get('role'))
-      // No `sessionIdGenerator`, which is what puts the transport in stateless mode.
-      const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
-      await server.connect(transport)
-      try {
-        return await transport.handleRequest(request)
-      } finally {
-        await server.close()
+      // Checked by `authenticate`; the role is what the API reported for the
+      // token, and what tools/list shows.
+      const auth: AuthInfo = {
+        token: bearerToken(c.req.header('authorization')) ?? '',
+        clientId: '',
+        scopes: [],
+        extra: { role: c.get('role') },
       }
+      // Parsed once here for both the routing and the leg that answers. A body
+      // that is not JSON is 2025-era by the SDK's own routing, and that leg
+      // answers it with the parse error.
+      let parsedBody: unknown
+      try {
+        parsedBody = JSON.parse(new TextDecoder().decode(body))
+      } catch {
+        return await legacy(request, auth, undefined)
+      }
+      if (await isLegacyRequest(request, parsedBody, { maxRequestBodySize: MAX_MCP_BODY_BYTES })) {
+        return await legacy(request, auth, parsedBody)
+      }
+      return await modern.fetch(request, { authInfo: auth, parsedBody })
     } finally {
       if (holding) bodySlots.release()
     }

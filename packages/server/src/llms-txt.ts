@@ -112,6 +112,10 @@ unattended client cannot complete the flow.
 
 ## What you can do over MCP
 
+Workflow guides that span these tools ship as MCP skills (\`skills/list\`,
+or read \`skill://philo/<name>/SKILL.md\`): find-leads, follow-up, screen-lead,
+email-leads and set-up-funnel. The server instructions name each one.
+
 Call \`tools/list\` for the schemas. In outline (the funnel and stage changes,
 email and webhook tools are for admins):
 
