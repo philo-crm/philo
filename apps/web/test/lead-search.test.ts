@@ -147,10 +147,13 @@ describe('the lead search box — ADR-0022', () => {
     ])
   })
 
-  it('reads dates as whole local days, and spans back from now', () => {
+  it('sends dates as days for the server to read on the business clock, and spans back from now', () => {
+    // The day itself, never an instant in the reader's zone: the server reads a
+    // bare day as that whole day in the business's time zone, so a shared view
+    // lists the same leads for everyone, as the API does for an agent.
     const { query } = resolveSearch('after:2026-11-01 before:2026-11-30', one)
-    expect(query.createdAfter).toBe(new Date(2026, 10, 1).toISOString())
-    expect(query.createdBefore).toBe(new Date(2026, 10, 30, 23, 59, 59, 999).toISOString())
+    expect(query.createdAfter).toBe('2026-11-01')
+    expect(query.createdBefore).toBe('2026-11-30')
     expect(resolveSearch('newer:7d', one).query.createdAfter).toBe('2026-11-30T12:00:00.000Z')
     expect(resolveSearch('older:2w', one).query.createdBefore).toBe('2026-11-23T12:00:00.000Z')
   })

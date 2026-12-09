@@ -210,13 +210,19 @@ function spanWords(value: string): string {
   return `${count} ${unit}${count === 1 ? '' : 's'}`
 }
 
-/** A `YYYY-MM-DD` as the start or end of that day where the reader is. */
-function parseDay(value: string, end: boolean): Date | undefined {
+/**
+ * Whether `value` is a real `YYYY-MM-DD` calendar day. `after:` and `before:`
+ * send the day itself, and the server reads it as that whole day on the
+ * business's clock (ADR-0017's time zone), as REST and MCP callers get: the
+ * reader's own zone would make one shared view list different leads for
+ * different people.
+ */
+function isCalendarDay(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (match === null) return undefined
+  if (match === null) return false
   const [year, month, day] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])]
-  const date = end ? new Date(year, month, day, 23, 59, 59, 999) : new Date(year, month, day)
-  return date.getFullYear() === year && date.getMonth() === month && date.getDate() === day ? date : undefined
+  const date = new Date(Date.UTC(year, month, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day
 }
 
 /** What a field of each type takes, finishing a sentence that starts with its label. */
@@ -244,7 +250,7 @@ function valueOfType(type: FieldDefinition['type'], value: string): string | und
       return lower === 'true' || lower === 'false' ? lower : undefined
     }
     case 'date':
-      return parseDay(value, false) === undefined ? undefined : value
+      return isCalendarDay(value) ? value : undefined
     default:
       return value
   }
@@ -514,13 +520,12 @@ export function resolveSearch(text: string, context: SearchContext): ResolvedSea
       }
       case 'after':
       case 'before': {
-        const date = parseDay(value, kind === 'before')
-        if (date === undefined) {
+        if (!isCalendarDay(value)) {
           chip(token, display, `${op}: takes a date as YYYY-MM-DD.`)
           break
         }
-        if (kind === 'after') query.createdAfter = date.toISOString()
-        else query.createdBefore = date.toISOString()
+        if (kind === 'after') query.createdAfter = value
+        else query.createdBefore = value
         chip(token, `Received on or ${kind} ${value}`)
         break
       }
