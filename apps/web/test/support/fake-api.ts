@@ -62,7 +62,7 @@ export interface FakeApi {
   /** Which funnel a stage is in is held beside it; the API's StageRecord does not carry it. */
   stages: FakeStage[]
   leads: LeadDetail[]
-  /** `leadCount` is derived on the way out, as the server derives it. */
+  /** `leadCount` and `spamCount` are derived on the way out, as the server derives it. */
   funnels: FunnelRecord[]
   /** Templates of every funnel but the default, whose are `emailTemplates`. */
   funnelTemplates: Record<number, EmailTemplate[]>
@@ -248,6 +248,7 @@ export const TEST_FUNNELS: FunnelRecord[] = [
     notifyRecipients: [],
     approval: 'off',
     leadCount: 0,
+    spamCount: 0,
     forms: [{ id: 1, name: 'Default', formKey: 'form-one', intakeUrl: 'http://localhost:3000/api/intake/form-one' }],
     createdAt: '2026-07-01T12:00:00.000Z',
   },
@@ -495,6 +496,7 @@ function funnelsWithCounts(api: FakeApi): FunnelRecord[] {
       ...funnel,
       isDefault: funnel.id === defaultId,
       leadCount: api.leads.filter((lead) => lead.funnelId === funnel.id).length,
+      spamCount: api.leads.filter((lead) => lead.funnelId === funnel.id && lead.isSpam).length,
     }))
     .toSorted((a, b) => a.id - b.id)
 }

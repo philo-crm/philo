@@ -13,7 +13,7 @@ import { FunnelChecklist } from './FunnelChecklist.tsx'
 import { FunnelConversions } from './FunnelConversions.tsx'
 import { FunnelFields } from './FunnelFields.tsx'
 import { FunnelRules } from './FunnelRules.tsx'
-import { funnelsChanged, selectFunnel, useFunnels, useSelectedFunnel } from './FunnelPicker.tsx'
+import { funnelsChanged, listedLeadCount, selectFunnel, useFunnels, useSelectedFunnel } from './FunnelPicker.tsx'
 import { IntakeDetails } from './IntakeDetails.tsx'
 import { Link, navigate } from './router.tsx'
 import { SettingsCard, SettingsLayout, SettingsSection } from './SettingsLayout.tsx'
@@ -186,7 +186,8 @@ export function FunnelList({ onSessionExpired }: { onSessionExpired: () => void 
                   {funnel.id === selectedId && <span className="tag tag-accent">Selected</span>}
                 </span>
                 <span className="hint numeric">
-                  {funnel.leadCount} {funnel.leadCount === 1 ? 'lead' : 'leads'}
+                  {listedLeadCount(funnel)} {listedLeadCount(funnel) === 1 ? 'lead' : 'leads'}
+                  {funnel.spamCount > 0 && `, ${funnel.spamCount} in spam`}
                 </span>
               </div>
               <button type="button" aria-label={`Open ${funnel.name} settings`} onClick={() => openSettings(funnel)}>
@@ -297,7 +298,8 @@ function FunnelEditor({ funnel, deletable, lastFunnel, onChanged }: FunnelEditor
           title="Name"
           description={
             <>
-              Holds {funnel.leadCount} {funnel.leadCount === 1 ? 'lead' : 'leads'}.
+              Holds {listedLeadCount(funnel)} {listedLeadCount(funnel) === 1 ? 'lead' : 'leads'}
+              {funnel.spamCount > 0 && `, and ${funnel.spamCount} in spam`}.
               {funnel.isDefault && ' The default funnel.'} Stages are edited on the{' '}
               <Link to="/board">board</Link>.
             </>

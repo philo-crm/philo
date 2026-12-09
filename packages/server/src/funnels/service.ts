@@ -47,6 +47,11 @@ export interface FunnelRecord {
   approval: FunnelApproval
   /** Every lead in the funnel, spam included — so 0 means the same as deletable. */
   leadCount: number
+  /**
+   * The part of `leadCount` held in the spam quarantine. The lead list and the
+   * board leave those out, so what they show is `leadCount - spamCount`.
+   */
+  spamCount: number
   forms: FunnelFormRecord[]
   createdAt: string
 }
@@ -143,12 +148,16 @@ export function listFunnels(db: Db): FunnelRecord[] {
   const rows = db.select(FUNNEL_COLUMNS).from(pipelines).orderBy(asc(pipelines.id)).all()
   const counts = new Map(
     db
-      .select({ pipelineId: stages.pipelineId, count: sql<number>`count(${leads.id})` })
+      .select({
+        pipelineId: stages.pipelineId,
+        count: sql<number>`count(${leads.id})`,
+        spam: sql<number>`coalesce(sum(${leads.isSpam}), 0)`,
+      })
       .from(leads)
       .innerJoin(stages, eq(stages.id, leads.currentStageId))
       .groupBy(stages.pipelineId)
       .all()
-      .map((row) => [row.pipelineId, row.count]),
+      .map((row) => [row.pipelineId, row]),
   )
   const forms = db
     .select({
@@ -171,7 +180,8 @@ export function listFunnels(db: Db): FunnelRecord[] {
     replyTo: row.replyTo,
     notifyRecipients: parseRecipients(row.notifyRecipients),
     approval: row.approval,
-    leadCount: counts.get(row.id) ?? 0,
+    leadCount: counts.get(row.id)?.count ?? 0,
+    spamCount: counts.get(row.id)?.spam ?? 0,
     forms: forms
       .filter((form) => (form.pipelineId ?? defaultId) === row.id)
       .map(({ id, name, formKey }) => ({ id, name, formKey })),

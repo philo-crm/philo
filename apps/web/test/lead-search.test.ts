@@ -12,6 +12,7 @@ const funnel = (id: number, name: string, forms: string[] = []): FunnelRecord =>
   notifyRecipients: [],
   approval: 'off',
   leadCount: 0,
+  spamCount: 0,
   createdAt: '2026-01-01T00:00:00Z',
   forms: forms.map((form, index) => ({ id: id * 10 + index, name: form, formKey: `k${id}${index}`, intakeUrl: '' })),
 })

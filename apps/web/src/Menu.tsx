@@ -10,6 +10,8 @@ export interface MenuProps {
   /** Which edge of the trigger the panel lines up with. */
   align?: 'start' | 'end'
   disabled?: boolean
+  /** Called each time the panel opens: for a menu whose items should be current when read. */
+  onOpen?: () => void
   /** Rendered only while open. `close` is for an item that should shut the menu when used. */
   children: (close: () => void) => ReactNode
 }
@@ -27,6 +29,7 @@ export function Menu({
   triggerClassName,
   align = 'end',
   disabled = false,
+  onOpen,
   children,
 }: MenuProps) {
   const [open, setOpen] = useState(false)
@@ -62,7 +65,10 @@ export function Menu({
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         disabled={disabled}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (!open) onOpen?.()
+          setOpen(!open)
+        }}
       >
         {label}
       </button>

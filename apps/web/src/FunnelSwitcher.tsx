@@ -1,4 +1,4 @@
-import { useFunnels, useSelectedFunnel } from './FunnelPicker.tsx'
+import { listedLeadCount, useFunnels, useSelectedFunnel } from './FunnelPicker.tsx'
 import { CheckIcon, ChevronDownIcon } from './icons.tsx'
 import { Menu } from './Menu.tsx'
 import { Link } from './router.tsx'
@@ -21,6 +21,9 @@ export function FunnelSwitcher({ isAdmin }: { isAdmin: boolean }) {
       // Only while loading: after a failure the menu still leads to the settings.
       disabled={funnels.data === undefined && funnels.error === undefined}
       align="end"
+      // The counts move with every lead that arrives or leaves, and the top bar
+      // outlives every screen, so they are read again each time they are shown.
+      onOpen={funnels.refresh}
       label={
         <>
           <span className="switcher-caption">Funnel</span>
@@ -52,7 +55,7 @@ export function FunnelSwitcher({ isAdmin }: { isAdmin: boolean }) {
                 >
                   <span className="menu-check">{funnel.id === selectedId && <CheckIcon />}</span>
                   <span className="menu-item-text">{funnel.name}</span>
-                  <span className="menu-item-meta numeric">{funnel.leadCount}</span>
+                  <span className="menu-item-meta numeric">{listedLeadCount(funnel)}</span>
                 </button>
               </li>
             ))}

@@ -105,3 +105,12 @@ export function FunnelPicker({ funnels, selected, onChange, disabled = false }: 
     </label>
   )
 }
+
+/**
+ * The leads a funnel's lead list holds: every one but those in the spam
+ * quarantine, which the list and the board leave out. `leadCount` counts those
+ * too, because it is what says whether the funnel can be deleted.
+ */
+export function listedLeadCount(funnel: FunnelRecord): number {
+  return funnel.leadCount - funnel.spamCount
+}

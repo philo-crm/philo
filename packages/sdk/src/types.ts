@@ -444,7 +444,13 @@ export interface FunnelRecord {
    * connector writes waits for a person; or `everyone`.
    */
   approval: 'off' | 'agents' | 'everyone'
+  /** Every lead in the funnel, spam included: 0 means the funnel can be deleted. */
   leadCount: number
+  /**
+   * The part of `leadCount` in the spam quarantine. The lead list leaves those
+   * out, so a funnel's list holds `leadCount - spamCount` leads.
+   */
+  spamCount: number
   forms: FunnelForm[]
   createdAt: string
 }
