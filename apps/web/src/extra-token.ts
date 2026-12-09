@@ -43,6 +43,16 @@ import { CALLBACK_PATH, type Auth } from './auth.ts'
  * one in `localStorage` is the sign-in's, and a second would widen what a
  * script reading storage could take.
  *
+ * Only one hidden frame is out at a time, page-wide. Some IdPs keep a single
+ * login CSRF cookie per client (Ory Hydra does), so a second authorization
+ * request started before the first comes back overwrites it, and the first
+ * then answers `request_forbidden`. Requests for different keys wait their
+ * turn in `frameQueue`; each one's timeout starts when its own frame opens.
+ * A clash can still come from another tab, so `request_forbidden` and the
+ * RFC 6749 errors that say "try later" are never kept as refusals: the next
+ * ask opens a new frame. `login_required`, `consent_required` and the rest
+ * still stand until the next sign-in.
+ *
  * It needs the IdP's session cookie inside a frame, so it works only when the
  * IdP and the PWA are same-site or the browser allows third-party cookies.
  * Everything else answers `null`, never a throw: the PWA works without it.
@@ -61,6 +71,14 @@ export const SILENT_CALLBACK_MESSAGE = 'philo:silent-callback'
 
 /** How long the IdP has to answer. Longer means it wanted to show a page, which a hidden frame never will. */
 export const EXTRA_TOKEN_TIMEOUT_MS = 10_000
+
+/**
+ * OAuth errors that say nothing about whether the IdP would answer this
+ * request: a clash with another request in flight (`request_forbidden`, from
+ * an IdP that keeps one login CSRF cookie per client), or the server's own
+ * trouble (RFC 6749 §4.1.2.1). Not kept as refusals.
+ */
+const TRANSIENT_ERRORS: ReadonlySet<string> = new Set(['request_forbidden', 'server_error', 'temporarily_unavailable'])
 
 /** Renew this long before expiry, as the sign-in's own session does. */
 const EXPIRY_MARGIN_MS = 30_000
@@ -203,7 +221,7 @@ async function ask(current: State, key: string, request: ExtraTokenRequest, pers
   }
   if (current.ended.signal.aborted) return null
 
-  const callbackUrl = await callbackInFrame(authorization.url, current.ended.signal)
+  const callbackUrl = await queuedFrame(authorization.url, current.ended.signal)
   if (callbackUrl === undefined) {
     // Timed out: the IdP wanted to show a page, and it will want to again.
     if (!current.ended.signal.aborted) current.refused.add(key)
@@ -228,9 +246,31 @@ async function ask(current: State, key: string, request: ExtraTokenRequest, pers
   } catch (error) {
     // An answer from the IdP (or a response that failed its checks) stands
     // until the next sign-in; a dropped connection may be asked again.
-    if (error instanceof OidcError && !current.ended.signal.aborted) current.refused.add(key)
+    // A transient error (TRANSIENT_ERRORS) is neither: it is asked again.
+    if (error instanceof OidcError && !TRANSIENT_ERRORS.has(error.code) && !current.ended.signal.aborted) {
+      current.refused.add(key)
+    }
     return null
   }
+}
+
+/**
+ * The end of the line of hidden frames: settles once every frame queued so far
+ * has answered, timed out or been cancelled. Page-wide, not per sign-in, so a
+ * frame left over from a sign-in that just ended still holds its place until
+ * it is removed (which its abort does at once).
+ */
+let frameQueue: Promise<unknown> = Promise.resolve()
+
+/**
+ * `callbackInFrame`, once every frame queued before it is done. A request
+ * whose sign-in ends while it waits never opens a frame.
+ */
+function queuedFrame(url: string, signal: AbortSignal): Promise<string | undefined> {
+  const turn = frameQueue.then(() => (signal.aborted ? undefined : callbackInFrame(url, signal)))
+  // A frame that threw must not stop the ones behind it.
+  frameQueue = turn.catch(() => undefined)
+  return turn
 }
 
 /**

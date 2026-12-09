@@ -370,7 +370,8 @@ export function valueFits(field: FieldDefinition, value: unknown): boolean {
 const TRUE_WORDS = new Set(['true', 'yes', 'y', '1', 'on'])
 const FALSE_WORDS = new Set(['false', 'no', 'n', '0', 'off'])
 
-function matchOption(field: FieldDefinition, raw: string): string | undefined {
+/** The option a value or label names, ignoring case and surrounding space: its stored value, or undefined. */
+export function matchOption(field: FieldDefinition, raw: string): string | undefined {
   const wanted = raw.trim().toLowerCase()
   return field.options.find((option) => option.value.toLowerCase() === wanted || option.label.toLowerCase() === wanted)?.value
 }

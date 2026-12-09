@@ -305,6 +305,14 @@ describe('getExtraToken', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('keeps consent_required as a refusal too', async () => {
+    installTokenEndpoint()
+    const first = getExtraToken({ resource: RESOURCE, scope: SCOPE })
+    await answerNext({ error: 'consent_required' })
+    expect(await first).toBeNull()
+    expect(await getExtraToken({ resource: RESOURCE, scope: SCOPE })).toBeNull()
+    expect(frames()).toHaveLength(0)
+  })
   it('never stores the refresh token the IdP returns', async () => {
     installTokenEndpoint()
     const auth = makeAuth() as Auth & { saved: (string | undefined)[] }
@@ -547,5 +555,86 @@ describe('postFramedCallback', () => {
     expect(postFramedCallback({ self: {}, parent, location: new URL(`${window.location.origin}/leads`) })).toBe(false)
     expect(top.postMessage).not.toHaveBeenCalled()
     expect(parent.postMessage).not.toHaveBeenCalled()
+  })
+})
+
+
+const OTHER = 'https://other.example.com'
+
+// Ory Hydra keeps one login CSRF cookie per client: a second /oauth2/auth
+// started while the first is out overwrites it, and the first comes back
+// `request_forbidden`. So frames go one at a time, and that error is not kept.
+describe('getExtraToken runs one hidden frame at a time', () => {
+  it('never has two frames out at once for different resources', async () => {
+    installTokenEndpoint()
+    const a = getExtraToken({ resource: RESOURCE, scope: SCOPE })
+    const b = getExtraToken({ resource: OTHER, scope: SCOPE })
+    const first = await nextFrame()
+    // Give the second request every chance to open its frame early.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(frames()).toEqual([first])
+    expect(new URL(first.src).searchParams.getAll('resource')).toEqual([RESOURCE])
+
+    post(first, callbackFor(first, { code: 'the-code' }))
+    await vi.waitFor(() => expect(frames()).toHaveLength(1))
+    const second = frames()[0]!
+    expect(second).not.toBe(first)
+    expect(new URL(second.src).searchParams.getAll('resource')).toEqual([OTHER])
+    post(second, callbackFor(second, { code: 'the-code' }))
+
+    expect(await a).toBe(extra(1))
+    expect(await b).toBe(extra(2))
+    expect(frames()).toHaveLength(0)
+  })
+
+  it('starts a queued frame’s timeout when that frame opens, not when it was asked for', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    installTokenEndpoint()
+    const a = getExtraToken({ resource: RESOURCE, scope: SCOPE })
+    const b = getExtraToken({ resource: OTHER, scope: SCOPE })
+    const first = await nextFrame()
+    await vi.advanceTimersByTimeAsync(EXTRA_TOKEN_TIMEOUT_MS)
+    expect(await a).toBeNull()
+
+    const second = await nextFrame()
+    expect(second).not.toBe(first)
+    expect(new URL(second.src).searchParams.getAll('resource')).toEqual([OTHER])
+    post(second, callbackFor(second, { code: 'the-code' }))
+    expect(await b).toBe(extra(1))
+  })
+
+  it('never opens a queued frame once the sign-in has ended', async () => {
+    installTokenEndpoint()
+    const a = getExtraToken({ resource: RESOURCE, scope: SCOPE })
+    const b = getExtraToken({ resource: OTHER, scope: SCOPE })
+    await nextFrame()
+    configureExtraTokens(undefined)
+    expect(await a).toBeNull()
+    expect(await b).toBeNull()
+    expect(frames()).toHaveLength(0)
+  })
+
+  it('answers null for request_forbidden, and a later ask for the same key opens a new frame', async () => {
+    const calls = installTokenEndpoint()
+    const first = getExtraToken({ resource: RESOURCE, scope: SCOPE })
+    const refused = await answerNext({ error: 'request_forbidden' })
+    expect(await first).toBeNull()
+    expect(calls).toHaveLength(0)
+
+    const again = getExtraToken({ resource: RESOURCE, scope: SCOPE })
+    const frame = await nextFrame()
+    expect(frame).not.toBe(refused)
+    post(frame, callbackFor(frame, { code: 'the-code' }))
+    expect(await again).toBe(extra(1))
+  })
+
+  it.each(['server_error', 'temporarily_unavailable'])('does not keep %s as a refusal either', async (error) => {
+    installTokenEndpoint()
+    const first = getExtraToken({ resource: RESOURCE, scope: SCOPE })
+    await answerNext({ error })
+    expect(await first).toBeNull()
+    const again = getExtraToken({ resource: RESOURCE, scope: SCOPE })
+    await answerNext()
+    expect(await again).toBe(extra(1))
   })
 })

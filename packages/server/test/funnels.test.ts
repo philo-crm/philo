@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STAGES } from '../src/db/seed.ts'
+import { HONEYPOT_FIELD } from '../src/intake/payload.ts'
 import { sendNewLeadEmails } from '../src/email/service.ts'
 import type { EmailSettings } from '../src/email/settings.ts'
 import type { EmailSenderFactory, OutgoingEmail } from '../src/email/transport.ts'
@@ -39,6 +40,7 @@ interface FunnelResponse {
   replyTo: string
   notifyRecipients: string[]
   leadCount: number
+  spamCount: number
   forms: FormResponse[]
 }
 
@@ -103,7 +105,7 @@ describe('funnels', () => {
     const { body } = await call<{ funnels: FunnelResponse[] }>(testApp, authorization, '/funnels')
     expect(body.funnels).toHaveLength(1)
     const [funnel] = body.funnels
-    expect(funnel).toMatchObject({ name: 'Default', isDefault: true, notifyRecipients: [], leadCount: 0 })
+    expect(funnel).toMatchObject({ name: 'Default', isDefault: true, notifyRecipients: [], leadCount: 0, spamCount: 0 })
     expect(funnel?.forms).toHaveLength(1)
     expect(funnel?.forms[0]?.intakeUrl).toMatch(/\/api\/intake\/[0-9a-f]{48}$/)
   })
@@ -200,6 +202,22 @@ describe('funnels', () => {
       body: JSON.stringify({ fromAddress: '  ' }),
     })
     expect(cleared.body.funnel.fromAddress).toBe('')
+  })
+
+  it('counts the quarantine apart, so a funnel’s list adds up to leadCount minus spamCount', async () => {
+    const { testApp, authorization } = await setup()
+    const funnel = await createFunnel(testApp, authorization, 'Counted')
+    const formKey = funnel.forms[0]!.formKey
+    await submit(testApp, formKey, { name: 'Dana', email: 'dana@example.com' })
+    await submit(testApp, formKey, { name: 'Sam', email: 'sam@example.com' })
+    await submit(testApp, formKey, { email: 'bot@example.com', [HONEYPOT_FIELD]: 'http://spam.example.com' })
+
+    const { body } = await call<{ funnels: FunnelResponse[] }>(testApp, authorization, '/funnels')
+    const counted = body.funnels.find((f) => f.id === funnel.id)!
+    expect(counted).toMatchObject({ leadCount: 3, spamCount: 1 })
+    expect(body.funnels.find((f) => f.isDefault)).toMatchObject({ leadCount: 0, spamCount: 0 })
+    const listed = await call<{ total: number }>(testApp, authorization, `/leads?funnel=${funnel.id}`)
+    expect(listed.body.total).toBe(counted.leadCount - counted.spamCount)
   })
 
   it('deletes only an empty funnel, and never the last one', async () => {
