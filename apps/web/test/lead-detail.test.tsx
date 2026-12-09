@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { LeadDetail } from '../src/LeadDetail.tsx'
-import { installFakeApi, makeLead, TEST_EMAIL_TEMPLATES, TEST_USER } from './support/fake-api.ts'
+import { installFakeApi, makeLead, TEST_EMAIL_TEMPLATES, TEST_STAGES, TEST_USER } from './support/fake-api.ts'
 
 function applicant() {
   return makeLead({
@@ -201,6 +201,80 @@ describe('LeadDetail', () => {
       expect(api.leads[0]?.stageName).toBe('New')
       expect(api.stageEmailsSent).toEqual([])
       expect((screen.getByLabelText('Stage') as HTMLSelectElement).value).toBe('1')
+    })
+  })
+
+  describe('a stage that asks for a field on entry (ADR-0024)', () => {
+    const reason = {
+      id: 7,
+      funnelId: 1,
+      key: 'close_reason',
+      label: 'Close reason',
+      type: 'select' as const,
+      options: [
+        { value: 'no_cdl', label: 'No CDL' },
+        { value: 'other_job', label: 'Took another job' },
+      ],
+      intakeKeys: [],
+      position: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    }
+
+    function withCloseReason() {
+      return installFakeApi({
+        leads: [applicant()],
+        fields: [reason],
+        stages: TEST_STAGES.map((stage) => (stage.isTerminal ? { ...stage, askFieldId: reason.id } : { ...stage })),
+      })
+    }
+
+    async function pickClosed() {
+      renderDetail()
+      await screen.findByRole('heading', { name: 'Dana Okafor' })
+      await screen.findByRole('option', { name: 'Closed' })
+      fireEvent.change(screen.getByLabelText('Stage'), { target: { value: '3' } })
+      return screen.findByRole('dialog', { name: 'Moved to Closed' })
+    }
+
+    it('asks once the lead has moved, and saves the answer as a field edit', async () => {
+      const api = withCloseReason()
+      const dialog = await pickClosed()
+      // The move is not held up by the question.
+      expect(api.leads[0]?.stageName).toBe('Closed')
+      const answer = within(dialog).getByLabelText('Close reason')
+      expect(document.activeElement).toBe(answer)
+
+      fireEvent.change(answer, { target: { value: 'other_job' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(api.leads[0]?.fieldValues).toEqual({ close_reason: 'other_job' })
+    })
+
+    it('can be skipped, leaving the lead moved and the field as it was', async () => {
+      const api = withCloseReason()
+      const dialog = await pickClosed()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Skip' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(api.leads[0]?.stageName).toBe('Closed')
+      expect(api.leads[0]?.fieldValues).toEqual({})
+    })
+
+    it('starts from the value the lead already has', async () => {
+      const api = withCloseReason()
+      api.leads[0]!.fieldValues = { close_reason: 'no_cdl' }
+      const dialog = await pickClosed()
+      expect((within(dialog).getByLabelText('Close reason') as HTMLSelectElement).value).toBe('no_cdl')
+    })
+
+    it('does not ask on a move into a stage that names no field', async () => {
+      const api = withCloseReason()
+      renderDetail()
+      await screen.findByRole('option', { name: 'Contacted' })
+      fireEvent.change(screen.getByLabelText('Stage'), { target: { value: '2' } })
+      await waitFor(() => expect(api.leads[0]?.stageName).toBe('Contacted'))
+      expect(screen.queryByRole('dialog')).toBeNull()
     })
   })
 

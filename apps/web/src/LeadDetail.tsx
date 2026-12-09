@@ -265,10 +265,11 @@ export function LeadDetail({ leadId, currentUserId, onSessionExpired }: LeadDeta
                 const stageId = Number(event.target.value)
                 // An option that is not a stage yet, picked before the funnel loaded.
                 if (!Number.isSafeInteger(stageId) || stageId <= 0) return
-                const stageName = stages.data?.find((stage) => stage.id === stageId)?.name ?? 'stage'
+                const target = stages.data?.find((stage) => stage.id === stageId)
+                const stageName = target?.name ?? 'stage'
                 // Cancelled at the email prompt: nothing moved, and the select
                 // snaps back to the stage the record still names.
-                void run(async () => (await stageMover.move(leadId, stageId, stageName)) ?? fetchLead(leadId))
+                void run(async () => (await stageMover.move(leadId, stageId, stageName, target?.askFieldId)) ?? fetchLead(leadId))
               }}
             >
               {/* Until the funnel loads, the only option is where the lead already is. */}

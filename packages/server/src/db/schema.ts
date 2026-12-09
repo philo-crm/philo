@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { blob, check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { blob, check, index, integer, primaryKey, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 
 /**
  * Integer primary keys are rowid aliases, so they survive `VACUUM` — the
@@ -66,6 +66,13 @@ export const stages = sqliteTable(
     /** Sort order within the pipeline. Not unique: reordering swaps positions. */
     position: integer('position').notNull(),
     isTerminal: integer('is_terminal', { mode: 'boolean' }).notNull().default(false),
+    /**
+     * A typed field of this funnel that the PWA asks for when a person moves a
+     * lead in — ADR-0024 (on a terminal stage, the close reason). Skippable,
+     * and never asked of a rule, the API or an agent. Deleting the field
+     * clears it.
+     */
+    askFieldId: integer('ask_field_id').references((): AnySQLiteColumn => funnelFields.id, { onDelete: 'set null' }),
   },
   (table) => [index('stages_pipeline_position_idx').on(table.pipelineId, table.position)],
 )

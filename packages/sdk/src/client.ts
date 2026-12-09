@@ -559,7 +559,7 @@ export class PhiloClient {
 
     update: async (
       id: number,
-      patch: { name?: string | undefined; isTerminal?: boolean | undefined },
+      patch: { name?: string | undefined; isTerminal?: boolean | undefined; askFieldId?: number | null | undefined },
     ): Promise<StageRecord> => {
       const body = await this.#http.request<{ stage: StageRecord }>('PATCH', `${API}/stages/${id}`, patch)
       return body.stage

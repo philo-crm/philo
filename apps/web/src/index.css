@@ -1908,6 +1908,18 @@ main {
   margin-top: 0;
 }
 
+/* The field a stage asks for on entry (ADR-0024): narrower, one answer. */
+.stage-field-prompt {
+  width: min(28rem, 100%);
+  display: grid;
+  gap: 0.75rem;
+}
+
+.stage-field-prompt h2,
+.stage-field-prompt p {
+  margin: 0;
+}
+
 /* ---- api keys ----------------------------------------------------------- */
 
 .key-form {

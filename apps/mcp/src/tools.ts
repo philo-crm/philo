@@ -907,12 +907,24 @@ export function createMcpServer(philo: PhiloClient, role: Role): McpServer {
     {
       title: 'Update a funnel stage',
       description:
-        'Renames a stage or changes whether it is terminal. A field you leave out is unchanged. ' +
-        'Leads in the stage stay where they are.',
+        'Renames a stage, changes whether it is terminal, or sets the field it asks for. A field you leave out is ' +
+        'unchanged. Leads in the stage stay where they are.',
       inputSchema: {
         stageId: STAGE_ID,
         name: STAGE_NAME.optional(),
         isTerminal: z.boolean().optional().describe('Whether leads finish here.'),
+        askFieldId: z
+          .number()
+          .int()
+          .positive()
+          .nullable()
+          .optional()
+          .describe(
+            'A typed field of the same funnel (list_fields) that Philo asks a person to fill when they move a lead ' +
+              'into this stage, such as a close reason on a terminal stage; null stops asking. The person may skip it, ' +
+              'and moves made by rules, the API or agents are never asked. Another funnel\'s field is refused with ' +
+              'invalid_ask_field.',
+          ),
       },
       // The old name is overwritten and nothing records what it was. Not additive.
       annotations: { readOnlyHint: false, idempotentHint: true },

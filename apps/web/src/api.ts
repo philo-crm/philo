@@ -275,7 +275,10 @@ export function createStage(name: string, isTerminal: boolean, funnelId?: number
   return philo.stages.create(name, isTerminal, funnelId)
 }
 
-export function updateStage(id: number, patch: { name?: string; isTerminal?: boolean }): Promise<StageRecord> {
+export function updateStage(
+  id: number,
+  patch: { name?: string; isTerminal?: boolean; askFieldId?: number | null },
+): Promise<StageRecord> {
   return philo.stages.update(id, patch)
 }
 

@@ -20,6 +20,7 @@ interface StageResponse {
   name: string
   position: number
   isTerminal: boolean
+  askFieldId: number | null
   leadCount: number
 }
 
@@ -201,6 +202,87 @@ describe('PATCH /api/v1/stages/:id', () => {
     )
     expect(res.status).toBe(400)
     await expect(res.json()).resolves.toEqual({ error: 'invalid_name' })
+  })
+})
+
+async function createAskField(testApp: TestApp, authorization: string, key: string, funnelId?: number) {
+  const funnel = funnelId ?? testApp.db.select({ id: stages.pipelineId }).from(stages).orderBy(asc(stages.id)).limit(1).all()[0]!.id
+  const res = await testApp.app.request(
+    `/api/v1/funnels/${funnel}/fields`,
+    jsonPost({ key, label: 'Close reason', type: 'select', options: ['No CDL', 'Took another job'] }, { authorization }),
+  )
+  expect(res.status).toBe(201)
+  return ((await res.json()) as { field: { id: number } }).field.id
+}
+
+const patch = (testApp: TestApp, authorization: string, id: number, body: unknown) =>
+  testApp.app.request(`/api/v1/stages/${id}`, jsonRequest('PATCH', body, authorization))
+
+describe('a stage that asks for a field on entry — ADR-0024', () => {
+  it('sets, keeps and clears the field, and lists it with the stage', async () => {
+    const testApp = createTestApp()
+    const authorization = await setupAdmin(testApp)
+    const terminal = (await listStages(testApp, authorization)).at(-1)!
+    expect(terminal.askFieldId).toBeNull()
+    const fieldId = await createAskField(testApp, authorization, 'close_reason')
+
+    let res = await patch(testApp, authorization, terminal.id, { askFieldId: fieldId })
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({ stage: { askFieldId: fieldId } })
+    // A patch that leaves it out keeps it.
+    res = await patch(testApp, authorization, terminal.id, { name: 'Not hired' })
+    await expect(res.json()).resolves.toMatchObject({ stage: { name: 'Not hired', askFieldId: fieldId } })
+    expect((await listStages(testApp, authorization)).at(-1)?.askFieldId).toBe(fieldId)
+
+    res = await patch(testApp, authorization, terminal.id, { askFieldId: null })
+    await expect(res.json()).resolves.toMatchObject({ stage: { askFieldId: null } })
+  })
+
+  it('takes one on create', async () => {
+    const testApp = createTestApp()
+    const authorization = await setupAdmin(testApp)
+    const fieldId = await createAskField(testApp, authorization, 'close_reason')
+    const res = await testApp.app.request(
+      '/api/v1/stages',
+      jsonPost({ name: 'Lost', isTerminal: true, askFieldId: fieldId }, { authorization }),
+    )
+    expect(res.status).toBe(201)
+    await expect(res.json()).resolves.toMatchObject({ stage: { name: 'Lost', askFieldId: fieldId } })
+  })
+
+  it('refuses another funnel\'s field, an unknown one and a non-id, changing nothing', async () => {
+    const testApp = createTestApp()
+    const authorization = await setupAdmin(testApp)
+    const [first] = await listStages(testApp, authorization)
+    const created = await testApp.app.request('/api/v1/funnels', jsonPost({ name: 'Sales' }, { authorization }))
+    const other = ((await created.json()) as { funnel: { id: number } }).funnel.id
+    const foreign = await createAskField(testApp, authorization, 'close_reason', other)
+
+    for (const askFieldId of [foreign, 9999, 'close_reason', 0, 1.5]) {
+      const res = await patch(testApp, authorization, first!.id, { name: 'Changed', askFieldId })
+      expect(res.status, String(askFieldId)).toBe(400)
+      await expect(res.json()).resolves.toEqual({ error: 'invalid_ask_field' })
+    }
+    const res = await testApp.app.request('/api/v1/stages', jsonPost({ name: 'Lost', askFieldId: foreign }, { authorization }))
+    expect(res.status).toBe(400)
+    const listed = await listStages(testApp, authorization)
+    expect(listed[0]).toMatchObject({ name: first!.name, askFieldId: null })
+    expect(listed.map((stage) => stage.name)).not.toContain('Lost')
+  })
+
+  it('stops asking once the field is deleted', async () => {
+    const testApp = createTestApp()
+    const authorization = await setupAdmin(testApp)
+    const terminal = (await listStages(testApp, authorization)).at(-1)!
+    const fieldId = await createAskField(testApp, authorization, 'close_reason')
+    await patch(testApp, authorization, terminal.id, { askFieldId: fieldId })
+    const funnel = testApp.db.select({ id: stages.pipelineId }).from(stages).where(eq(stages.id, terminal.id)).all()[0]!.id
+    const res = await testApp.app.request(`/api/v1/funnels/${funnel}/fields/${fieldId}`, {
+      method: 'DELETE',
+      headers: { authorization },
+    })
+    expect(res.status).toBe(200)
+    expect((await listStages(testApp, authorization)).at(-1)?.askFieldId).toBeNull()
   })
 })
 

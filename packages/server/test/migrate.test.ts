@@ -67,18 +67,20 @@ function seedSchemaDatabase(dataDir: string): void {
   const pipelineId = Number(
     sqlite.prepare('INSERT INTO pipelines (name, created_at) VALUES (?, ?)').run('Recruiting', +now).lastInsertRowid,
   )
-  const [stage] = db
-    .insert(stages)
-    .values({ pipelineId, name: 'Applied', position: 0 })
-    .returning({ id: stages.id })
-    .all()
+  // Raw SQL: today's `stages` has an `ask_field_id` this schema lacks.
+  const stage = {
+    id: Number(
+      sqlite.prepare('INSERT INTO stages (pipeline_id, name, position) VALUES (?, ?, ?)').run(pipelineId, 'Applied', 0)
+        .lastInsertRowid,
+    ),
+  }
   // Raw SQL, because the Drizzle schema describes today's `leads` and would name
   // columns the first migration never created.
   sqlite
     .prepare(
       'INSERT INTO leads (name, email, current_stage_id, fields, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
     )
-    .run('Dana Rivers', 'dana@example.com', stage!.id, JSON.stringify({ endorsements: 'hazmat' }), +now, +now)
+    .run('Dana Rivers', 'dana@example.com', stage.id, JSON.stringify({ endorsements: 'hazmat' }), +now, +now)
   sqlite
     .prepare("INSERT INTO lead_events (lead_id, type, payload, actor, created_at) VALUES (1, 'created', '{}', 'system', ?)")
     .run(+now)

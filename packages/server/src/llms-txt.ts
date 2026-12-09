@@ -308,6 +308,11 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   POST /stages/reorder — a funnel's stages; \`?funnel=\` picks which, default
   otherwise. A stage holding leads will not delete, and neither will the last one left;
   one a rule names is a 409 \`stage_in_use\` with the rule ids in \`rules\`.
+  A stage's \`askFieldId\` (null, or a typed field of its own funnel; another
+  is a 400 \`invalid_ask_field\`) is the field the PWA asks a person to fill
+  when they move a lead in, such as a close reason on a terminal stage. It can
+  be skipped, and moves by rules, the API or agents are never asked. Deleting
+  the field clears it.
 - GET /settings/email/templates, GET and PATCH /settings/email/templates/{trigger},
   DELETE /settings/email/templates/{trigger},
   POST /settings/email/templates/{trigger}/preview — a funnel's templates:

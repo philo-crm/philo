@@ -35,8 +35,8 @@ function twoFunnels(overrides: Partial<FakeApi> = {}): FakeApi {
     ],
     stages: [
       ...TEST_STAGES,
-      { id: 10, name: 'Lease review', position: 0, isTerminal: false, leadCount: 0, funnelId: 2 },
-      { id: 11, name: 'Signed', position: 1, isTerminal: true, leadCount: 0, funnelId: 2 },
+      { id: 10, name: 'Lease review', position: 0, isTerminal: false, askFieldId: null, leadCount: 0, funnelId: 2 },
+      { id: 11, name: 'Signed', position: 1, isTerminal: true, askFieldId: null, leadCount: 0, funnelId: 2 },
     ],
     ...overrides,
   })

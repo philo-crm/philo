@@ -33,6 +33,7 @@ const STAGE_STATUS: Record<StageError, ContentfulStatusCode> = {
   not_found: 404,
   invalid_name: 400,
   invalid_terminal: 400,
+  invalid_ask_field: 400,
   invalid_order: 400,
   // The request was well-formed and the funnel's state is what refused it.
   stage_not_empty: 409,

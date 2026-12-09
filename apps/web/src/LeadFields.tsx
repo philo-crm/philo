@@ -3,10 +3,10 @@ import { MAX_FIELD_TEXT_LENGTH, type FieldDefinition, type FieldValue } from './
 import { formatFieldValue, humanizeKey } from './format.ts'
 
 /** What an input holds while it is edited: text for most types, a list of option values for several choices. */
-type Draft = string | string[]
+export type Draft = string | string[]
 
 /** A stored value as the definition stands now, or undefined when it does not fit (a removed option, say). */
-function fitting(field: FieldDefinition, value: unknown): FieldValue | undefined {
+export function fitting(field: FieldDefinition, value: unknown): FieldValue | undefined {
   const known = (raw: unknown) => typeof raw === 'string' && field.options.some((option) => option.value === raw)
   switch (field.type) {
     case 'text':
@@ -23,7 +23,7 @@ function fitting(field: FieldDefinition, value: unknown): FieldValue | undefined
   }
 }
 
-function toDraft(field: FieldDefinition, value: FieldValue | undefined): Draft {
+export function toDraft(field: FieldDefinition, value: FieldValue | undefined): Draft {
   if (value === undefined) return field.type === 'multi_select' ? [] : ''
   if (field.type === 'boolean') return value === true ? 'yes' : 'no'
   if (Array.isArray(value)) return value
@@ -31,7 +31,7 @@ function toDraft(field: FieldDefinition, value: FieldValue | undefined): Draft {
 }
 
 /** The draft as the API takes it: null clears, undefined means it cannot be sent as it stands. */
-function fromDraft(field: FieldDefinition, draft: Draft): FieldValue | null | undefined {
+export function fromDraft(field: FieldDefinition, draft: Draft): FieldValue | null | undefined {
   if (Array.isArray(draft)) return draft.length === 0 ? null : draft
   if (draft.trim() === '') return null
   switch (field.type) {
@@ -50,7 +50,7 @@ function fromDraft(field: FieldDefinition, draft: Draft): FieldValue | null | un
   }
 }
 
-function sameValue(a: FieldValue | null | undefined, b: FieldValue | null | undefined): boolean {
+export function sameValue(a: FieldValue | null | undefined, b: FieldValue | null | undefined): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 }
 
@@ -172,7 +172,7 @@ export function LeadFieldsPanel({ fields, values, issues, busy, onSave }: LeadFi
   )
 }
 
-interface FieldInputProps {
+export interface FieldInputProps {
   field: FieldDefinition
   draft: Draft
   stored: unknown
@@ -180,7 +180,7 @@ interface FieldInputProps {
   onChange: (draft: Draft) => void
 }
 
-function FieldInput({ field, draft, stored, issue, onChange }: FieldInputProps) {
+export function FieldInput({ field, draft, stored, issue, onChange }: FieldInputProps) {
   const note = issue ? (
     <span className="hint field-issue">The form answer did not fit this field; it is kept under Submitted answers.</span>
   ) : undefined

@@ -4,6 +4,7 @@ import {
   createStage,
   deleteStage,
   fetchBoard,
+  fetchFields,
   type BoardColumn,
   reorderStages,
   stageErrorMessage,
@@ -35,6 +36,13 @@ export function FunnelBoard({ canConfigure, onSessionExpired }: FunnelBoardProps
     [funnelId],
   )
   const board = useResource(loadBoard)
+  // What a stage may ask for on entry — ADR-0024. Only the people who edit stages need it.
+  const loadFields = useCallback(
+    (signal: AbortSignal) =>
+      !canConfigure || funnelId === undefined ? Promise.resolve(undefined) : fetchFields(funnelId, signal),
+    [canConfigure, funnelId],
+  )
+  const fields = useResource(loadFields)
 
   const [actionError, setActionError] = useState<unknown>(undefined)
   const [pending, setPending] = useState(false)
@@ -53,7 +61,10 @@ export function FunnelBoard({ canConfigure, onSessionExpired }: FunnelBoardProps
   pendingRef.current = pending
   useLiveChanges((events) => {
     if (!pendingRef.current) board.refresh()
-    if (events.some((event) => event.type === 'funnel.changed')) funnels.refresh()
+    if (events.some((event) => event.type === 'funnel.changed')) {
+      funnels.refresh()
+      fields.refresh()
+    }
   }, funnelId)
 
   const error = firstFailure(funnels.error, board.error, actionError)
@@ -97,10 +108,11 @@ export function FunnelBoard({ canConfigure, onSessionExpired }: FunnelBoardProps
     // The card lands where it was dropped at once; the refetch after confirms
     // it, and a refused move refetches too, which puts it back.
     if (board.data !== undefined) board.set(withCardMoved(board.data, leadId, stageId))
-    const stageName = board.data?.find((column) => column.stage.id === stageId)?.stage.name ?? 'stage'
+    const target = board.data?.find((column) => column.stage.id === stageId)?.stage
+    const stageName = target?.name ?? 'stage'
     // A cancel at the stage email prompt moves nothing; the refetch after
     // `run` puts the card back.
-    void run(() => stageMover.move(leadId, stageId, stageName)).then((moved) => {
+    void run(() => stageMover.move(leadId, stageId, stageName, target?.askFieldId)).then((moved) => {
       if (!moved) board.reload()
     })
   }
@@ -198,6 +210,7 @@ export function FunnelBoard({ canConfigure, onSessionExpired }: FunnelBoardProps
             onReorderStage={handleReorderStage}
             onPlaceStage={handlePlaceStage}
             onDeleteStage={(id) => void run(() => deleteStage(id))}
+            fields={fields.data}
           />
         ))}
 

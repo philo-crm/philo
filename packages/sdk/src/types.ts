@@ -410,6 +410,12 @@ export interface StageRecord {
   name: string
   position: number
   isTerminal: boolean
+  /**
+   * A typed field of this funnel the PWA asks for when a person moves a lead
+   * in, or null. On a terminal stage it is the close reason. Rules, the API
+   * and agents are never asked.
+   */
+  askFieldId: number | null
   leadCount: number
 }
 

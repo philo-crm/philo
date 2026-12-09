@@ -206,7 +206,8 @@ Full rationale for the generality decision:
   of such rules is refused (`409 rule_cycle`). A stage a rule names will not
   delete (`409 stage_in_use`), nor will a field or select option it names
   (`409 field_in_use`), nor a checklist item (`409 checklist_item_in_use`).
-- **`stages`** — `id`, `pipeline_id`, `name`, `position`, `is_terminal`.
+- **`stages`** — `id`, `pipeline_id`, `name`, `position`, `is_terminal`,
+  `ask_field_id` (the field the PWA asks for when a person moves a lead in, ADR-0024).
   User-definable in the app: create, rename, reorder, delete-if-empty.
   Transitions are unrestricted — any stage to any stage. First boot seeds
   `New → Contacted → Qualified → Closed` (terminal), renamed in-app to the

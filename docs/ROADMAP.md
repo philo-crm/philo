@@ -231,8 +231,8 @@ Depends on phase 1, which provides the filters.
     asks for when a lead enters a terminal stage. Philo ships no reason list.
 - [x] 6.1 Views in the service, REST, SDK and MCP
 - [x] 6.2 Views in the PWA lead list
-- [ ] 6.3 Ask for a chosen field when a lead enters a stage, configured per
-      stage
+- [x] 6.3 Ask for a chosen field when a lead enters a stage, configured per
+      stage (#170). Phase 6 is complete.
 
 ## Phase 7: funnel reports
 

@@ -8,6 +8,7 @@ import {
   type StageEmailPreview,
 } from './api.ts'
 import { PreviewFrame } from './EmailTemplates.tsx'
+import { useStageFieldAsk } from './StageFieldPrompt.tsx'
 
 type Choice = 'send' | 'skip' | 'cancel'
 
@@ -20,10 +21,12 @@ interface Pending {
 export interface StageEmailMover {
   /**
    * Moves the lead, first asking whether to send the stage's email when it
-   * has one for this lead — ADR-0019. Resolves to the moved lead, or
-   * undefined when the person cancelled and nothing moved.
+   * has one for this lead — ADR-0019. Once it has moved, asks for the field
+   * the stage names, if any (`askFieldId`, ADR-0024), which can be skipped.
+   * Resolves to the moved lead, or undefined when the person cancelled and
+   * nothing moved.
    */
-  move: (leadId: number, stageId: number, stageName: string) => Promise<LeadDetail | undefined>
+  move: (leadId: number, stageId: number, stageName: string, askFieldId?: number | null) => Promise<LeadDetail | undefined>
   /** The confirm step and any note about the send. Render it once, anywhere. */
   prompt: ReactNode
 }
@@ -36,8 +39,21 @@ export interface StageEmailMover {
 export function useStageEmailMover(): StageEmailMover {
   const [pending, setPending] = useState<Pending | undefined>(undefined)
   const [notice, setNotice] = useState<{ text: string; ok: boolean } | undefined>(undefined)
+  const fieldAsk = useStageFieldAsk()
 
-  async function move(leadId: number, stageId: number, stageName: string): Promise<LeadDetail | undefined> {
+  async function move(
+    leadId: number,
+    stageId: number,
+    stageName: string,
+    askFieldId?: number | null,
+  ): Promise<LeadDetail | undefined> {
+    const moved = await moveAndMaybeEmail(leadId, stageId, stageName)
+    // Asked of a lead that actually moved here, never of a cancelled move.
+    if (moved === undefined || moved.stageId !== stageId) return moved
+    return fieldAsk.ask(moved, askFieldId, stageName)
+  }
+
+  async function moveAndMaybeEmail(leadId: number, stageId: number, stageName: string): Promise<LeadDetail | undefined> {
     setNotice(undefined)
     const offered = await fetchStageEmail(leadId, stageId)
     if (offered.email === null) return moveLeadStage(leadId, stageId)
@@ -64,6 +80,7 @@ export function useStageEmailMover(): StageEmailMover {
 
   const prompt = (
     <>
+      {fieldAsk.prompt}
       {notice !== undefined && (
         <p className={notice.ok ? 'notice notice-ok' : 'notice notice-warn'} role="status">
           {notice.text}

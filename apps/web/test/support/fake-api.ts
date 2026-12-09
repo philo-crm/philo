@@ -254,9 +254,9 @@ export const TEST_FUNNELS: FunnelRecord[] = [
 ]
 
 export const TEST_STAGES: FakeStage[] = [
-  { id: 1, name: 'New', position: 0, isTerminal: false, leadCount: 2 },
-  { id: 2, name: 'Contacted', position: 1, isTerminal: false, leadCount: 0 },
-  { id: 3, name: 'Closed', position: 2, isTerminal: true, leadCount: 0 },
+  { id: 1, name: 'New', position: 0, isTerminal: false, askFieldId: null, leadCount: 2 },
+  { id: 2, name: 'Contacted', position: 1, isTerminal: false, askFieldId: null, leadCount: 0 },
+  { id: 3, name: 'Closed', position: 2, isTerminal: true, askFieldId: null, leadCount: 0 },
 ]
 
 let nextEventId = 1000
@@ -439,7 +439,7 @@ function handleStages(
     if (name === undefined || name === '') return jsonResponse(400, { error: 'invalid_name' })
     const id = api.stages.reduce((next, stage) => Math.max(next, stage.id + 1), 1)
     const position = api.stages.reduce((next, stage) => Math.max(next, stage.position + 1), 0)
-    api.stages.push({ id, name, position, isTerminal: payload['isTerminal'] === true, leadCount: 0, funnelId: funnelId! })
+    api.stages.push({ id, name, position, isTerminal: payload['isTerminal'] === true, askFieldId: null, leadCount: 0, funnelId: funnelId! })
     return jsonResponse(201, { stage: stagesWithCounts(api, funnelId!).find((stage) => stage.id === id) })
   }
   if (method === 'POST' && path === '/api/v1/stages/reorder') {
@@ -473,6 +473,7 @@ function handleStages(
       for (const lead of api.leads) if (lead.stageId === stage.id) lead.stageName = name
     }
     if (typeof payload['isTerminal'] === 'boolean') stage.isTerminal = payload['isTerminal']
+    if (payload['askFieldId'] === null || typeof payload['askFieldId'] === 'number') stage.askFieldId = payload['askFieldId']
     return jsonResponse(200, { stage: stagesWithCounts(api, own).find((row) => row.id === stage.id) })
   }
   if (method === 'DELETE') {

@@ -102,7 +102,7 @@ describe('dragging with a finger', () => {
 })
 
 function stageRecord(id: number, name: string) {
-  return { id, name, position: id, isTerminal: false, leadCount: 0 }
+  return { id, name, position: id, isTerminal: false, askFieldId: null, leadCount: 0 }
 }
 
 describe('withCardMoved', () => {
@@ -371,6 +371,66 @@ describe('FunnelBoard', () => {
     expect(api.stages[1]?.isTerminal).toBe(true)
   })
 
+  describe('a stage that asks for a field on entry (ADR-0024)', () => {
+    const reason = {
+      id: 7,
+      funnelId: 1,
+      key: 'close_reason',
+      label: 'Close reason',
+      type: 'select' as const,
+      options: [
+        { value: 'no_cdl', label: 'No CDL' },
+        { value: 'other_job', label: 'Took another job' },
+      ],
+      intakeKeys: [],
+      position: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    }
+
+    it('is chosen in the stage form, from the funnel\'s fields', async () => {
+      const api = installFakeApi({ leads: leads(), fields: [reason] })
+      render(<FunnelBoard canConfigure onSessionExpired={vi.fn()} />)
+      await screen.findByText('Dana Okafor')
+
+      const closed = column('Closed')
+      openOptions('Closed')
+      fireEvent.click(within(closed).getByRole('button', { name: 'Rename or change type' }))
+      const ask = (await within(closed).findByLabelText('Ask for when a lead moves in')) as HTMLSelectElement
+      expect(ask.value).toBe('')
+      expect(within(closed).getByText(/On a terminal stage this is the close reason/)).toBeDefined()
+      fireEvent.change(ask, { target: { value: '7' } })
+      fireEvent.click(within(closed).getByRole('button', { name: 'Save' }))
+
+      await waitFor(() => expect(api.stages[2]?.askFieldId).toBe(7))
+    })
+
+    it('is asked when a card moves in, and the answer is saved on the lead', async () => {
+      const api = installFakeApi({ leads: leads(), fields: [reason] })
+      api.stages = api.stages.map((stage) => (stage.isTerminal ? { ...stage, askFieldId: reason.id } : stage))
+      render(<FunnelBoard canConfigure onSessionExpired={vi.fn()} />)
+      await screen.findByText('Dana Okafor')
+
+      fireEvent.change(screen.getByRole('combobox', { name: 'Move Dana Okafor to another stage' }), {
+        target: { value: '3' },
+      })
+      const dialog = await screen.findByRole('dialog', { name: 'Moved to Closed' })
+      expect(stageOf(api, 1)).toBe('Closed')
+      fireEvent.change(within(dialog).getByLabelText('Close reason'), { target: { value: 'no_cdl' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(api.leads.find((lead) => lead.id === 1)?.fieldValues).toEqual({ close_reason: 'no_cdl' })
+      await waitFor(() => expect(within(column('Closed')).getByText('Dana Okafor')).toBeDefined())
+    })
+
+    it('offers no choice to someone who cannot edit stages', async () => {
+      const api = installFakeApi({ leads: leads(), fields: [reason] })
+      render(<FunnelBoard canConfigure={false} onSessionExpired={vi.fn()} />)
+      await screen.findByText('Dana Okafor')
+      expect(api.calls.some((call) => call.path.endsWith('/fields'))).toBe(false)
+    })
+  })
+
   it('reorders the board and persists the whole new order', async () => {
     const api = installFakeApi({ leads: leads() })
     render(<FunnelBoard canConfigure onSessionExpired={vi.fn()} />)
@@ -436,7 +496,7 @@ describe('FunnelBoard', () => {
 
   it('says why the last stage of a funnel cannot be deleted', async () => {
     installFakeApi({
-      stages: [{ id: 1, name: 'New', position: 0, isTerminal: false, leadCount: 0 }],
+      stages: [{ id: 1, name: 'New', position: 0, isTerminal: false, askFieldId: null, leadCount: 0 }],
       leads: [],
     })
     render(<FunnelBoard canConfigure onSessionExpired={vi.fn()} />)

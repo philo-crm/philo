@@ -4,6 +4,7 @@ import {
   MAX_EMAIL_LENGTH,
   MAX_STAGE_NAME_LENGTH,
   type BoardColumn,
+  type FieldDefinition,
   type LeadRecord,
   type StageRecord,
 } from './api.ts'
@@ -42,7 +43,12 @@ export interface StageColumnProps {
   onTouchOver: (stageId: number | undefined) => void
   onMoveLead: (leadId: number, stageId: number) => void
   onCreateLead: (stageId: number, lead: QuickLead) => Promise<boolean>
-  onEditStage: (id: number, patch: { name: string; isTerminal: boolean }) => Promise<boolean>
+  onEditStage: (id: number, patch: { name: string; isTerminal: boolean; askFieldId: number | null }) => Promise<boolean>
+  /**
+   * The funnel's typed fields, which a stage may ask for when a lead moves in
+   * — ADR-0024. Undefined until loaded, or for someone who cannot edit stages.
+   */
+  fields?: FieldDefinition[] | undefined
   onReorderStage: (id: number, offset: -1 | 1) => void
   /** Dropped on another column: take that column's place. */
   onPlaceStage: (id: number, targetId: number) => void
@@ -68,12 +74,14 @@ export function StageColumn({
   onReorderStage,
   onPlaceStage,
   onDeleteStage,
+  fields,
 }: StageColumnProps) {
   const { stage } = column
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState(stage.name)
   const [isTerminal, setIsTerminal] = useState(stage.isTerminal)
+  const [askFieldId, setAskFieldId] = useState<number | null>(stage.askFieldId)
   const [over, setOver] = useState(false)
 
   // The whole column follows the finger, though only the grip starts the drag.
@@ -95,6 +103,7 @@ export function StageColumn({
     // a rename that landed from somewhere else — does not come back as a draft.
     setName(stage.name)
     setIsTerminal(stage.isTerminal)
+    setAskFieldId(stage.askFieldId)
     setEditing(true)
   }
 
@@ -104,7 +113,7 @@ export function StageColumn({
     // Enter in the name box submits too, and the Save button being disabled does
     // not stop it — so the in-flight check belongs here, not only on the button.
     if (busy || trimmed === '') return
-    if (await onEditStage(stage.id, { name: trimmed, isTerminal })) setEditing(false)
+    if (await onEditStage(stage.id, { name: trimmed, isTerminal, askFieldId })) setEditing(false)
   }
 
   /**
@@ -205,6 +214,30 @@ export function StageColumn({
               />
               <span>Terminal stage</span>
             </label>
+            {fields !== undefined && fields.length > 0 && (
+              <div className="field">
+                <label className="field-label" htmlFor={`stage-ask-${stage.id}`}>
+                  Ask for when a lead moves in
+                </label>
+                <select
+                  id={`stage-ask-${stage.id}`}
+                  value={askFieldId === null ? '' : String(askFieldId)}
+                  aria-describedby={`stage-ask-hint-${stage.id}`}
+                  onChange={(event) => setAskFieldId(event.target.value === '' ? null : Number(event.target.value))}
+                >
+                  <option value="">Nothing</option>
+                  {fields.map((field) => (
+                    <option key={field.id} value={String(field.id)}>
+                      {field.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="hint" id={`stage-ask-hint-${stage.id}`}>
+                  {isTerminal ? 'On a terminal stage this is the close reason. ' : ''}A person can skip it. Rules and the
+                  API are never asked.
+                </span>
+              </div>
+            )}
             <div className="stage-form-actions">
               <button type="submit" disabled={busy || name.trim() === ''}>
                 Save

@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
-import { emailTemplates, leads, stages } from '../db/schema.ts'
+import { emailTemplates, funnelFields, leads, stages } from '../db/schema.ts'
 import { resolveFunnelId } from '../funnels/service.ts'
 import { err, ok, type Result } from '../result.ts'
 import { rulesNamingStage } from '../rules/service.ts'
@@ -13,6 +13,7 @@ export type StageError =
   | 'not_found'
   | 'invalid_name'
   | 'invalid_terminal'
+  | 'invalid_ask_field'
   | 'invalid_order'
   | 'stage_not_empty'
   | 'stage_in_use'
@@ -26,6 +27,11 @@ export interface StageRecord {
   name: string
   position: number
   isTerminal: boolean
+  /**
+   * The typed field of this funnel the PWA asks for when a person moves a
+   * lead in, or null — ADR-0024. On a terminal stage it is the close reason.
+   */
+  askFieldId: number | null
   /**
    * Every lead sitting in this stage, spam included. Counting all of them is
    * what makes `leadCount === 0` mean the same thing as "deletable" — a count
@@ -57,6 +63,7 @@ function stagesOf(db: Db, pipelineId: number): StageRecord[] {
       name: stages.name,
       position: stages.position,
       isTerminal: stages.isTerminal,
+      askFieldId: stages.askFieldId,
       leadCount: sql<number>`count(${leads.id})`,
     })
     .from(stages)
@@ -81,13 +88,30 @@ function stageName(raw: unknown): string | undefined {
 }
 
 /**
+ * `askFieldId` as sent: undefined when absent, null to clear, a field id of
+ * `pipelineId`'s funnel, or 'invalid' — ADR-0024: a stage asks for one of its
+ * own funnel's fields, never another's.
+ */
+function askField(db: Pick<Db, 'select'>, raw: unknown, pipelineId: number): number | null | undefined | 'invalid' {
+  if (raw === undefined || raw === null) return raw
+  if (!Number.isSafeInteger(raw) || (raw as number) <= 0) return 'invalid'
+  const [field] = db
+    .select({ id: funnelFields.id })
+    .from(funnelFields)
+    .where(and(eq(funnelFields.id, raw as number), eq(funnelFields.pipelineId, pipelineId)))
+    .limit(1)
+    .all()
+  return field === undefined ? 'invalid' : field.id
+}
+
+/**
  * Appended to the end of the funnel. Names are deliberately not unique: two
  * stages called "Follow up" is the operator's business, and a uniqueness rule
  * would only turn a rename into a fight.
  */
 export function createStage(
   db: Db,
-  input: { name?: unknown; isTerminal?: unknown },
+  input: { name?: unknown; isTerminal?: unknown; askFieldId?: unknown },
   funnelId?: number,
 ): Result<StageRecord, StageError> {
   const name = stageName(input.name)
@@ -100,6 +124,8 @@ export function createStage(
   const scoped = scope(db, funnelId)
   if (!scoped.ok) return scoped
   const pipelineId = scoped.value
+  const askFieldId = askField(db, input.askFieldId, pipelineId)
+  if (askFieldId === 'invalid') return err('invalid_ask_field')
 
   const created = db.transaction((tx) => {
     const existing = tx
@@ -111,7 +137,7 @@ export function createStage(
     const position = existing.reduce((next, stage) => Math.max(next, stage.position + 1), 0)
     const [stage] = tx
       .insert(stages)
-      .values({ pipelineId, name, position, isTerminal })
+      .values({ pipelineId, name, position, isTerminal, askFieldId: askFieldId ?? null })
       .returning({ id: stages.id })
       .all()
     return stage
@@ -125,7 +151,7 @@ export function createStage(
 export function updateStage(
   db: Db,
   id: number,
-  patch: { name?: unknown; isTerminal?: unknown },
+  patch: { name?: unknown; isTerminal?: unknown; askFieldId?: unknown },
 ): Result<StageRecord, StageError> {
   if (patch.name !== undefined && stageName(patch.name) === undefined) return err('invalid_name')
   if (patch.isTerminal !== undefined && typeof patch.isTerminal !== 'boolean') {
@@ -138,6 +164,8 @@ export function updateStage(
   if (pipelineId === undefined) return err('not_found')
 
   const updated = db.transaction((tx) => {
+    const askFieldId = askField(tx, patch.askFieldId, pipelineId)
+    if (askFieldId === 'invalid') return 'invalid_ask_field' as const
     const [stage] = tx
       .select({ id: stages.id })
       .from(stages)
@@ -145,16 +173,18 @@ export function updateStage(
       .limit(1)
       .all()
     if (stage === undefined) return false
-    if (name === undefined && isTerminal === undefined) return true
+    if (name === undefined && isTerminal === undefined && askFieldId === undefined) return true
     tx.update(stages)
       .set({
         ...(name === undefined ? {} : { name }),
         ...(isTerminal === undefined ? {} : { isTerminal }),
+        ...(askFieldId === undefined ? {} : { askFieldId }),
       })
       .where(eq(stages.id, id))
       .run()
     return true
   })
+  if (updated === 'invalid_ask_field') return err(updated)
   if (!updated) return err('not_found')
 
   const record = stagesOf(db, pipelineId).find((stage) => stage.id === id)
