@@ -534,6 +534,27 @@ describe('GET /api/v1/leads typed filters and sort', () => {
     expect(await list(testApp, auth, '?fieldIssues=false')).toEqual(['Ben', 'Ana'])
   })
 
+  it('names a choice by its value or its label, in any case', async () => {
+    const testApp = createTestApp()
+    const auth = await setupAdmin(testApp)
+    await three(testApp, auth)
+    expect(await list(testApp, auth, `?f.cdl_class=${encodeURIComponent('Class A')}`)).toEqual(['Ana'])
+    expect(await list(testApp, auth, '?f.cdl_class=A')).toEqual(['Ana'])
+    expect(await list(testApp, auth, `?f.cdl_class.in=${encodeURIComponent('class a, CLASS B')}`)).toEqual(['Ben', 'Ana'])
+    expect(await list(testApp, auth, '?f.endorsements=hazmat')).toEqual(['Ben', 'Ana'])
+    expect(await list(testApp, auth, '?f.endorsements.in=TANKER')).toEqual(['Ben'])
+  })
+
+  it('reads a choice with a comma in it as one choice', async () => {
+    const testApp = createTestApp()
+    const auth = await setupAdmin(testApp)
+    await field(testApp, auth, { key: 'shift', label: 'Shift', type: 'select', options: ['Days', 'Nights, weekends'], intakeKeys: ['shift'] })
+    await submit(testApp, { name: 'Ana', email: 'ana@example.com', shift: 'Nights, weekends' })
+    await submit(testApp, { name: 'Ben', email: 'ben@example.com', shift: 'Days' })
+    expect(await list(testApp, auth, `?f.shift=${encodeURIComponent('nights, weekends')}`)).toEqual(['Ana'])
+    expect(await list(testApp, auth, `?f.shift.in=${encodeURIComponent('Nights, weekends')}`)).toEqual(['Ana'])
+  })
+
   it('sorts by a field with empties last either way', async () => {
     const testApp = createTestApp()
     const auth = await setupAdmin(testApp)
@@ -564,6 +585,10 @@ describe('GET /api/v1/leads typed filters and sort', () => {
     ['any-of on a number', '?f.years.in=1,2', { error: 'invalid_request' }],
     ['a number that is not one', '?f.years=ten', { error: 'invalid_request' }],
     ['a boolean that is not one', '?f.owns_truck=yes', { error: 'invalid_request' }],
+    ['a choice the select does not offer', '?f.cdl_class=q', { error: 'invalid_request' }],
+    ['a choice the multi-select does not offer', '?f.endorsements=Doubles2', { error: 'invalid_request' }],
+    ['any-of naming one choice that is not offered', '?f.cdl_class.in=a,q', { error: 'invalid_request' }],
+    ['any-of naming nothing', '?f.cdl_class.in=,', { error: 'invalid_request' }],
     ['an unknown operator', '?f.years.between=1', { error: 'invalid_request' }],
     ['a bad issue flag', '?fieldIssues=maybe', { error: 'invalid_request' }],
   ])('400s %s', async (_label, query, body) => {

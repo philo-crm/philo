@@ -47,7 +47,7 @@ import {
   type ListLeadsFilters,
 } from './service.ts'
 import { err, errKey, ok, type Result } from '../result.ts'
-import { fieldsOf, type FieldDefinition } from '../fields/service.ts'
+import { fieldsOf, matchOption, type FieldDefinition } from '../fields/service.ts'
 import {
   checklistOf,
   CHECKLIST_RESULTS,
@@ -219,11 +219,32 @@ function fieldOperand(field: FieldDefinition, raw: string): string | number | bo
 }
 
 /**
+ * The stored option values an `f.<key>.in=` list names, each by its value or
+ * its label, ignoring case, as intake reads a choice. The whole text is tried
+ * as one choice first, so a choice with a comma in it ("Nights, weekends")
+ * is not split apart. Undefined when any part names no option: a filter that
+ * could only match nothing is refused, not run.
+ */
+function choicesNamed(field: FieldDefinition, raw: string): string[] | undefined {
+  const whole = matchOption(field, raw)
+  if (whole !== undefined) return [whole]
+  const values: string[] = []
+  for (const part of raw.split(',')) {
+    if (part.trim() === '') continue
+    const value = matchOption(field, part)
+    if (value === undefined) return undefined
+    if (!values.includes(value)) values.push(value)
+  }
+  return values.length === 0 ? undefined : values
+}
+
+/**
  * `f.<key>` filters and `sort=field:<key>` — ADR-0014. A key means something
  * only within one funnel, so they act on the funnel named, or the default, and
  * narrow the list to it. A key the funnel does not define, or an operator the
- * field's type does not take, is a 400 rather than a list that quietly matches
- * nothing.
+ * field's type does not take, or a choice the field does not offer, is a 400
+ * rather than a list that quietly matches nothing. A choice is named by its
+ * value or its label, any case, as intake reads one.
  */
 function parseFieldQuery(
   db: Db,
@@ -258,9 +279,13 @@ function parseFieldQuery(
       fieldFilters.push({ field, op, value })
     } else if (op === 'in') {
       if (field.type !== 'select' && field.type !== 'multi_select') return err('invalid_request')
-      const values = raw.split(',').map((value) => value.trim()).filter((value) => value !== '')
-      if (values.length === 0) return err('invalid_request')
+      const values = choicesNamed(field, raw)
+      if (values === undefined) return err('invalid_request')
       fieldFilters.push({ field, op: 'in', values })
+    } else if (field.type === 'select' || field.type === 'multi_select') {
+      const value = matchOption(field, raw)
+      if (value === undefined) return err('invalid_request')
+      fieldFilters.push({ field, op: 'eq', value })
     } else {
       const value = fieldOperand(field, raw)
       if (value === undefined) return err('invalid_request')

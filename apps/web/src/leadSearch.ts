@@ -250,6 +250,16 @@ function valueOfType(type: FieldDefinition['type'], value: string): string | und
   }
 }
 
+/**
+ * Whether a choice field offers `value`, by an option's value or label, any
+ * case, as the server reads it (packages/server/src/fields/service.ts,
+ * matchOption). The server refuses a choice the field does not offer.
+ */
+function offersChoice(definition: FieldDefinition, value: string): boolean {
+  const wanted = value.trim().toLowerCase()
+  return definition.options.some((option) => option.value.toLowerCase() === wanted || option.label.toLowerCase() === wanted)
+}
+
 /** Why a `>=`/`<=` bound does not suit the field, or undefined when it does. */
 function boundMistake(definition: FieldDefinition | null, label: string, bound: string): string | undefined {
   if (definition === null) return undefined
@@ -407,12 +417,21 @@ export function resolveSearch(text: string, context: SearchContext): ResolvedSea
           chip(token, display, `${label} takes one value. To match a comma, put the value in quotes.`)
           continue
         }
+        const unknown = definition === null ? undefined : options.find((option) => !offersChoice(definition, option))
+        if (unknown !== undefined) {
+          chip(token, display, `${label} has no choice named ${unknown}.`)
+          continue
+        }
         filter = { key, in: options }
         described = `${label} is ${options.join(' or ')}`
       } else {
         const typed = definition === null ? value : valueOfType(definition.type, value)
         if (typed === undefined) {
           chip(token, display, `${label} ${TYPE_NEEDS[definition!.type]}`)
+          continue
+        }
+        if (definition !== null && (definition.type === 'select' || definition.type === 'multi_select') && !offersChoice(definition, value)) {
+          chip(token, display, `${label} has no choice named ${value}.`)
           continue
         }
         filter = { key, equals: typed }

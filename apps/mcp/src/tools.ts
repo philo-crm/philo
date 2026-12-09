@@ -209,10 +209,10 @@ const FIELD_FILTER = z
     equals: z
       .union([z.string(), z.number(), z.boolean()])
       .optional()
-      .describe('Equals this. For a multi-select: has this option among its values.'),
+      .describe('Equals this. For a select or multi-select (has this option among its values), an option value or label, any case.'),
     gte: z.union([z.string(), z.number()]).optional().describe('At least this. Number and date fields only.'),
     lte: z.union([z.string(), z.number()]).optional().describe('At most this. Number and date fields only.'),
-    in: z.array(z.string()).min(1).optional().describe('Any of these option values. Select fields only.'),
+    in: z.array(z.string()).min(1).optional().describe('Any of these options, each by value or label, any case. Select and multi-select fields only.'),
     empty: z.boolean().optional().describe('true: has no value; false: has one.'),
   })
   .describe('One condition. Give exactly one of equals, gte, lte, in or empty.')

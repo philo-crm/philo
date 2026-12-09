@@ -222,7 +222,8 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
   the lead replies by email; auto-replies do not count). Typed fields filter
   as \`f.<key>=value\` (a multi-select: holds that choice), \`f.<key>.gte=\` and
   \`f.<key>.lte=\` (numbers and dates), \`f.<key>.in=a,b\` (choices) and
-  \`f.<key>.empty=true|false\`; \`fieldIssues=true\` keeps leads with an answer
+  \`f.<key>.empty=true|false\`; a choice is named by its value or label, any
+  case, and one the field does not offer is refused; \`fieldIssues=true\` keeps leads with an answer
   that did not fit; \`sort=field:<key>\` sorts by one, empties last.
   \`checklist=pass|flag|pending|none\` filters by the overall result (\`none\`:
   the funnel has no checklist) and \`check.<key>=pass|flag|unknown\` by one
