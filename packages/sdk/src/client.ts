@@ -738,9 +738,15 @@ export class PhiloClient {
       return answer.message
     },
 
-    /** Approves and sends a draft. A person's own credential only: an API key or connector gets 403. */
-    approve: async (id: number): Promise<LeadMessage> => {
-      const answer = await this.#http.request<{ message: LeadMessage }>('POST', `${API}/messages/${id}/approve`, {})
+    /**
+     * Approves and sends a draft. A person's own credential only: an API key
+     * or connector gets 403. `draftHash` is the draft's as it was read; the
+     * approval is refused (409 `draft_changed`) if its text changed since.
+     */
+    approve: async (id: number, draftHash: string): Promise<LeadMessage> => {
+      const answer = await this.#http.request<{ message: LeadMessage }>('POST', `${API}/messages/${id}/approve`, {
+        emailHash: draftHash,
+      })
       return answer.message
     },
   }

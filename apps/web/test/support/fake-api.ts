@@ -1749,6 +1749,7 @@ function handle(
         actor: `user:${TEST_USER.id}`,
         approvedBy: null,
         approvedAt: null,
+        draftHash: null,
         createdAt: at,
         sentAt: at,
       }
@@ -1776,7 +1777,11 @@ function handle(
   const draft = draftPath === null ? undefined : api.messages.find((row) => row.id === Number(draftPath[1]) && row.status === 'draft')
   if (draftPath !== null && draft !== undefined) {
     if (draftPath[2] !== undefined && method === 'POST') {
+      const emailHash = (body as { emailHash?: unknown } | undefined)?.emailHash
+      if (typeof emailHash !== 'string') return jsonResponse(400, { error: 'invalid_request' })
+      if (emailHash !== draft.draftHash) return jsonResponse(409, { error: 'draft_changed' })
       draft.status = 'sent'
+      draft.draftHash = null
       draft.approvedBy = `user:${TEST_USER.id}`
       return jsonResponse(200, { message: draft })
     }
@@ -1785,6 +1790,7 @@ function handle(
       if (patch.subject !== undefined) draft.subject = patch.subject
       if (patch.body !== undefined) draft.bodyText = patch.body
       draft.bodyHtml = null
+      draft.draftHash = `${draft.subject}\n${draft.bodyText}`
       return jsonResponse(200, { message: draft })
     }
     if (draftPath[2] === undefined && method === 'DELETE') {
@@ -1843,13 +1849,14 @@ function handle(
         actor: `user:${TEST_USER.id}`,
         approvedBy: null,
         approvedAt: null,
+        draftHash: null,
         createdAt: now,
         sentAt: now,
       }
       // Approve before send — ADR-0019: the PWA is a person, so only `everyone` holds its mail.
       const held = payload['draft'] === true || api.funnels.find((funnel) => funnel.id === owner.funnelId)?.approval === 'everyone'
       if (held) {
-        const saved: LeadMessage = { ...message, status: 'draft', attempts: 0, sentAt: null }
+        const saved: LeadMessage = { ...message, status: 'draft', attempts: 0, sentAt: null, draftHash: `${subject}\n${text}` }
         api.messages.push(saved)
         pushEvent(owner, { type: 'message_drafted', payload: { messageId: saved.id, direction: 'out', kind: 'composed' }, actor: saved.actor })
         return jsonResponse(201, { message: saved })

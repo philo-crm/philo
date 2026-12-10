@@ -317,6 +317,7 @@ describe('LeadDetail', () => {
           actor: 'system',
           approvedBy: null,
           approvedAt: null,
+          draftHash: null,
           createdAt: '2026-12-06T10:00:00.000Z',
           sentAt: '2026-12-06T10:00:00.000Z',
         },

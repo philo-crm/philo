@@ -645,7 +645,11 @@ send-once, the opt-out list and `contactFields` in
   (`DELETE /messages/{id}`) a draft; `GET /messages/drafts` lists them
   across funnels. Only a person approves (`POST /messages/{id}/approve`,
   the PWA's own credential; others get `403 approval_needs_person`), which
-  queues and sends it under its author with `approved_by`. Only a person
+  queues and sends it under its author with `approved_by`. The approval
+  carries the draft's `draftHash` as the person read it (as `emailHash`),
+  and is refused with `409 draft_changed` if the stored subject or body is
+  no longer that text; an edit publishes `lead.message`, so an open page
+  reloads it. Only a person
   changes a funnel's `approval`, for the same reason. MCP has no approve.
 - **A submission, not every new row.** A lead *entered* through MCP or REST
   — an agent writing up a phone screen — sends neither email. Both

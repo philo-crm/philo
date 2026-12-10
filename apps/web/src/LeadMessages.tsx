@@ -5,6 +5,7 @@ import {
   discardMessage,
   fetchLeadMessages,
   importLeadEmail,
+  saveAndApproveDraft,
   updateDraft,
   sendLeadMessage,
   MAX_MESSAGE_BODY_LENGTH,
@@ -272,10 +273,11 @@ export function DraftControls({ message, onChanged }: DraftControlsProps) {
       aria-label={`Draft “${message.subject}”`}
       onSubmit={(event) => {
         event.preventDefault()
-        void act(async () => {
-          if (changed) await updateDraft(message.id, body === message.bodyText ? { subject } : { subject, body })
-          await approveDraft(message.id)
-        })
+        void act(() =>
+          changed
+            ? saveAndApproveDraft(message, body === message.bodyText ? { subject } : { subject, body })
+            : approveDraft(message.id, message.draftHash ?? ''),
+        )
       }}
     >
       <p className="hint">

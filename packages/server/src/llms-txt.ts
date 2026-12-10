@@ -296,8 +296,10 @@ unauthenticated caller with 401. Bodies are JSON, except an attachment's.
 - DELETE /messages/{id} — discards a queued message or a draft. 204.
 - GET /messages/drafts — drafts waiting for approval, across funnels.
 - PATCH /messages/{id} — \`{"subject", "body"}\`: edits a draft.
-- POST /messages/{id}/approve — sends a draft. Only a person signed in to
-  Philo: an API key or connector gets 403 \`approval_needs_person\`.
+- POST /messages/{id}/approve — \`{"emailHash": "..."}\`, the draft's
+  \`draftHash\` as it was read: sends that draft. 409 \`draft_changed\` when
+  its subject or body changed since. Only a person signed in to Philo: an
+  API key or connector gets 403 \`approval_needs_person\`.
 - POST /leads/{id}/messages takes \`"draft": true\` to save without sending;
   where the funnel holds the caller's email the answer's status is \`draft\`.
 - POST /leads/{id}/notes — \`{"note": "..."}\`. Append-only. Add

@@ -30,6 +30,7 @@ export interface MessageQueueRoutesDeps {
 }
 
 const DRAFT_STATUS: Partial<Record<MessageError, ContentfulStatusCode>> = {
+  invalid_request: 400,
   invalid_query: 400,
   invalid_subject: 400,
   invalid_body: 400,
@@ -37,6 +38,7 @@ const DRAFT_STATUS: Partial<Record<MessageError, ContentfulStatusCode>> = {
   approval_needs_person: 403,
   spam: 422,
   not_configured: 409,
+  draft_changed: 409,
 }
 
 const STATUS: Record<QueueError, ContentfulStatusCode> = {
@@ -97,16 +99,21 @@ export function createMessageQueueRoutes(deps: MessageQueueRoutesDeps): Hono<Aut
     const body = await readJsonBody(c)
     if (body === undefined) return c.json({ error: 'invalid_request' }, 400)
     const result = updateDraft(deps.db, id, { subject: body['subject'], body: body['body'] })
-    return result.ok
-      ? c.json({ message: result.value })
-      : c.json({ error: result.error }, DRAFT_STATUS[result.error] ?? 400)
+    if (!result.ok) return c.json({ error: result.error }, DRAFT_STATUS[result.error] ?? 400)
+    if (result.value.leadId !== null) deps.changes.publishMessages(deps.db, result.value.leadId, [result.value.id], actorOf(c))
+    return c.json({ message: result.value })
   })
 
-  /** A person's approval sends the draft. An API key or connector gets 403. */
-  routes.post('/:id/approve', (c) => {
+  /**
+   * A person's approval sends the draft. An API key or connector gets 403.
+   * `emailHash` is the draft's `draftHash` as the person read it; 409
+   * `draft_changed` when the stored text is no longer that.
+   */
+  routes.post('/:id/approve', async (c) => {
     const id = parseId(c.req.param('id'))
     if (id === undefined) return c.json({ error: 'message_not_found' }, 404)
-    const result = approveDraft(deps.db, id, actorOf(c))
+    const body = await readJsonBody(c)
+    const result = approveDraft(deps.db, id, actorOf(c), body?.['emailHash'])
     if (!result.ok) return c.json({ error: result.error }, DRAFT_STATUS[result.error] ?? 400)
     void sendMessage(deps.messages, result.value.id)
     return c.json({ message: result.value })
