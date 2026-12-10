@@ -86,6 +86,8 @@ const MESSAGE_STATUS: Record<MessageError, ContentfulStatusCode> = {
   message_not_found: 404,
   not_a_draft: 409,
   approval_needs_person: 403,
+  draft_changed: 409,
+  invalid_request: 400,
 }
 
 /**

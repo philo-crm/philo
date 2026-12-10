@@ -58,7 +58,8 @@ function compose(testApp: TestApp, auth: string, leadId: number, extra: Record<s
 }
 
 async function messageOf(res: Response) {
-  return ((await res.json()) as { message: { id: number; status: string; approvedBy: string | null } }).message
+  return ((await res.json()) as { message: { id: number; status: string; approvedBy: string | null; draftHash: string | null } })
+    .message
 }
 
 describe('approve before send (ADR-0019, 5.4)', () => {
@@ -90,13 +91,14 @@ describe('approve before send (ADR-0019, 5.4)', () => {
       request('PATCH', { body: 'Tuesday at 10?' }, agent),
     )
     expect(edited.status).toBe(200)
+    const { draftHash } = await messageOf(edited)
 
     // An agent never approves.
     const refused = await testApp.app.request(`/api/v1/messages/${drafted.id}/approve`, request('POST', {}, agent))
     expect(refused.status).toBe(403)
     expect(((await refused.json()) as { error: string }).error).toBe('approval_needs_person')
 
-    const approved = await testApp.app.request(`/api/v1/messages/${drafted.id}/approve`, request('POST', {}, user))
+    const approved = await testApp.app.request(`/api/v1/messages/${drafted.id}/approve`, request('POST', { emailHash: draftHash }, user))
     expect(approved.status).toBe(200)
     expect((await messageOf(approved)).approvedBy).toMatch(/^user:/)
     await settle()
@@ -105,7 +107,7 @@ describe('approve before send (ADR-0019, 5.4)', () => {
     expect(row).toMatchObject({ status: 'sent' })
     expect(row?.actor).toMatch(/^oauth:/)
 
-    const again = await testApp.app.request(`/api/v1/messages/${drafted.id}/approve`, request('POST', {}, user))
+    const again = await testApp.app.request(`/api/v1/messages/${drafted.id}/approve`, request('POST', { emailHash: draftHash }, user))
     expect(again.status).toBe(404)
   })
 
@@ -113,7 +115,10 @@ describe('approve before send (ADR-0019, 5.4)', () => {
     const { testApp, sender, user, leadId } = await setup('everyone')
     const drafted = await messageOf(await compose(testApp, user, leadId))
     expect(drafted.status).toBe('draft')
-    const approved = await testApp.app.request(`/api/v1/messages/${drafted.id}/approve`, request('POST', {}, user))
+    const approved = await testApp.app.request(
+      `/api/v1/messages/${drafted.id}/approve`,
+      request('POST', { emailHash: drafted.draftHash }, user),
+    )
     expect(approved.status).toBe(200)
     await settle()
     expect(sender.sent).toHaveLength(1)

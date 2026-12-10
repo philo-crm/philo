@@ -555,6 +555,11 @@ export interface LeadMessage {
   /** The person whose approval sent a draft (`user:<id>`), and when. */
   approvedBy: string | null
   approvedAt: string | null
+  /**
+   * A draft's subject and body, hashed; null once it is not a draft. Pass it
+   * to `messages.approve`, so only the text that was read is sent.
+   */
+  draftHash: string | null
   createdAt: string
   sentAt: string | null
 }

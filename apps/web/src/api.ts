@@ -207,6 +207,7 @@ const MESSAGES: Record<string, string> = {
   invalid_subject: 'Give the email a subject.',
   invalid_body: 'The email has nothing in it.',
   stage_email_changed: 'That stage’s email changed while you were reading it, so nothing moved. Try the move again.',
+  draft_changed: 'This draft was changed while you were reading it, so nothing was sent. Read it again before approving.',
   invalid_note: 'A note has to have text, and fit within 5,000 characters.',
   invalid_contact_kind: 'Pick how you reached the lead: call, email, text or meeting.',
   invalid_contacted_at: 'A contact cannot be dated in the future, or before the lead came in.',
@@ -385,9 +386,22 @@ export function updateDraft(id: number, patch: { subject: string; body?: string 
   return philo.messages.updateDraft(id, patch)
 }
 
-/** Approving sends it. */
-export function approveDraft(id: number): Promise<LeadMessage> {
-  return philo.messages.approve(id)
+/** Approving sends it — only while it still holds the text `draftHash` names. */
+export function approveDraft(id: number, draftHash: string): Promise<LeadMessage> {
+  return philo.messages.approve(id, draftHash)
+}
+
+/**
+ * Saves a person's edit to a draft, then approves what was saved. An edit
+ * that leaves the body out keeps the stored one, so that must still be the
+ * body the person read.
+ */
+export async function saveAndApproveDraft(read: LeadMessage, patch: { subject: string; body?: string }): Promise<LeadMessage> {
+  const saved = await philo.messages.updateDraft(read.id, patch)
+  if (saved.draftHash === null || (patch.body === undefined && saved.bodyText !== read.bodyText)) {
+    throw new ApiError(409, 'draft_changed')
+  }
+  return philo.messages.approve(read.id, saved.draftHash)
 }
 
 /** A move that sends the stage's email too — ADR-0019. Only after the mover said yes. */

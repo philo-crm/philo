@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, isNull, lt, lte, or } from 'drizzle-orm'
 import type { Db } from '../db/index.ts'
 import { leadEvents, leadMessages, leads } from '../db/schema.ts'
@@ -64,6 +64,8 @@ export interface MessageRecord {
   /** The person whose approval sent a draft, and when — ADR-0019. */
   approvedBy: string | null
   approvedAt: string | null
+  /** A draft's subject and body, hashed: approving passes it back. Null once it is not a draft. */
+  draftHash: string | null
   createdAt: string
   sentAt: string | null
 }
@@ -85,6 +87,8 @@ export type MessageError =
   | 'message_not_found'
   | 'not_a_draft'
   | 'approval_needs_person'
+  | 'draft_changed'
+  | 'invalid_request'
 
 export interface MessageDeps {
   db: Db
@@ -103,6 +107,15 @@ function parseFlags(raw: string): string[] {
   } catch {
     return []
   }
+}
+
+/**
+ * What a person approves: the subject and plain body they were shown, hashed
+ * as a stage email's preview is (email/stage.ts). A body edit drops a stage
+ * email's HTML, so the HTML cannot change while the text stays.
+ */
+export function draftHashOf(subject: string, bodyText: string): string {
+  return createHash('sha256').update(`${subject}\n${bodyText}`).digest('hex').slice(0, 32)
 }
 
 export function toRecord(row: Row): MessageRecord {
@@ -124,6 +137,7 @@ export function toRecord(row: Row): MessageRecord {
     actor: row.actor,
     approvedBy: row.approvedBy,
     approvedAt: row.approvedAt === null ? null : row.approvedAt.toISOString(),
+    draftHash: row.status === 'draft' ? draftHashOf(row.subject, row.bodyText) : null,
     createdAt: row.createdAt.toISOString(),
     sentAt: row.sentAt === null ? null : row.sentAt.toISOString(),
   }
@@ -391,12 +405,20 @@ export function discardDraft(db: Db, id: number): boolean {
  * credential (`user:`) approves; an API key or connector never does. The
  * message keeps its author; the approver is recorded beside it. The caller
  * hands the id to `sendMessage`.
+ *
+ * `draftHash` is the `draftHash` of the draft the person read, sent as
+ * `emailHash` as a stage move's is. The row is
+ * queued only while it still holds exactly the text that was read and
+ * matched, so an edit landing at any point after the person loaded it is
+ * `draft_changed` and nothing goes.
  */
-export function approveDraft(db: Db, id: number, actor: string): Result<MessageRecord, MessageError> {
+export function approveDraft(db: Db, id: number, actor: string, draftHash: unknown): Result<MessageRecord, MessageError> {
   if (!actor.startsWith('user:')) return err('approval_needs_person')
+  if (typeof draftHash !== 'string') return err('invalid_request')
   const row = findDraft(db, id)
   if (row === undefined) return err('message_not_found')
   if (row.leadId === null) return err('message_not_found')
+  if (draftHashOf(row.subject, row.bodyText) !== draftHash) return err('draft_changed')
   const lead = findLead(db, row.leadId)
   if (lead === undefined) return err('message_not_found')
   if (lead.isSpam) return err('spam')
@@ -405,10 +427,19 @@ export function approveDraft(db: Db, id: number, actor: string): Result<MessageR
   const [updated] = db
     .update(leadMessages)
     .set({ status: 'queued', nextAttemptAt: now, approvedBy: actor, approvedAt: now })
-    .where(and(eq(leadMessages.id, id), eq(leadMessages.status, 'draft')))
+    .where(
+      and(
+        eq(leadMessages.id, id),
+        eq(leadMessages.status, 'draft'),
+        eq(leadMessages.subject, row.subject),
+        eq(leadMessages.bodyText, row.bodyText),
+        row.bodyHtml === null ? isNull(leadMessages.bodyHtml) : eq(leadMessages.bodyHtml, row.bodyHtml),
+      ),
+    )
     .returning()
     .all()
-  return updated === undefined ? err('message_not_found') : ok(toRecord(updated))
+  if (updated !== undefined) return ok(toRecord(updated))
+  return findDraft(db, id) === undefined ? err('message_not_found') : err('draft_changed')
 }
 
 /** Every draft waiting for approval, across funnels, oldest first — ADR-0019. */
